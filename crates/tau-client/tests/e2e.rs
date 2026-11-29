@@ -13,10 +13,11 @@ use tau_client::shapes::{Block, ConversationState, EntryBody};
 use tau_client::sse::EndReason;
 use tau_client::store::Secrets;
 use tau_client::streams::{Phase, StreamKey};
-use tau_client::wire::InputMode;
+use tau_client::telemetry::{Kind, MetricQuery, Range, series};
+use tau_client::wire::{InputMode, RefusalCode};
 use tau_client::{
-    ConvRef, DecisionRef, Link, LinkConfig, LinkEvent, LinkPhase, Project, Slot, StartWith, Write,
-    WriteId, WriteState,
+    ConvRef, DecisionRef, Known, Link, LinkConfig, LinkEvent, LinkPhase, MetricRead, Project, Slot,
+    StartWith, Write, WriteId, WriteState,
 };
 
 fn env(name: &str) -> String {
@@ -182,10 +183,24 @@ impl Device {
 fn a_real_server() {
     let mut laptop = pairs_and_connects();
     binds_a_project(&mut laptop);
+    let requests = MetricQuery {
+        project: "bare".into(),
+        metric: "pi.ai.request.duration".into(),
+        range: Range::Hour,
+        utc_offset_min: 0,
+    };
+    let missing = MetricQuery {
+        project: "unbound".into(),
+        ..requests.clone()
+    };
+    laptop
+        .link
+        .watch_metrics([requests.clone(), missing.clone()].into());
     let conv = starts_a_bare_conversation(&mut laptop);
     stops_and_continues(&mut laptop, &conv);
     answers_a_w2_decision(&mut laptop);
     revoke_ends_the_link(&mut laptop);
+    reads_telemetry(&mut laptop, &requests, &missing);
     a_stopping_server_is_retried(&mut laptop);
 }
 
@@ -395,6 +410,66 @@ fn revoke_ends_the_link(laptop: &mut Device) {
         laptop.link.status().phase,
         LinkPhase::Live,
         "another device's revoke leaves this one alone"
+    );
+}
+
+fn reads_telemetry(laptop: &mut Device, requests: &MetricQuery, missing: &MetricQuery) {
+    let started = Instant::now();
+    laptop.until("the telemetry catalogue", |d| {
+        match &d.link.server().telemetry {
+            Known::NotYet => return false,
+            Known::Gone { message } => panic!("telemetry refused: {message}"),
+            Known::Have { value, .. } => {
+                for (source, name) in [
+                    ("pi-durable", "pi.durable.phase.duration"),
+                    ("pi-ai", "pi.ai.request.duration"),
+                    ("tau", "tau.decision.wait"),
+                ] {
+                    assert_eq!(
+                        value.get(name).map(|metric| metric.source.as_str()),
+                        Some(source),
+                        "telemetry should list {name} from {source}"
+                    );
+                }
+            }
+        }
+        true
+    });
+    laptop.until("metrics refusal for an unknown project", |d| {
+        let Some(read) = d.link.server().metrics.get(missing) else {
+            return false;
+        };
+        assert!(
+            matches!(
+                read,
+                MetricRead::Refused {
+                    code: RefusalCode::UnknownProject,
+                    ..
+                }
+            ),
+            "metrics for an unbound project should refuse unknown_project, got {read:?}"
+        );
+        true
+    });
+    let keep = serde_json::from_value(json!({"provider": "faux", "model": "echo", "stop": "stop"}))
+        .expect("faux echo's request attributes");
+    let count = laptop.until_some(
+        "metrics for both completed faux replies in bare",
+        |d| match d.link.server().metrics.get(requests)? {
+            MetricRead::Have { cube, .. } => {
+                assert_eq!(cube.kind, Some(Kind::Histogram));
+                assert_eq!(cube.unit.as_deref(), Some("ms"));
+                series(cube, &keep, None)
+                    .whole
+                    .map(|bucket| bucket.count)
+                    .filter(|&count| count >= 2)
+            }
+            read => panic!("metrics for bare should return a cube, got {read:?}"),
+        },
+    );
+    eprintln!(
+        "telemetry: {count} completed faux requests in bare; checked in {:.2?}",
+        started.elapsed()
     );
 }
 
