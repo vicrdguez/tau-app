@@ -221,6 +221,16 @@ fn chart_scenes_put_the_only_plot_cursor_on_the_selected_strip_when_the_stage_ha
             .filter(|e| e.path.starts_with(&root.path) && e.fill == rt.state.theme().c.state.attn)
             .collect();
         assert_eq!(bars.len(), count, "{name} sidebar={side}");
+        if name == "metrics-keep-picker" {
+            assert!(
+                els.iter()
+                    .any(|e| e.text.as_deref() == Some("current · 223 k tokens"))
+            );
+            assert!(
+                els.iter()
+                    .any(|e| e.text.as_deref() == Some("1.24 M tokens"))
+            );
+        }
         if let Some(bar) = bars.first() {
             let label = els
                 .iter()
@@ -247,6 +257,16 @@ fn full_chart_scene_uses_the_fixture_week_not_todays_clock() {
     };
     assert_eq!(s.figure, "1.24 M tokens");
     assert!(s.readout.ends_with("76.5 k tokens"));
+    let els = testing::window(a).elements();
+    let label = els
+        .iter()
+        .find(|e| e.text.as_deref() == Some("refresh"))
+        .unwrap();
+    let value = els
+        .iter()
+        .find(|e| e.text.as_deref() == Some("every 5 min"))
+        .unwrap();
+    assert!(value.rect[1] >= label.rect[1] + label.rect[3]);
 }
 
 fn fixture() -> App {
@@ -330,11 +350,45 @@ fn refusal_names_the_project_and_log_instead_of_claiming_it_is_empty() {
 
 #[test]
 fn refresh_preserves_strip_identity_until_the_chart_reopens() {
-    let a = Some(tau_client::telemetry::AttrValue::from_json(&"a".into()).unwrap());
-    let b = Some(tau_client::telemetry::AttrValue::from_json(&"b".into()).unwrap());
+    use tau_client::wire::Outcome;
+    let setup = testing::paired(false);
+    let now = setup.clock_now();
+    let mut a = App::launch(setup.link);
+    link::settle(&mut a);
+    a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
+    let mut c = Chart::new("render-core", "pi.ai.tokens");
+    c.by = Some("model".into());
+    let reply = |rows: &[(&str, i64)]| {
+        Outcome::Done(
+            serde_json::json!({"items":rows.iter().map(|(name,n)|serde_json::json!({"intervalMs":now.0-10000,"kind":"counter","unit":"token","count":1,"sum":n,"min":n,"max":n,"attributes":{"model":name}})).collect::<Vec<_>>() }),
+        )
+    };
+    super::pin(&mut a, &c, None);
+    *setup.wire.refuse.lock().unwrap() = Some(reply(&[("a", 20), ("b", 10)]));
+    press(&mut a, "<CR>");
+    link::settle(&mut a);
+    press(&mut a, "j");
+    let order = |a: &App| {
+        let v = a.screens.metrics.view.as_ref().unwrap();
+        let Drawn::Chart(s) = read(a, &v.chart, Some(v.cursor.clone())) else {
+            panic!("no chart")
+        };
+        (
+            s.strips.iter().map(|s| s.label.clone()).collect::<Vec<_>>(),
+            s.strips[v.cursor.strip].label.clone(),
+        )
+    };
+    assert_eq!(order(&a), (vec!["a".into(), "b".into()], "b".into()));
+    *setup.wire.refuse.lock().unwrap() = Some(reply(&[("a", 5), ("b", 30), ("new", 50)]));
+    a.link.refresh_metrics();
+    link::settle(&mut a);
     assert_eq!(
-        strip_order(&[a.clone(), b.clone()], &[b.clone(), a.clone(), None]),
-        vec![a.clone(), b.clone(), None]
+        order(&a),
+        (vec!["a".into(), "b".into(), "new".into()], "b".into())
     );
-    assert_eq!(strip_order(&[], &[b.clone(), a.clone()]), vec![b, a]);
+    press(&mut a, "<leader>om<CR>");
+    assert_eq!(
+        order(&a),
+        (vec!["new".into(), "b".into(), "a".into()], "new".into())
+    );
 }

@@ -207,6 +207,14 @@ pub fn known(cells: &[Option<Bucket>]) -> (u64, Option<Bucket>) {
             .reduce(Bucket::merge),
     )
 }
+pub fn statistic(cells: &[Option<Bucket>], stat: Stat) -> Option<f64> {
+    let (n, b) = known(cells);
+    if stat == Stat::Count {
+        (!cells.iter().all(Option::is_none)).then_some(n as f64)
+    } else {
+        b.and_then(|b| stat.of(&b))
+    }
+}
 fn amount_of(stat: Stat, b: Option<&Bucket>, unit: Option<&str>) -> String {
     b.and_then(|b| stat.of(b))
         .map(|v| amount(v, unit))
@@ -398,14 +406,7 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
             })
             .collect(),
     };
-    let whole = |cells: &[Option<Bucket>]| {
-        let (n, b) = known(cells);
-        if plot.stat == Stat::Count {
-            Some(n as f64)
-        } else {
-            b.and_then(|b| plot.stat.of(&b))
-        }
-    };
+    let whole = |cells: &[Option<Bucket>]| statistic(cells, plot.stat);
     s.strips.sort_by(|a, b| {
         whole(&b.cells)
             .unwrap_or(f64::NEG_INFINITY)

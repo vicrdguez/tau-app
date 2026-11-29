@@ -67,11 +67,10 @@ pub fn details(t: Theme, a: &App) -> El {
         ),
     ] {
         body = body.child(
-            row()
-                .gap(8.)
-                .center_y()
-                .h(24.)
-                .child(line(t, k, t.ty.ui_small, t.c.kind.you).w(48.))
+            col()
+                .gap(2.)
+                .mb(8.)
+                .child(line(t, k, t.ty.ui_small, t.c.kind.you))
                 .child(
                     line(
                         t,
@@ -182,8 +181,14 @@ pub fn view(t: Theme, a: &App, v: &ChartView) -> El {
             }
         }),
     );
+    let right = if a.details_visible {
+        t.l.details.padding
+    } else {
+        40.
+    };
     let mut body = col()
-        .px(40.)
+        .pl(40.)
+        .pr(right)
         .pt(28.)
         .pb(28.)
         .w_full()
@@ -223,7 +228,8 @@ pub fn view(t: Theme, a: &App, v: &ChartView) -> El {
                 has_keys: a.scope().ctx == Ctx::Chart && a.hints.is_none(),
             };
             let w = super::super::home::list::stage_width(a)
-                - 80.
+                - 40.
+                - right
                 - if a.details_visible {
                     t.l.details.width
                 } else {

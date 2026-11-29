@@ -125,11 +125,21 @@ pub fn view(t: Theme, a: &App) -> El {
     );
     if rows.is_empty() || a.screens.metrics.unreadable {
         let msg = if a.screens.metrics.unreadable {
-            UNREADABLE
+            line(t, UNREADABLE, t.ty.ui, t.c.fg.alt)
         } else {
-            "No pinned charts yet · ␣mn makes one"
+            row()
+                .center_y()
+                .gap(6.)
+                .child(line(t, "No pinned charts yet ·", t.ty.ui, t.c.fg.alt))
+                .child(crate::ui::chip(t, a.scope(), "<leader>mn", false))
+                .child(line(t, "makes one", t.ty.ui, t.c.fg.alt))
+                .on_press(|a: &mut App| {
+                    if a.scope().ctx == Ctx::Metrics {
+                        super::pickers::show(a, "chart.new")
+                    }
+                })
         };
-        return body.child(line(t, msg, t.ty.ui, t.c.fg.alt).mx(12.).mt(14.));
+        return body.child(msg.mx(12.).mt(14.));
     }
     let width = super::super::home::list::width(a);
     let selected = selected(a);
@@ -141,7 +151,7 @@ pub fn view(t: Theme, a: &App) -> El {
                 .count();
             body = body.child(
                 row()
-                    .mt(18.)
+                    .mt(14.)
                     .mx(12.)
                     .center_y()
                     .gap(8.)
@@ -168,7 +178,10 @@ pub fn view(t: Theme, a: &App) -> El {
         head = head
             .child(line(t, range_words(c.range), t.ty.ui_small, t.c.fg.muted))
             .child(rune::spacer());
-        let mut pin = col().w_full().px(12.).mb(12.);
+        let same_group = rows
+            .get(i + 1)
+            .is_some_and(|next| next.project == c.project);
+        let mut pin = col().w_full().px(12.).mb(if same_group { 12. } else { 0. });
         if on {
             pin = pin.fill(t.c.surface.cursor_read);
             if a.scope().ctx == Ctx::Metrics {

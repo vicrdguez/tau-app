@@ -160,7 +160,7 @@ impl ScreenFloat for Picker {
                         t.c.fg.default
                     },
                 )
-                .min_w(130.0),
+                .min_w(if r.literal { 210. } else { 130. }),
             );
             content = content.child(
                 line(

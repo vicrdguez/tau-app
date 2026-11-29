@@ -1,5 +1,5 @@
 use super::{
-    chart::{Chart, Plot, known, plot_words, plots},
+    chart::{Chart, Plot, plot_words, plots, statistic},
     *,
 };
 use crate::{
@@ -242,38 +242,47 @@ fn metrics(a: &mut App, p: &str, new: bool) {
             .value()
             .and_then(|ps| ps.iter().find(|project| project.project.as_str() == p)),
     ) {
-        for d in cat.for_project(project) {
-            let mut c = Chart::new(p, &d.name);
-            let take = if new {
-                Take::New(c)
-            } else {
-                let prev = &v.unwrap().chart;
-                if prev.metric == d.name {
-                    c = prev.clone()
+        let defs = cat.for_project(project);
+        for source in defs.chunk_by(|a, b| a.source == b.source) {
+            let mut metrics = source.to_vec();
+            metrics.sort_by_key(|d| &d.name);
+            for d in metrics {
+                let mut c = Chart::new(p, &d.name);
+                let take = if new {
+                    Take::New(c)
                 } else {
-                    c.range = prev.range
+                    let prev = &v.unwrap().chart;
+                    if prev.metric == d.name {
+                        c = prev.clone()
+                    } else {
+                        c.range = prev.range
+                    };
+                    Take::Edit(c)
                 };
-                Take::Edit(c)
-            };
-            let row = m.add(
-                &d.name,
-                take,
-                !new && v.is_some_and(|v| v.chart.metric == d.name),
-            );
-            row.group = Some(d.source.clone());
-            row.literal = true;
-            row.detail = d.description.clone();
-            let kind = view::kind_name(d.kind);
-            row.note = match d.unit.as_deref() {
-                Some("token") => format!("{kind} · tokens"),
-                Some(u) => format!("{kind} · {u}"),
-                None => kind.into(),
-            };
+                let row = m.add(
+                    &d.name,
+                    take,
+                    !new && v.is_some_and(|v| v.chart.metric == d.name),
+                );
+                row.group = Some(d.source.clone());
+                row.literal = true;
+                row.detail = d.description.clone();
+                let kind = view::kind_name(d.kind);
+                row.note = match d.unit.as_deref() {
+                    Some("token") => format!("{kind} · tokens"),
+                    Some(u) => format!("{kind} · {u}"),
+                    None => format!("{kind} · no unit"),
+                };
+            }
         }
     }
     m.open(a)
 }
-fn values(a: &App, c: &Chart, key: &str) -> Vec<(Option<AttrValue>, Option<f64>)> {
+struct Values {
+    any: Option<f64>,
+    rows: Vec<(Option<AttrValue>, Option<f64>)>,
+}
+fn values(a: &App, c: &Chart, key: &str) -> Values {
     let mut filters = c.filters.clone();
     filters.remove(key);
     let mut values = vec![];
@@ -283,6 +292,8 @@ fn values(a: &App, c: &Chart, key: &str) -> Vec<(Option<AttrValue>, Option<f64>)
     {
         values.extend(d.values.iter().map(|v| (Some(v.clone()), None)));
     }
+    let declared = !values.is_empty();
+    let mut any = None;
     if let Some(cube) = c.cube(a) {
         let stat = c.plot.map_or_else(
             || {
@@ -291,13 +302,10 @@ fn values(a: &App, c: &Chart, key: &str) -> Vec<(Option<AttrValue>, Option<f64>)
             },
             |Plot { stat, .. }| stat,
         );
-        for strip in series(cube, &filters, Some(key)).strips {
-            let (n, b) = known(&strip.cells);
-            let amount = if stat == Stat::Count {
-                Some(n as f64)
-            } else {
-                b.and_then(|b| stat.of(&b))
-            };
+        let cut = series(cube, &filters, Some(key));
+        any = statistic(&cut.all, stat);
+        for strip in cut.strips {
+            let amount = statistic(&strip.cells, stat);
             if let Some((_, figure)) = values.iter_mut().find(|(v, _)| v == &strip.value) {
                 *figure = amount
             } else {
@@ -305,7 +313,13 @@ fn values(a: &App, c: &Chart, key: &str) -> Vec<(Option<AttrValue>, Option<f64>)
             }
         }
     }
-    values
+    if !declared {
+        values.sort_by(|a, b| {
+            b.1.unwrap_or(f64::NEG_INFINITY)
+                .total_cmp(&a.1.unwrap_or(f64::NEG_INFINITY))
+        });
+    }
+    Values { any, rows: values }
 }
 fn split(a: &App, c: &Chart) -> Menu {
     let mut m = Menu::new("Split", caption(c), "attribute", "attributes");
@@ -316,7 +330,7 @@ fn split(a: &App, c: &Chart) -> Menu {
         let mut next = c.clone();
         next.filters.remove(&key);
         next.by = Some(key.clone());
-        let n = values(a, c, &key).len();
+        let n = values(a, c, &key).rows.len();
         m.add(&key, Take::Edit(next), c.by.as_ref() == Some(&key))
             .detail = Noun::new("value", "values").count(n);
     }
@@ -342,7 +356,18 @@ fn keep(a: &App, c: &Chart) -> Menu {
         next.filters.remove(&key);
         let row = m.add(&format!("any {key}"), Take::Edit(next), current.is_none());
         row.group = Some(key.clone());
-        for (v, fig) in values(a, c, &key) {
+        let cut = values(a, c, &key);
+        let note = |current: bool, n: f64| {
+            format!(
+                "{}{}",
+                if current { "current · " } else { "" },
+                amount(n, unit)
+            )
+        };
+        if let Some(n) = cut.any {
+            row.note = note(current.is_none(), n);
+        }
+        for (v, fig) in cut.rows {
             let Some(v) = v else { continue };
             let mut next = c.clone();
             next.filters.insert(key.clone(), v.clone());
@@ -350,11 +375,7 @@ fn keep(a: &App, c: &Chart) -> Menu {
             let row = m.add(&v.label(), Take::Edit(next), on);
             row.group = Some(key.clone());
             if let Some(n) = fig {
-                row.note = [row.note.clone(), amount(n, unit)]
-                    .into_iter()
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                row.note = note(on, n);
             }
             if on {
                 m.selected = Some(row.value.clone())
