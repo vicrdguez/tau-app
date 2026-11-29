@@ -45,6 +45,76 @@ pub(super) fn plot(
         layout,
     )
 }
+pub fn peek(t: Theme, a: &App) -> El {
+    let Some(c) = selected(a) else { return col() };
+    let mut body = col()
+        .w_full()
+        .child(line(t, &c.metric, t.ty.mono, t.c.kind.literal));
+    let cut = c
+        .cut()
+        .into_iter()
+        .chain([range_words(c.range).into()])
+        .collect::<Vec<_>>()
+        .join(" · ");
+    body = body.child(
+        row()
+            .gap(5.)
+            .center_y()
+            .mt(4.)
+            .child(line(t, &c.project, t.ty.ui_small, t.c.kind.worker))
+            .child(line(t, &format!("· {cut}"), t.ty.ui_small, t.c.fg.alt)),
+    );
+    let desc = |s: &str| {
+        text(s.to_owned())
+            .font(t.ty.ui)
+            .color(t.c.fg.alt)
+            .wrap()
+            .w_full()
+    };
+    let head = |s: &str, meta: &str| {
+        row()
+            .w_full()
+            .mt(18.)
+            .center_y()
+            .child(line(t, s, t.ty.group, t.c.kind.you))
+            .child(rune::spacer())
+            .child(line(t, meta, t.ty.ui_small, t.c.fg.muted))
+    };
+    match read(a, c, None) {
+        Drawn::Line(msg) => body.child(desc(&msg).mt(16.)),
+        Drawn::Chart(s) => {
+            body = body.child(desc(&s.summary).mt(16.));
+            if let Some(by) = &c.by {
+                body = body.child(head(
+                    &format!("by {by}"),
+                    &format!("one scale, {}", s.scale.replace(" tokens per", " per")),
+                ));
+            }
+            let w = if a.scope().ctx == Ctx::Peek {
+                super::super::stage_width(t, a) - 72.
+            } else {
+                t.l.peek.width - 56.
+            };
+            body.child(
+                plot(
+                    t,
+                    w,
+                    &s,
+                    if c.by.is_some() {
+                        ui::Layout::Peek
+                    } else {
+                        ui::Layout::Pin
+                    },
+                    None,
+                )
+                .mt(8.),
+            )
+            .child(head("newest bucket", "still filling"))
+            .child(desc(&s.readout).mt(6.))
+        }
+    }
+}
+
 pub fn view(t: Theme, a: &App) -> El {
     let rows = visible(a);
     let mut body = col().w_full().pt(28.).px(28.).child(

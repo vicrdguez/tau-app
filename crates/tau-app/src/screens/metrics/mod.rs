@@ -291,6 +291,8 @@ fn move_cursor(a: &mut App, inv: &crate::app::Invocation, tx: &mut Tx) {
     }
 }
 
+pub use board::peek;
+
 pub struct Metrics;
 impl Screen for Metrics {
     fn ctx(&self, a: &App) -> Ctx {

@@ -121,7 +121,15 @@ pub fn settle_scene(a: &mut App) {
     request(a, id);
     crate::app::link::settle(a);
 }
+fn metric_board(a: &App) -> bool {
+    a.stage == Stage::Place(Place::Metrics)
+        && a.screens.metrics.view.is_none()
+        && !a.floats.last().is_some_and(|(_, f)| *f == Focus::Sidebar)
+}
 fn open_float(a: &mut App, _: &Invocation, _: &mut Tx) {
+    if a.focus == Focus::Stage && metric_board(a) && super::metrics::selected(a).is_none() {
+        return;
+    }
     if a.focus != Focus::Sidebar
         && (list::stage_width(a) >= 1000.0 || !matches!(a.stage, Stage::Place(_)))
     {
@@ -142,6 +150,13 @@ fn keys(a: &mut App, inv: &Invocation, _: &mut Tx) {
         return;
     }
     if k == Key::plain(Code::Enter) {
+        if metric_board(a) {
+            a.close_float();
+            let from = crate::nav::here(a);
+            super::metrics::open_selected(a);
+            crate::nav::left(a, from);
+            return;
+        }
         let id = target(a);
         a.close_float();
         if let Some(id) = id {
@@ -163,7 +178,11 @@ fn keys(a: &mut App, inv: &Invocation, _: &mut Tx) {
         };
         a.sidebar_cursor = rows[to].clone();
     } else {
-        home::motion(a, &[k], None);
+        if metric_board(a) {
+            super::metrics::motion(a, &[k], None);
+        } else {
+            home::motion(a, &[k], None);
+        }
     }
     let id = target(a);
     request(a, id.clone());
@@ -245,6 +264,9 @@ fn as_of(a: &App) -> String {
     }
 }
 fn body(t: Theme, a: &App) -> El {
+    if metric_board(a) {
+        return super::metrics::peek(t, a);
+    }
     match &a.screens.peek.shown {
         Some(RowId::Decision(d)) => decision(t, a, d),
         Some(RowId::Conversation(c)) => conversation(t, a, c),

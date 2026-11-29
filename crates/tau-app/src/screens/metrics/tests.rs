@@ -168,6 +168,32 @@ fn unanswered_refresh_keeps_the_figure_and_labels_its_time() {
     assert!(s.summary.ends_with(&stamp));
 }
 
+#[test]
+fn narrow_peek_uses_the_board_selection_and_opens_that_pin() {
+    let mut a = App::default();
+    a.window = [800., 600.];
+    a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
+    link::settle(&mut a);
+    press(&mut a, "K");
+    assert_eq!(a.scope().ctx, crate::keys::Ctx::Peek);
+    press(&mut a, "j");
+    let mut rt = testing::window_at(a, [800., 600.]);
+    assert!(
+        rt.elements()
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .any(|s| s.contains("$14.20 in the last 7 days"))
+    );
+    rt.update(|a, _| {
+        press(a, "<CR>");
+        assert_eq!(a.scope().ctx, crate::keys::Ctx::Chart);
+        assert_eq!(
+            a.screens.metrics.view.as_ref().unwrap().chart.metric,
+            "pi.ai.cost"
+        );
+    });
+}
+
 fn fixture() -> App {
     let setup = testing::paired(false);
     let mut app = App::launch(setup.link);
