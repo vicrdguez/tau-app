@@ -194,6 +194,61 @@ fn narrow_peek_uses_the_board_selection_and_opens_that_pin() {
     });
 }
 
+#[test]
+fn chart_scenes_put_the_only_plot_cursor_on_the_selected_strip_when_the_stage_has_keys() {
+    for (name, side, count) in [
+        ("metrics-chart-split", false, 1),
+        ("metrics-chart-split", true, 0),
+        ("metrics-keep-picker", false, 0),
+    ] {
+        let mut a = App::default();
+        crate::app::scenes::all()
+            .iter()
+            .find(|(n, _)| *n == name)
+            .expect(name)
+            .1(&mut a);
+        if side {
+            press(&mut a, "<C-h>");
+        }
+        let rt = testing::window(a);
+        let els = rt.elements();
+        let root = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("metric-chart"))
+            .unwrap();
+        let bars: Vec<_> = els
+            .iter()
+            .filter(|e| e.path.starts_with(&root.path) && e.fill == rt.state.theme().c.state.attn)
+            .collect();
+        assert_eq!(bars.len(), count, "{name} sidebar={side}");
+        if let Some(bar) = bars.first() {
+            let label = els
+                .iter()
+                .find(|e| e.text.as_deref() == Some("claude-sonnet-4-5"))
+                .unwrap();
+            assert_eq!(bar.rect[3], 2.);
+            assert!((bar.rect[1] - label.rect[1]).abs() < 48.);
+        }
+    }
+}
+
+#[test]
+fn full_chart_scene_uses_the_fixture_week_not_todays_clock() {
+    let mut a = App::default();
+    crate::app::scenes::all()
+        .iter()
+        .find(|(n, _)| *n == "metrics-chart")
+        .unwrap()
+        .1(&mut a);
+    assert!(a.details_visible);
+    let v = a.screens.metrics.view.as_ref().unwrap();
+    let Drawn::Chart(s) = read(&a, &v.chart, Some(v.cursor.clone())) else {
+        panic!("no measurements")
+    };
+    assert_eq!(s.figure, "1.24 M tokens");
+    assert!(s.readout.ends_with("76.5 k tokens"));
+}
+
 fn fixture() -> App {
     let setup = testing::paired(false);
     let mut app = App::launch(setup.link);

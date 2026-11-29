@@ -1,6 +1,7 @@
 mod board;
 pub mod chart;
 mod pickers;
+mod scenes;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -388,6 +389,9 @@ impl Screen for Metrics {
             parts.push(Crumb::ShowAll(|a| filter(a, None)))
         }
         parts
+    }
+    fn scenes(&self) -> Vec<crate::app::scenes::Scene> {
+        scenes::all()
     }
     fn has_details(&self, a: &App) -> bool {
         a.screens.metrics.view.is_some()
