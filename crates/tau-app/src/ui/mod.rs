@@ -3,6 +3,8 @@
 
 mod badge;
 mod brand;
+#[cfg(test)]
+mod chart;
 mod keys;
 mod marks;
 mod rows;
