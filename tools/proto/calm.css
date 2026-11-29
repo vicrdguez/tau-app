@@ -587,7 +587,7 @@ svg.i.olive{color:var(--olive)}
 /* the peek column empty while nothing has arrived */
 .peek:empty{padding:0}
 
-/* ───── Metrics (../../design/metrics.md, with the UI review's changes) ─────
+/* ───── Metrics (../../design/spec.md §5.10) ─────
    No new tokens. Bars fg.muted, the bucket under the time cursor fg, the band border.strong, the mean line fg; the newest bucket an
    outline; the time cursor a neutral column (surface.cursor.read) and, where it crosses the selected row, a 2 px coral bar. */
 .mname{font:400 12px/16px "Iosevka";color:var(--orange);white-space:nowrap}
