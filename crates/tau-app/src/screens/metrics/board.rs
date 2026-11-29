@@ -83,11 +83,16 @@ pub fn peek(t: Theme, a: &App) -> El {
     match read(a, c, None) {
         Drawn::Line(msg) => body.child(desc(&msg).mt(16.)),
         Drawn::Chart(s) => {
-            body = body.child(desc(&s.summary).mt(16.));
+            body = body.child(super::view::summary(t, &s, t.ty.ui_small).mt(10.));
             if let Some(by) = &c.by {
                 body = body.child(head(
                     &format!("by {by}"),
-                    &format!("one scale, {}", s.scale.replace(" tokens per", " per")),
+                    &format!(
+                        "one scale, {} to {} {}",
+                        s.ticks[2],
+                        s.ticks[0],
+                        crate::copy::metrics::bucket_words(c.range)
+                    ),
                 ));
             }
             let w = if a.scope().ctx == Ctx::Peek {
@@ -110,7 +115,7 @@ pub fn peek(t: Theme, a: &App) -> El {
                 .mt(8.),
             )
             .child(head("newest bucket", "still filling"))
-            .child(desc(&s.readout).mt(6.))
+            .child(super::view::readout(t, &s.readout).mt(6.))
         }
     }
 }
@@ -219,10 +224,15 @@ pub fn view(t: Theme, a: &App) -> El {
             pin.key(format!("metrics-pin-{i}"))
                 .on_press(move |a: &mut App| {
                     if a.floats.is_empty() {
-                        let from = crate::nav::here(a);
+                        a.focus = crate::app::Focus::Stage;
                         select(a, Some(c.clone()));
+                    }
+                })
+                .on_double_press(|a: &mut App| {
+                    if a.floats.is_empty() {
+                        let from = crate::nav::here(a);
                         open_selected(a);
-                        crate::nav::left(a, from);
+                        crate::nav::left(a, from)
                     }
                 }),
         );

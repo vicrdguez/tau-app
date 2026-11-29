@@ -8,7 +8,7 @@ use crate::{
     copy::metrics::{bucket_words, range_words},
     ui::{self, chart as plot},
 };
-use rune::{col, icon, row, text};
+use rune::{col, icon, row};
 use tau_client::telemetry::{Kind, Range};
 
 pub fn limits(a: &App, c: &Chart) -> String {
@@ -30,11 +30,31 @@ pub(super) fn kind_name(k: Kind) -> &'static str {
     }
 }
 fn words(t: Theme, s: &str) -> El {
-    text(s.to_owned())
-        .font(t.ty.ui_small)
-        .color(t.c.fg.alt)
-        .w_full()
-        .wrap()
+    line(t, s, t.ty.ui_small, t.c.fg.alt).w_full().wrap()
+}
+pub(super) fn summary(t: Theme, s: &chart::Shown, font: rune::TextStyle) -> El {
+    rune::rich(
+        s.summary.clone(),
+        s.figures
+            .iter()
+            .map(|r| rune::Span::new(r.start, r.end).color(t.c.fg.default))
+            .collect(),
+    )
+    .font(font)
+    .color(t.c.fg.alt)
+    .wrap()
+    .w_full()
+}
+pub(super) fn readout(t: Theme, s: &str) -> El {
+    let time = s.find(" · ").unwrap_or(s.len());
+    rune::rich(
+        s.to_owned(),
+        vec![rune::Span::new(0, time).mono().color(t.c.fg.alt)],
+    )
+    .font(t.ty.ui_small)
+    .color(t.c.fg.default)
+    .wrap()
+    .w_full()
 }
 pub fn details(t: Theme, a: &App) -> El {
     let mut body = col().pt(28.).px(t.l.details.padding).w_full();
@@ -197,14 +217,7 @@ pub fn view(t: Theme, a: &App, v: &ChartView) -> El {
     body = match drawn {
         Drawn::Line(msg) => body.child(words(t, &msg).mt(24.)),
         Drawn::Chart(s) => {
-            body = body.child(
-                text(s.summary.clone())
-                    .font(t.ty.ui)
-                    .color(t.c.fg.alt)
-                    .wrap()
-                    .w_full()
-                    .mt(24.),
-            );
+            body = body.child(summary(t, &s, t.ty.ui).mt(24.));
             if let Some(by) = &c.by {
                 body = body.child(
                     words(
@@ -237,7 +250,7 @@ pub fn view(t: Theme, a: &App, v: &ChartView) -> El {
                 };
             body = body
                 .child(board::plot(t, w.max(1.), &s, layout, Some(cursor)).mt(18.))
-                .child(words(t, &s.readout).mt(14.));
+                .child(readout(t, &s.readout).mt(14.));
             for msg in &s.unknown {
                 body = body.child(
                     row()

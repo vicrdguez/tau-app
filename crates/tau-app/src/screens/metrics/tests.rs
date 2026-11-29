@@ -269,6 +269,35 @@ fn full_chart_scene_uses_the_fixture_week_not_todays_clock() {
     assert!(value.rect[1] >= label.rect[1] + label.rect[3]);
 }
 
+#[test]
+fn pin_press_selects_for_peek_without_opening_the_chart() {
+    let mut a = App::default();
+    a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
+    link::settle(&mut a);
+    let mut rt = testing::window(a);
+    testing::click(&mut rt, "metrics-pin-1");
+    assert_eq!(rt.state.scope().ctx, crate::keys::Ctx::Metrics);
+    assert_eq!(super::selected(&rt.state).unwrap().metric, "pi.ai.cost");
+}
+
+#[test]
+fn histogram_total_readout_reports_the_plotted_total_not_the_mean() {
+    let mut a = fixture();
+    let mut c: Chart =
+        serde_json::from_value(testing::fixture().value()["local"]["metrics"]["pins"][2].clone())
+            .unwrap();
+    c.plot = Some(Plot {
+        stat: Stat::Total,
+        mark: PlotMark::Bars,
+    });
+    fetch(&mut a, &c);
+    assert!(
+        drawn(&a, &c)
+            .readout
+            .ends_with("so far 9 measurements · total 25 m")
+    );
+}
+
 fn fixture() -> App {
     let setup = testing::paired(false);
     let mut app = App::launch(setup.link);

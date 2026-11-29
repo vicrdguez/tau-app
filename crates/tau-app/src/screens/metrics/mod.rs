@@ -38,6 +38,7 @@ pub struct State {
     undo: Option<(usize, Chart)>,
     loaded: Option<String>,
     unreadable: bool,
+    reveal: bool,
 }
 fn load(a: &mut App) {
     places::load(a);
@@ -121,6 +122,7 @@ pub fn wanted(a: &App) -> BTreeSet<MetricQuery> {
 }
 fn select(a: &mut App, c: Option<Chart>) {
     a.screens.places.metrics.cursor = c;
+    a.screens.metrics.reveal = true;
     places::save(a);
 }
 fn unpin(a: &mut App) {
@@ -362,8 +364,14 @@ impl Screen for Metrics {
         a.link.watch_metrics(wanted(a));
         a.link.refresh_metrics();
     }
-    fn poll(&self, a: &mut App, _: f64, _: &mut Tx) -> bool {
+    fn poll(&self, a: &mut App, _: f64, tx: &mut Tx) -> bool {
         if a.stage == Stage::Place(Place::Metrics) {
+            if a.screens.metrics.view.is_none()
+                && std::mem::take(&mut a.screens.metrics.reveal)
+                && let Some(i) = visible(a).iter().position(|c| Some(*c) == selected(a))
+            {
+                tx.scroll_into_view(format!("metrics-pin-{i}"));
+            }
             a.link.watch_metrics(wanted(a));
             return sync(a);
         }

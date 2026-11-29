@@ -172,6 +172,7 @@ pub struct Shown {
     pub strips: Vec<Track>,
     pub order: Vec<Option<AttrValue>>,
     pub summary: String,
+    pub figures: Vec<std::ops::Range<usize>>,
     pub figure: String,
     pub plot_words: String,
     pub scale: String,
@@ -210,7 +211,7 @@ pub fn known(cells: &[Option<Bucket>]) -> (u64, Option<Bucket>) {
 pub fn statistic(cells: &[Option<Bucket>], stat: Stat) -> Option<f64> {
     let (n, b) = known(cells);
     if stat == Stat::Count {
-        (!cells.iter().all(Option::is_none)).then_some(n as f64)
+        (n > 0).then_some(n as f64)
     } else {
         b.and_then(|b| stat.of(&b))
     }
@@ -302,6 +303,7 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
         Kind::Counter => fig.clone(),
     };
     let mut summary = format!("{primary} in the {range}");
+    let mut figures = Vec::from_iter(std::iter::once(0..primary.len()));
     if !c.filters.is_empty() {
         summary += &format!(
             " where {}",
@@ -330,7 +332,12 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
         );
     }
     if kind == Kind::Histogram {
-        summary += &format!(" · {fig} · min {}", amount_of(Stat::Min, b, unit));
+        for (name, stat) in [("mean", Stat::Mean), ("max", Stat::Max), ("min", Stat::Min)] {
+            summary += &format!(" · {name} ");
+            let start = summary.len();
+            summary += &amount_of(stat, b, unit);
+            figures.push(start..summary.len());
+        }
     }
     for note in [
         c.def(app)
@@ -447,7 +454,19 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
         None => "no measurements".into(),
         Some(b) if plot.stat == Stat::Count => measurement(b.count),
         Some(b) if kind == Kind::Histogram => {
-            format!("{} · {}", measurement(b.count), histogram(Some(b), unit))
+            let value = match plot.stat {
+                Stat::Mean => histogram(Some(b), unit),
+                stat => format!(
+                    "{} {}",
+                    match stat {
+                        Stat::Min => "min",
+                        Stat::Max => "max",
+                        _ => "total",
+                    },
+                    amount_of(stat, Some(b), unit)
+                ),
+            };
+            format!("{} · {value}", measurement(b.count))
         }
         b => amount_of(plot.stat, b, unit),
     };
@@ -498,6 +517,7 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
     );
     Drawn::Chart(Box::new(Shown {
         summary,
+        figures,
         figure: fig,
         plot_words: plot_words(chosen, kind, c.range),
         readout,
