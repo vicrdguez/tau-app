@@ -22,6 +22,7 @@ pub enum Place {
     Conversations,
     Timeline,
     Projects,
+    Metrics,
     Faults,
 }
 
@@ -32,6 +33,7 @@ impl Place {
             Place::Conversations => "Conversations",
             Place::Timeline => "Timeline",
             Place::Projects => "Projects",
+            Place::Metrics => "Metrics",
             Place::Faults => "Faults",
         }
     }

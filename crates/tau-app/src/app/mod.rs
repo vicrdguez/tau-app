@@ -296,6 +296,7 @@ impl App {
                 Place::Conversations,
                 Place::Timeline,
                 Place::Projects,
+                Place::Metrics,
             ]
             .map(Row::Place),
         );

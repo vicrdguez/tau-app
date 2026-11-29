@@ -6,6 +6,7 @@ pub mod connect;
 pub mod conversation;
 pub mod decision;
 pub mod home;
+pub mod metrics;
 pub mod peek;
 pub mod places;
 pub mod project;
@@ -33,6 +34,7 @@ pub enum ScreenId {
     Home,
     /// Conversations, Timeline and Faults.
     Places,
+    Metrics,
     /// The Projects place and the Project view.
     Project,
     /// The peek column of Home and the places, and the peek float.
@@ -41,11 +43,12 @@ pub enum ScreenId {
     Decision,
 }
 
-pub const ALL: [ScreenId; 8] = [
+pub const ALL: [ScreenId; 9] = [
     ScreenId::Connect,
     ScreenId::Start,
     ScreenId::Home,
     ScreenId::Places,
+    ScreenId::Metrics,
     ScreenId::Project,
     ScreenId::Peek,
     ScreenId::Conversation,
@@ -59,6 +62,7 @@ pub fn of(stage: &Stage) -> ScreenId {
         Stage::Start => ScreenId::Start,
         Stage::Place(Place::Home) => ScreenId::Home,
         Stage::Place(Place::Projects) | Stage::Item(Item::Project(_)) => ScreenId::Project,
+        Stage::Place(Place::Metrics) => ScreenId::Metrics,
         Stage::Place(_) => ScreenId::Places,
         Stage::Item(Item::Conversation { .. }) => ScreenId::Conversation,
         Stage::Item(Item::Decision { .. }) => ScreenId::Decision,
@@ -72,6 +76,7 @@ pub fn get(id: ScreenId) -> &'static dyn Screen {
         ScreenId::Home => &home::Home,
         ScreenId::Places => &places::Places,
         ScreenId::Project => &project::Project,
+        ScreenId::Metrics => &metrics::Metrics,
         ScreenId::Peek => &peek::Peek,
         ScreenId::Conversation => &conversation::Conversation,
         ScreenId::Decision => &decision::Decision,

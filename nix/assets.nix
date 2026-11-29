@@ -43,6 +43,7 @@ let
     "arrow--down"
     "bot"
     "caret--right"
+    "chart--column"
     "chat"
     "checkbox"
     "checkbox--checked"

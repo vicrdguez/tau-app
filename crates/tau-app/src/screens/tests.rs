@@ -25,6 +25,7 @@ fn each_stage_is_drawn_by_its_family() {
         (Stage::Start, ScreenId::Start),
         (Stage::Place(Place::Home), ScreenId::Home),
         (Stage::Place(Place::Faults), ScreenId::Places),
+        (Stage::Place(Place::Metrics), ScreenId::Metrics),
         (Stage::Place(Place::Conversations), ScreenId::Places),
         (Stage::Place(Place::Timeline), ScreenId::Places),
         (Stage::Place(Place::Projects), ScreenId::Project),
@@ -100,6 +101,14 @@ fn a_family_global_runs_from_any_page() {
     a.show(Stage::Place(Place::Home));
     run(&mut a, "conv.new");
     assert_eq!(a.stage, Stage::Start);
+    run(&mut a, "open.metrics");
+    assert_eq!(a.stage, Stage::Place(Place::Metrics));
+    assert_eq!(a.scope().ctx, Ctx::Metrics);
+    assert!(
+        a.sidebar_rows()
+            .0
+            .contains(&crate::frame::Row::Place(Place::Metrics))
+    );
 }
 
 #[test]
