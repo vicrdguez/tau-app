@@ -63,7 +63,7 @@ The prototype's builder listed 18 ambiguities and 5 weak spots. Each was ruled o
 **Accepted differences** found in the final pass, now written into the spec:
 
 - Carbon's `stop-sign--filled` still read as a circle at 14 px (its glyph is inset, with rounded corners), so the mark is the client's own octagon on a whole-pixel 14 × 14 grid with square corners (`reference/visual-language.md` §6, `tokens.json` `tau.icon.failed_mark`).
-- In the Project view's 200 px margin, `Conversations` puts its counts on a second line (`spec.md` §5.10).
+- In the Project view's 200 px margin, `Conversations` puts its counts on a second line (`spec.md` §5.9).
 - Home's Failed and Running rows keep a fixed 132 px reason or model column, which leaves a gap before the time on short reasons (`spec.md` §5.2, `tokens.json` `tau.layout.row_slots`).
 - The which-key heads read `leader · display only · decides nothing` and `answer · every command reads back what it sends before y` (`reference/grammar.md` §5).
 
@@ -93,7 +93,23 @@ One challenger read the calm package against the core's source on 2026-11-15 and
 
 The final prototype pass (§1) rendered every image change the rulings made; five small gaps it found between text and states were settled in the text (zero cursors while starting and before any data; a lit hint's colour; a faulted kind cut before its `after` span drops; `as of` on a revoked decision; the hidden-sidebar `○ connecting` noted as not rendered).
 
-## 7. Reasoned only
+## 7. Metrics
+
+The Metrics place (`spec.md` §5.10) was drafted on 2026-11-23 and reviewed on 2026-11-24 against `reference/visual-language.md`, `spec.md` and the built app. The owner looked at the revised text and its mockups and accepted it.
+
+**Measured,** from `tokens.json`, on `surface.read` (Ember / Soft / Light):
+- `fg.muted` bars: 6.09 / 6.30 / 5.95 : 1.
+- The min-to-max band in `border.strong`: 1.67 / 1.72 / 1.84 on the stage and 1.43 / 1.45 / 1.56 under the time cursor's column, above `tau.fill_cue_min` (1.15).
+- Rejected by the review: `fg.alt` bars, 7.8:1 against the stage and 1.5:1 from body text, the loudest thing on a board of strips; and a `border.hairline` band, 1.30:1 on the stage and 1.11:1 under the cursor column, below the fill-cue floor.
+
+**Measured,** on the prototype: states 48 to 55 (`../tools/proto/states.md`, rendered to `mockups/metrics-*.png`) pass every check family. Their telemetry is made up.
+
+**Reasoned only:**
+- The server's telemetry contract (`client.md` §4), read from tau `trunk` at `a371345` (PR #131); no client has called `telemetry` or `metrics`.
+- The size of a `metrics` reply over each range (`open-questions.md` §3).
+- Drawing charts with rune's canvas.
+
+## 8. Reasoned only
 
 - Everything about rune: wrap with pills, the virtual list at long transcripts, key timestamps against the drawn frame, IME behaviour. The earlier rune spike (E-RUNE-1) measured wrapping and fonts for the Render client, not these screens.
 - Every behaviour of the server, from `docs/core` and `packages/host/src`; no client has run against a real `tau`.
