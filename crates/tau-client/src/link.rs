@@ -92,6 +92,11 @@ impl Link {
         Link::start(config, Store::none(), paired, Arc::new(transport))
     }
 
+    /// Wall time on the same clock the link uses for its fetch windows.
+    pub fn wall_now(&self) -> crate::Wall {
+        self.clock.now().wall
+    }
+
     /// A link over any transport.
     pub fn with_transport(config: LinkConfig, transport: Arc<dyn Transport>) -> Link {
         let store = config.dir.clone().map_or_else(Store::none, Store::at);

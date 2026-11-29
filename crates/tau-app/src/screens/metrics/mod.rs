@@ -1,3 +1,6 @@
+pub mod chart;
+#[cfg(test)]
+mod tests;
 use super::Screen;
 use crate::{
     app::{App, Handler, Stage},
