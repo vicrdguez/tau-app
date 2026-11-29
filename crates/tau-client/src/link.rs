@@ -14,9 +14,10 @@ use crate::outbox::{NotSent, Outbox, Write};
 use crate::sse::Frame;
 use crate::store::{ClientConfig, Secrets, Store};
 use crate::streams::StreamId;
+use crate::telemetry::MetricQuery;
 use crate::transport::{StreamHandle, Target, Transport};
 use crate::wire::Token;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -86,12 +87,8 @@ impl Link {
             clock: Arc::new(SystemClock),
         };
         let paired = Some((fixture.url(), Device::new(fixture.device())));
-        Link::start(
-            config,
-            Store::none(),
-            paired,
-            Arc::new(FixtureTransport::new(fixture)),
-        )
+        let transport = FixtureTransport::at(fixture, config.clock.now().wall);
+        Link::start(config, Store::none(), paired, Arc::new(transport))
     }
 
     /// A link over any transport.
@@ -223,6 +220,14 @@ impl Link {
 
     pub fn fetch_options(&mut self, project: Project) {
         self.command(|e, now| e.fetch_options(project, now))
+    }
+
+    pub fn watch_metrics(&mut self, queries: BTreeSet<MetricQuery>) {
+        self.command(|e, now| e.watch_metrics(queries, now))
+    }
+
+    pub fn refresh_metrics(&mut self) {
+        self.command(|e, now| e.refresh_metrics(now))
     }
 
     pub fn refresh_catalogue(&mut self) {

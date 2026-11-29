@@ -8,6 +8,7 @@ use crate::model::Server;
 use crate::outbox::{Next, Outbox, OutboxEntry, StartWith, WriteCall, WriteState};
 use crate::sse::{EndReason, Frame};
 use crate::streams::{EndCause, Phase, Stream, StreamId, StreamKey};
+use crate::telemetry::MetricQuery;
 use crate::wire::{
     CallName, ConversationRow, Fault, HistoryQuery, Outcome, Refusal, RefusalCode, Request, Token,
     Unknown,
@@ -212,6 +213,7 @@ pub enum PairFailure {
 
 mod fetch;
 mod link;
+mod metrics;
 mod writes;
 
 /// Where the link stands with the server.
@@ -239,6 +241,7 @@ enum Purpose {
     Catalogue(CallName),
     RefreshModels,
     Options(Project),
+    Metrics(MetricQuery),
     Conversations {
         project: Project,
         rows: Vec<ConversationRow>,
@@ -311,6 +314,7 @@ pub struct Engine {
     focused: bool,
     polls: BTreeMap<Project, Polls>,
     watched: Option<DecisionRef>,
+    metrics_due: BTreeMap<MetricQuery, Option<Mono>>,
     /// Decisions to fetch again, and when.
     refetch: BTreeMap<DecisionRef, Mono>,
     /// When a label was last looked for, found or not: at most once a minute.
@@ -364,6 +368,7 @@ impl Engine {
             focused: false,
             polls: BTreeMap::new(),
             watched: None,
+            metrics_due: BTreeMap::new(),
             refetch: BTreeMap::new(),
             label_tried: HashMap::new(),
             gap_retries: Vec::new(),
@@ -486,6 +491,9 @@ impl Engine {
             }
         }
         if self.conn == Conn::Ready {
+            if self.focused {
+                at.extend(self.metrics_due.values().flatten().copied());
+            }
             for polls in self.polls.values() {
                 at.extend(
                     [polls.conversations.due, polls.faults.due]
@@ -538,6 +546,7 @@ impl Engine {
         }
         self.tick_streams(now);
         self.tick_polls(now);
+        self.tick_metrics(now);
         self.tick_outbox(now);
         let due: Vec<DecisionRef> = self
             .refetch

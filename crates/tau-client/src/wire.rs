@@ -21,6 +21,8 @@ pub enum CallName {
     /// `POST /v1/`: no such call, so the server answers `unknown_call` with its list of calls (`client.md` §7).
     Handshake,
     Extensions,
+    Telemetry,
+    Metrics,
     Models,
     Projects,
     Bind,
@@ -49,6 +51,8 @@ impl CallName {
             CallName::Pair => "pair",
             CallName::Handshake => "",
             CallName::Extensions => "extensions",
+            CallName::Telemetry => "telemetry",
+            CallName::Metrics => "metrics",
             CallName::Models => "models",
             CallName::Projects => "projects",
             CallName::Bind => "bind",
@@ -105,6 +109,7 @@ pub enum RefusalCode {
     Unauthorized,
     UnknownCall,
     UnknownProject,
+    TelemetryUnavailable,
     UnknownConversation,
     UnknownDecision,
     Conflict,
@@ -124,12 +129,13 @@ pub enum RefusalCode {
     Other(String),
 }
 
-const CODES: [(RefusalCode, &str); 21] = [
+const CODES: [(RefusalCode, &str); 22] = [
     (RefusalCode::BadRequest, "bad_request"),
     (RefusalCode::BadCursor, "bad_cursor"),
     (RefusalCode::Unauthorized, "unauthorized"),
     (RefusalCode::UnknownCall, "unknown_call"),
     (RefusalCode::UnknownProject, "unknown_project"),
+    (RefusalCode::TelemetryUnavailable, "telemetry_unavailable"),
     (RefusalCode::UnknownConversation, "unknown_conversation"),
     (RefusalCode::UnknownDecision, "unknown_decision"),
     (RefusalCode::Conflict, "conflict"),

@@ -1,6 +1,6 @@
 //! `Server`: everything the server said, as last received. The UI reads it and never writes it.
 //!
-//! Each thing fetched is [`Known`]: not received yet, held as of a time, or gone from the server. The UI must
+//! Most reads are [`Known`]: not received yet, held as of a time, or gone from the server. The UI must
 //! never draw calm before data arrives (`spec.md` §4.8), so "not yet" is its own state, not an empty list.
 
 use crate::clock::{Mono, Wall};
@@ -8,9 +8,10 @@ use crate::ids::{
     ConvRef, ConversationId, DecisionId, DecisionRef, Device, EntryId, Project, Subject,
 };
 use crate::shapes::{Docs, Entry, EntryBody, label};
+use crate::telemetry::{Catalogue, Cube, MetricQuery};
 use crate::wire::{
     ConversationRow, DecisionView, ExtensionInfo, Fault, ModelInfo, OpenDecision, OptionsItem,
-    ProjectView,
+    ProjectView, RefusalCode,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -44,6 +45,23 @@ impl<T> Known<T> {
     }
 }
 
+/// The last outcome for one metric query. An unanswered refresh keeps the last cube and its time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MetricRead {
+    Have {
+        cube: Cube,
+        at: Wall,
+        no_reply_since: Option<Wall>,
+    },
+    Refused {
+        code: RefusalCode,
+        message: String,
+    },
+    NoReply {
+        since: Wall,
+    },
+}
+
 /// The one read-only model of one server.
 #[derive(Clone, Debug, Default)]
 pub struct Server {
@@ -52,6 +70,8 @@ pub struct Server {
     pub projects: Known<Vec<ProjectView>>,
     pub extensions: Known<Vec<ExtensionInfo>>,
     pub models: Known<Vec<ModelInfo>>,
+    pub telemetry: Known<Catalogue>,
+    pub metrics: BTreeMap<MetricQuery, MetricRead>,
     /// Open decisions across projects, live while the inbox stream is up; `at` is the last frame's time.
     pub inbox: Known<Inbox>,
     /// Per project, every page of `conversations`, newest first.

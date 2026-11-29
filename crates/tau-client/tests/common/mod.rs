@@ -270,6 +270,13 @@ impl Harness {
         self.done(extensions, &fixture()["calls"]["extensions"]["result"]);
         let (models, _) = self.call(CallName::Models);
         self.done(models, &fixture()["calls"]["models"]["result"]);
+        let (telemetry, _) = self.call(CallName::Telemetry);
+        self.done(
+            telemetry,
+            fixture()["calls"]["telemetry"]
+                .get("result")
+                .unwrap_or(&json!({"items":[]})),
+        );
         let opens = self.opens();
         let inbox = opens
             .iter()

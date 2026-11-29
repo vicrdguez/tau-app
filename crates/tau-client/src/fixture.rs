@@ -1,6 +1,7 @@
 //! `design/fixture.json` as a server, for the UI's demo mode, headless renders and tests: every call and stream is
 //! answered in place from the fixture's replies and frames.
 
+use crate::clock::Wall;
 use crate::engine::StreamEvent;
 use crate::sse::Frame;
 use crate::transport::{Deliver, Reply, StreamHandle, Target, Transport};
@@ -59,6 +60,7 @@ impl Fixture {
 /// Writes answer with the shapes the server would send; nothing they do changes later answers.
 pub struct FixtureTransport {
     fixture: Fixture,
+    interval_shift_ms: i64,
     next: Mutex<HashMap<String, u64>>,
 }
 
@@ -66,7 +68,18 @@ impl FixtureTransport {
     pub fn new(fixture: Fixture) -> FixtureTransport {
         FixtureTransport {
             fixture,
+            interval_shift_ms: 0,
             next: Mutex::default(),
+        }
+    }
+
+    /// Keep the fixture's metric intervals on the server's ten-second grid at the session's clock.
+    pub fn at(fixture: Fixture, now: Wall) -> FixtureTransport {
+        let recorded = fixture.value()["now"].as_i64().unwrap_or(now.0);
+        let shift = (now.0 - recorded + 5_000).div_euclid(10_000) * 10_000;
+        FixtureTransport {
+            interval_shift_ms: shift,
+            ..Self::new(fixture)
         }
     }
 
@@ -82,12 +95,13 @@ impl FixtureTransport {
         match request.call {
             CallName::Handshake => envelope(&f["server"]["discovery"]["reply"]),
             CallName::Pair => envelope(&f["pair"]["reply"]),
-            CallName::Extensions | CallName::Models | CallName::Projects => {
+            CallName::Extensions | CallName::Models | CallName::Projects | CallName::Telemetry => {
                 Outcome::Done(f["calls"][request.call.path()]["result"].clone())
             }
             CallName::Options | CallName::Conversations | CallName::Faults => {
                 named(format!("{} {project}", request.call.path()), no_project())
             }
+            CallName::Metrics => self.metrics(body, project),
             CallName::Decision => {
                 let id = body["decision"].as_str().unwrap_or_default();
                 match f["calls"]["decision"].get(format!("{project}/{id}")) {
@@ -187,6 +201,55 @@ impl FixtureTransport {
                 refused("unknown_call", "Streams are not calls.".into())
             }
         }
+    }
+
+    fn metrics(&self, body: &Value, project: &str) -> Outcome {
+        let calls = &self.fixture.value()["calls"];
+        let name = body["name"].as_str().unwrap_or_default();
+        let Some(entry) = calls
+            .get(format!("metrics {project} {name}"))
+            .or_else(|| calls.get(format!("metrics {project}")))
+        else {
+            let known = calls["projects"]["result"]["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|p| p["project"] == project);
+            return if known {
+                Outcome::Done(json!({"items":[]}))
+            } else {
+                refused("unknown_project", format!("No project is named {project}."))
+            };
+        };
+        if let Some(r) = entry.get("refusal") {
+            return refused(
+                r["code"].as_str().unwrap_or_default(),
+                r["message"].as_str().unwrap_or_default().into(),
+            );
+        }
+        let bounds = body["startMin"].as_i64().unwrap_or(i64::MIN)
+            ..=body["startMax"].as_i64().unwrap_or(i64::MAX);
+        let filters = body["attributes"].as_object();
+        let items = entry["result"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let at = row["intervalMs"].as_i64()? + self.interval_shift_ms;
+                if !bounds.contains(&at)
+                    || row["name"] != name
+                    || filters.is_some_and(|f| {
+                        !f.iter().all(|(k, v)| row["attributes"].get(k) == Some(v))
+                    })
+                {
+                    return None;
+                }
+                let mut row = row.clone();
+                row["intervalMs"] = at.into();
+                Some(row)
+            })
+            .collect();
+        Outcome::Done(json!({"items":Value::Array(items)}))
     }
 
     fn next(&self, key: &str, first: u64) -> u64 {
