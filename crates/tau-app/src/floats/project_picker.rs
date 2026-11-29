@@ -16,6 +16,8 @@ pub struct Choice {
     pub detail: String,
     pub path: String,
     pub note: String,
+    pub group: Option<String>,
+    pub literal: bool,
     pub project: bool,
     pub error: bool,
 }
@@ -31,6 +33,8 @@ impl Choice {
             detail: detail.into(),
             path: String::new(),
             note: String::new(),
+            group: None,
+            literal: false,
             project: false,
             error: false,
         }
@@ -41,6 +45,7 @@ pub struct Picker {
     pub owner: ScreenId,
     pub title: String,
     pub subtitle: String,
+    pub meta: Option<String>,
     pub noun: Noun,
     rows: Vec<Choice>,
     model_rows: Option<fn(&App) -> Vec<Choice>>,
@@ -64,6 +69,7 @@ impl Picker {
             owner,
             title: title.into(),
             subtitle,
+            meta: None,
             noun,
             rows,
             model_rows: None,
@@ -123,7 +129,20 @@ impl ScreenFloat for Picker {
         let rows = self.filtered(&models);
         let selected = self.current(&rows).map(|r| &r.value);
         let mut body = col().w_full();
-        for r in &rows {
+        for (index, r) in rows.iter().enumerate() {
+            if let Some(group) = &r.group
+                && (index == 0 || rows[index - 1].group != r.group)
+            {
+                let count = rows[index..]
+                    .iter()
+                    .take_while(|c| c.group == r.group)
+                    .count();
+                body = body.child(
+                    ui::group_head(t, group, Some(count as u32))
+                        .px(24.0)
+                        .mt(if index == 0 { 0.0 } else { 12.0 }),
+                );
+            }
             let mut content = row().center_y().gap(12.0).w_full();
             if r.project {
                 content = content.child(icon(&carbon::FOLDER, 14.0).color(t.c.fg.muted));
@@ -132,8 +151,10 @@ impl ScreenFloat for Picker {
                 line(
                     t,
                     &r.label,
-                    t.ty.ui,
-                    if r.project {
+                    if r.literal { t.ty.mono_small } else { t.ty.ui },
+                    if r.literal {
+                        t.c.kind.literal
+                    } else if r.project {
                         t.c.kind.worker
                     } else {
                         t.c.fg.default
@@ -148,7 +169,8 @@ impl ScreenFloat for Picker {
                     t.ty.ui,
                     if r.error { t.c.text.failed } else { t.c.fg.alt },
                 )
-                .min_w(160.0),
+                .shrink()
+                .min_w(0.0),
             );
             if !r.path.is_empty() {
                 content = content.child(
@@ -201,7 +223,7 @@ impl ScreenFloat for Picker {
                 tag: None,
                 title: ui::title(t, &self.title),
                 subtitle: Some(self.subtitle.clone()),
-                meta: None,
+                meta: self.meta.clone(),
                 body,
                 input: Some(input),
                 hints,
