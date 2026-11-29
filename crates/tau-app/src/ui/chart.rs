@@ -1,5 +1,274 @@
 //! Charts of already scaled bucket values. The caller owns the data, scale and cursor.
 
+use rune::{Color, El, LineCap, Shape, col, el, el::canvas, icon, row, text};
+
+use crate::{assets::carbon, content, theme::Theme};
+
+/// One shared time grid. Each strip has the same number of buckets in time order.
+/// `filling_from` is the first unsettled index, or the bucket count if all are settled.
+pub struct Figure<'a> {
+    pub mark: Mark,
+    pub strips: &'a [Strip<'a>],
+    pub filling_from: usize,
+    pub cursor: Option<Cursor>,
+    pub description: &'a str,
+}
+
+/// One row on the common scale. `figure` is the whole-range figure, not the cursor's value.
+pub struct Strip<'a> {
+    pub label: &'a str,
+    pub figure: &'a str,
+    pub buckets: &'a [Bucket],
+}
+
+/// Full and Pin draw the first strip. Split and Peek draw every strip. Labels are bucket-start
+/// indices; ticks are top, middle and bottom. Pin and Peek ignore the time cursor.
+#[derive(Clone, Copy)]
+pub enum Layout<'a> {
+    Full {
+        ticks: [&'a str; 3],
+        labels: &'a [(usize, String)],
+    },
+    Split {
+        labels: &'a [(usize, String)],
+    },
+    Pin,
+    Peek,
+}
+
+/// Draw a figure into `width` points of available space, including the label and number columns.
+pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El {
+    let single = matches!(layout, Layout::Full { .. } | Layout::Pin);
+    let strips = if single {
+        figure.strips.get(..1).unwrap_or_default()
+    } else {
+        figure.strips
+    };
+    let mut chart = col().w(width).role("group").label(figure.description);
+    let Some(first) = strips.first() else {
+        return chart;
+    };
+    let unknown = strips.iter().any(|s| s.buckets.contains(&Bucket::Unknown));
+    let (left, right, gap, top, height, foot) = match layout {
+        Layout::Full { .. } => (0.0, 56.0, 16.0, 0.0, 280.0, 0.0),
+        Layout::Split { .. } => {
+            let left = if width - 180.0 - 64.0 - 32.0 < 400.0 {
+                120.0
+            } else {
+                180.0
+            };
+            (left, 64.0, 16.0, 6.0, 34.0, 8.0)
+        }
+        Layout::Pin => {
+            if unknown {
+                (0.0, 0.0, 0.0, 2.0, 34.0, 12.0)
+            } else {
+                (0.0, 0.0, 0.0, 2.0, 40.0, 6.0)
+            }
+        }
+        Layout::Peek => {
+            if unknown {
+                (140.0, 44.0, 12.0, 3.0, 19.0, 12.0)
+            } else {
+                (140.0, 44.0, 12.0, 3.0, 26.0, 5.0)
+            }
+        }
+    };
+    let x = if left > 0.0 { left + gap } else { 0.0 };
+    let end = width - if right > 0.0 { right + gap } else { 0.0 };
+    let plot = Plot {
+        width: (end - x).max(0.0),
+        top,
+        height,
+        foot,
+    };
+    let cursor = if matches!(layout, Layout::Pin | Layout::Peek) {
+        None
+    } else {
+        figure.cursor
+    };
+    let full = matches!(layout, Layout::Full { .. });
+    let row_h = plot.row_height();
+    let mut icons = Vec::new();
+    for (i, strip) in strips.iter().enumerate() {
+        let selected = cursor.is_some_and(|c| c.strip == i);
+        let mut line = el().size(width, row_h);
+        if !single && selected {
+            line = line.child(
+                el().absolute(-12.0, 0.0)
+                    .size(width + 24.0, row_h)
+                    .fill(t.c.surface.cursor_read),
+            );
+        }
+        let geometry = project(
+            figure.mark,
+            strip.buckets,
+            plot,
+            figure.filling_from,
+            cursor,
+            i,
+        );
+        for &center in &geometry.unknown {
+            let offset = if full {
+                7.0
+            } else if matches!(layout, Layout::Split { .. }) {
+                4.0
+            } else {
+                1.0
+            };
+            icons.push(
+                icon(&carbon::HELP, 11.0)
+                    .color(t.c.state.unknown)
+                    .absolute(
+                        x + center - 5.5,
+                        row_h * i as f32 + plot.baseline() + offset,
+                    )
+                    .a11y_hidden(),
+            );
+        }
+        let coral = geometry.coral;
+        let painting = paint(t, plot, geometry, figure.mark, full);
+        let drawing = canvas(painting).size(plot.width, row_h).absolute(x, 0.0);
+        let drawing = if single {
+            drawing.a11y_hidden()
+        } else {
+            drawing.label(format!("{}, {}", strip.label, strip.figure))
+        };
+        line = line.child(drawing);
+        if let Some(r) = coral {
+            line = line.child(
+                el().size(r.w, r.h)
+                    .absolute(x + r.x, r.y)
+                    .fill(t.c.state.attn),
+            );
+        }
+        if left > 0.0 {
+            let fg = if selected { t.c.fg.default } else { t.c.fg.alt };
+            line = line.child(
+                content::line(t, strip.label, t.ty.ui, fg)
+                    .w(left)
+                    .absolute(0.0, (row_h - t.ty.ui.line_height) / 2.0)
+                    .a11y_hidden(),
+            );
+            line = line.child(
+                row()
+                    .w(right)
+                    .justify_end()
+                    .absolute(width - right, (row_h - t.ty.mono_small.line_height) / 2.0)
+                    .child(
+                        text(strip.figure.to_owned())
+                            .font(t.ty.mono_small)
+                            .color(fg),
+                    )
+                    .a11y_hidden(),
+            );
+        }
+        if let Layout::Full { ticks, .. } = layout {
+            for (tick, y) in ticks
+                .into_iter()
+                .zip([top, top + height / 2.0, plot.baseline()])
+            {
+                line = line.child(
+                    row()
+                        .w(right)
+                        .justify_end()
+                        .absolute(width - right, y - t.ty.mono_small.line_height / 2.0)
+                        .child(axis_text(t, tick)),
+                );
+            }
+        }
+        chart = chart.child(line);
+    }
+    match layout {
+        Layout::Full { labels, .. } | Layout::Split { labels } => {
+            let gap = if full && unknown { 26.0 } else { 10.0 };
+            chart = chart.child(x_axis(t, labels, plot.width, x, gap, first.buckets.len()));
+        }
+        Layout::Pin | Layout::Peek => {}
+    }
+    for icon in icons {
+        chart = chart.child(icon);
+    }
+    chart
+}
+
+fn x_axis(
+    t: Theme,
+    labels: &[(usize, String)],
+    width: f32,
+    left: f32,
+    gap: f32,
+    buckets: usize,
+) -> El {
+    let mut axis = el().h(gap + t.ty.mono_small.line_height).w_full();
+    for (i, label) in labels.iter().filter(|(i, _)| *i < buckets) {
+        let x = *i as f32 * width / buckets as f32;
+        let room = width - x;
+        if room > (width * 0.06).max(label.chars().count() as f32 * t.ty.mono_small.size * 0.6) {
+            axis = axis.child(axis_text(t, label).absolute(left + x, gap));
+        }
+    }
+    axis
+}
+
+fn axis_text(t: Theme, s: &str) -> El {
+    text(s.to_owned()).font(t.ty.mono_small).color(t.c.fg.muted)
+}
+
+fn paint(t: Theme, plot: Plot, geometry: Geometry, mark: Mark, full: bool) -> Shape {
+    let mut shape = Shape::new();
+    if let Some(r) = geometry.column {
+        shape = shape.fill(r.points(), t.c.surface.cursor_read);
+    }
+    let rule =
+        |shape: Shape, y, color| shape.fill(Rect::new(0.0, y, plot.width, 1.0).points(), color);
+    if full {
+        shape = rule(shape, plot.top, t.c.border.hairline);
+        if !mark.signed() {
+            shape = rule(shape, plot.top + plot.height / 2.0, t.c.border.hairline);
+        }
+    }
+    if mark.signed() {
+        shape = rule(shape, plot.y(0.0, true), t.c.border.strong);
+    }
+    if full || !mark.signed() {
+        shape = rule(shape, plot.baseline() - 1.0, t.c.border.strong);
+    }
+    for (ink, r) in geometry.areas {
+        shape = match ink {
+            Ink::Muted => shape.fill(r.points(), t.c.fg.muted),
+            Ink::Foreground => shape.fill(r.points(), t.c.fg.default),
+            Ink::Strong => shape.fill(r.points(), t.c.border.strong),
+            Ink::Outline => outline(shape, r, t.c.fg.muted),
+        };
+    }
+    for run in geometry.lines {
+        if let [[x, y]] = run.as_slice() {
+            shape = shape.line(
+                [x - 0.75, *y],
+                [x + 0.75, *y],
+                1.5,
+                LineCap::Butt,
+                t.c.fg.default,
+            );
+        } else {
+            shape = shape.stroke(run, 1.5, t.c.fg.default);
+        }
+    }
+    for [a, b] in geometry.dashes {
+        shape = shape.line(a, b, 1.5, LineCap::Butt, t.c.fg.default);
+    }
+    shape
+}
+
+fn outline(shape: Shape, r: Rect, color: Color) -> Shape {
+    if r.w <= 1.0 || r.h <= 1.0 {
+        return shape.fill(r.points(), color);
+    }
+    let r = Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0);
+    shape.stroke_with(r.points(), true, 1.0, LineCap::Butt, color)
+}
+
 /// The plot's mark. Signed forms use `-1..=1`; others use `0..=1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -68,6 +337,16 @@ struct Rect {
 impl Rect {
     fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
+    }
+
+    fn points(self) -> Vec<Point> {
+        let (right, bottom) = (self.x + self.w, self.y + self.h);
+        vec![
+            [self.x, self.y],
+            [right, self.y],
+            [right, bottom],
+            [self.x, bottom],
+        ]
     }
 }
 
@@ -195,6 +474,81 @@ fn dash(a: Point, b: Point, into: &mut Vec<[Point; 2]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_layout_narrows_its_label_slot_and_keeps_only_x_labels_with_room() {
+        let fonts =
+            rune::text::TextSystem::new(crate::assets::fonts().unwrap(), crate::theme::FAMILIES);
+        let mut rt = rune::Runtime::with_text(
+            (),
+            |_, _| {
+                let theme = Theme::of(crate::theme::Variant::Ember);
+                let buckets = [Bucket::Gap; 40];
+                let strips = [Strip {
+                    label: "model A",
+                    figure: "98.7 k",
+                    buckets: &buckets,
+                }];
+                let labels = [(0, "Nov 8".into()), (39, "Nov 14".into())];
+                let figure = Figure {
+                    mark: Mark::Bars,
+                    strips: &strips,
+                    filling_from: 40,
+                    cursor: None,
+                    description: "Total over all models",
+                };
+                rune::col()
+                    .child(view(
+                        theme,
+                        650.0,
+                        &figure,
+                        Layout::Split { labels: &labels },
+                    ))
+                    .child(view(
+                        theme,
+                        700.0,
+                        &figure,
+                        Layout::Split { labels: &labels },
+                    ))
+            },
+            (700.0, 200.0),
+            rune::Env::new(true, 1.0),
+            fonts,
+        );
+        rt.frame(0.0);
+        fn collect<'a>(
+            node: &'a serde_json::Value,
+            name: &str,
+            found: &mut Vec<&'a serde_json::Value>,
+        ) {
+            if node["name"] == name {
+                found.push(node);
+            }
+            for child in node["children"].as_array().into_iter().flatten() {
+                collect(child, name, found);
+            }
+        }
+        let tree = rt.accessibility_json();
+        let named = |name| {
+            let mut found = Vec::new();
+            collect(&tree, name, &mut found);
+            found
+        };
+        let strips = named("model A, 98.7 k");
+        let bounds = |i: usize, axis: usize| strips[i]["bounds"][axis].as_f64().unwrap();
+        assert_eq!(strips.len(), 2);
+        assert_eq!(
+            [bounds(0, 0), bounds(0, 2), bounds(0, 3)],
+            [136.0, 434.0, 48.0]
+        );
+        assert_eq!(
+            [bounds(1, 0), bounds(1, 2), bounds(1, 3)],
+            [196.0, 424.0, 48.0]
+        );
+        assert_eq!(named("Total over all models").len(), 2);
+        assert_eq!(named("Nov 8").len(), 2);
+        assert!(named("Nov 14").is_empty());
+    }
 
     fn plot(width: f32) -> Plot {
         Plot {
