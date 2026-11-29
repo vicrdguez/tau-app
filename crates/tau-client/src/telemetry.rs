@@ -29,17 +29,21 @@ pub type Attrs = BTreeMap<String, AttrValue>;
 impl AttrValue {
     /// A string, number, boolean or array of them. `None` for null and objects.
     pub fn from_json(value: &Value) -> Option<AttrValue> {
-        let _ = value;
-        todo!()
+        let scalar = |v: &Value| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_));
+        (scalar(value) || value.as_array().is_some_and(|a| a.iter().all(scalar)))
+            .then(|| AttrValue(value.to_string()))
     }
 
     pub fn json(&self) -> Value {
-        todo!()
+        serde_json::from_str(&self.0).expect("AttrValue holds JSON")
     }
 
     /// How a label shows it: a string without quotes, anything else as JSON.
     pub fn label(&self) -> String {
-        todo!()
+        match self.json() {
+            Value::String(label) => label,
+            _ => self.0.clone(),
+        }
     }
 }
 
@@ -119,14 +123,15 @@ impl MetricQuery {
     /// `[start, end)` at `now`: `end` is the first bucket edge on the local grid strictly after `now`, so the newest
     /// bucket holds `now`, and `start` is `end` less the range's length.
     pub fn window(&self, now: Wall) -> (Wall, Wall) {
-        let _ = now;
-        todo!()
+        let width = self.range.bucket_ms();
+        let local = now.0 + i64::from(self.utc_offset_min) * 60_000;
+        let end = now.0 + (width - local.rem_euclid(width));
+        (Wall(end - self.range.length_ms()), Wall(end))
     }
 
     /// The `metrics` body at `now`: `{"project", "name", "startMin": start}`, with no attribute filter.
     pub fn body(&self, now: Wall) -> Value {
-        let _ = now;
-        todo!()
+        serde_json::json!({"project":self.project,"name":self.metric,"startMin":self.window(now).0})
     }
 }
 
@@ -160,20 +165,64 @@ impl Catalogue {
     /// The `telemetry` call's `result`. Lenient: an item or a metric that doesn't parse is left out, never the
     /// whole catalogue.
     pub fn parse(result: &Value) -> Catalogue {
-        let _ = result;
-        todo!()
+        let mut metrics = Vec::new();
+        for item in result["items"].as_array().into_iter().flatten() {
+            let (Some(source), Some(defs)) = (
+                item["source"].as_str(),
+                item["schema"]["metrics"].as_object(),
+            ) else {
+                continue;
+            };
+            for (name, def) in defs {
+                let (Ok(kind), Some(description)) =
+                    (Kind::deserialize(&def["kind"]), def["description"].as_str())
+                else {
+                    continue;
+                };
+                let attributes = def["attributes"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(name, a)| {
+                        Some(AttrDef {
+                            name: name.clone(),
+                            description: a["description"].as_str()?.into(),
+                            values: a["values"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(AttrValue::from_json)
+                                .collect(),
+                        })
+                    })
+                    .collect();
+                metrics.push(MetricDef {
+                    name: name.clone(),
+                    source: source.into(),
+                    kind,
+                    unit: def["unit"].as_str().map(String::from),
+                    description: description.into(),
+                    attributes,
+                });
+            }
+        }
+        Catalogue { metrics }
     }
 
     pub fn get(&self, name: &str) -> Option<&MetricDef> {
-        let _ = name;
-        todo!()
+        self.metrics.iter().find(|def| def.name == name)
     }
 
     /// The metrics `project` can record: those of its bound extensions in the project's order, then `tau`,
     /// `pi-ai` and `pi-durable`.
     pub fn for_project<'a>(&'a self, project: &ProjectView) -> Vec<&'a MetricDef> {
-        let _ = project;
-        todo!()
+        project
+            .extensions
+            .iter()
+            .map(String::as_str)
+            .chain(["tau", "pi-ai", "pi-durable"])
+            .flat_map(|source| self.metrics.iter().filter(move |m| m.source == source))
+            .collect()
     }
 }
 
@@ -190,8 +239,12 @@ pub struct Bucket {
 
 impl Bucket {
     pub fn merge(self, other: Bucket) -> Bucket {
-        let _ = other;
-        todo!()
+        Bucket {
+            count: self.count + other.count,
+            sum: self.sum.zip(other.sum).map(|(a, b)| a + b),
+            min: self.min.zip(other.min).map(|(a, b)| a.min(b)),
+            max: self.max.zip(other.max).map(|(a, b)| a.max(b)),
+        }
     }
 }
 
@@ -211,8 +264,13 @@ pub enum Stat {
 impl Stat {
     /// `None` when a null poisoned the statistic. `Count` is always known.
     pub fn of(self, bucket: &Bucket) -> Option<f64> {
-        let _ = bucket;
-        todo!()
+        match self {
+            Stat::Total => bucket.sum,
+            Stat::Count => Some(bucket.count as f64),
+            Stat::Mean => bucket.sum.map(|sum| sum / bucket.count as f64),
+            Stat::Min => bucket.min,
+            Stat::Max => bucket.max,
+        }
     }
 
     /// Only these may be drawn as bars or summed across buckets and groups.
@@ -245,6 +303,27 @@ struct Track {
     cells: Vec<Option<Bucket>>,
 }
 
+fn read_row(row: &Value) -> Option<(Attrs, Bucket)> {
+    let stat = |key| Option::<f64>::deserialize(row.get(key)?).ok();
+    let count = row["count"].as_u64()?;
+    if count == 0 {
+        return None;
+    }
+    Some((
+        Attrs::deserialize(row.get("attributes")?).ok()?,
+        Bucket {
+            count,
+            sum: stat("sum")?,
+            min: stat("min")?,
+            max: stat("max")?,
+        },
+    ))
+}
+
+fn add(cell: &mut Option<Bucket>, bucket: Bucket) {
+    *cell = Some(cell.map_or(bucket, |held| held.merge(bucket)));
+}
+
 impl Cube {
     /// Rolls the reply's `items` into `query`'s window at `now` (the time the reply arrived). Rows outside the
     /// window are dropped; an unreadable row is counted in `unreadable`, never fatal. `def` is the catalogue's
@@ -255,13 +334,58 @@ impl Cube {
         now: Wall,
         def: Option<(Kind, Option<&str>)>,
     ) -> Cube {
-        let _ = (items, query, now, def, Vec::<Track>::new());
-        todo!()
+        let (start, end) = query.window(now);
+        let width_ms = query.range.bucket_ms();
+        let buckets = query.range.buckets();
+        let mut tracks = BTreeMap::new();
+        let mut unreadable = 0;
+        let mut newest = None;
+        for row in items {
+            let Some(at) = row["intervalMs"].as_i64() else {
+                unreadable += 1;
+                continue;
+            };
+            if !(start.0..end.0).contains(&at) {
+                continue;
+            }
+            let (Ok(kind), Ok(unit), Some((attrs, bucket))) = (
+                Option::<Kind>::deserialize(&row["kind"]),
+                Option::<&str>::deserialize(&row["unit"]),
+                read_row(row),
+            ) else {
+                unreadable += 1;
+                continue;
+            };
+            if newest.is_none_or(|(time, _, _)| at >= time) {
+                newest = Some((at, kind, unit));
+            }
+            let cells = tracks.entry(attrs).or_insert_with(|| vec![None; buckets]);
+            add(&mut cells[((at - start.0) / width_ms) as usize], bucket);
+        }
+        Cube {
+            kind: newest.and_then(|(_, k, _)| k).or(def.map(|(k, _)| k)),
+            unit: newest
+                .and_then(|(_, _, u)| u)
+                .or(def.and_then(|(_, u)| u))
+                .map(String::from),
+            settled: ((now.0 - start.0 - 11_000) / width_ms) as usize,
+            start,
+            width_ms,
+            buckets,
+            unreadable,
+            tracks: tracks
+                .into_iter()
+                .map(|(attrs, cells)| Track { attrs, cells })
+                .collect(),
+        }
     }
 
     /// Attribute names seen in any row.
     pub fn keys(&self) -> BTreeSet<String> {
-        todo!()
+        self.tracks
+            .iter()
+            .flat_map(|t| t.attrs.keys().cloned())
+            .collect()
     }
 }
 
@@ -288,6 +412,36 @@ pub struct Strip {
 /// Keeps a track when every `keep` pair is present in it and equal, merges the kept tracks, and splits them by
 /// `by`.
 pub fn series(cube: &Cube, keep: &Attrs, by: Option<&str>) -> Series {
-    let _ = (cube, keep, by);
-    todo!()
+    let mut all = vec![None; cube.buckets];
+    let mut groups = BTreeMap::new();
+    for track in &cube.tracks {
+        if !keep.iter().all(|(k, v)| track.attrs.get(k) == Some(v)) {
+            continue;
+        }
+        let mut strip = by.map(|key| {
+            groups
+                .entry(track.attrs.get(key))
+                .or_insert_with(|| vec![None; cube.buckets])
+        });
+        for (i, cell) in track.cells.iter().enumerate() {
+            if let Some(bucket) = *cell {
+                add(&mut all[i], bucket);
+                if let Some(cells) = strip.as_mut() {
+                    add(&mut cells[i], bucket);
+                }
+            }
+        }
+    }
+    let whole = all.iter().flatten().copied().reduce(Bucket::merge);
+    let missing = groups.remove(&None);
+    let strips = groups
+        .into_iter()
+        .chain(missing.map(|cells| (None, cells)))
+        .map(|(value, cells)| Strip {
+            value: value.cloned(),
+            whole: cells.iter().flatten().copied().reduce(Bucket::merge),
+            cells,
+        })
+        .collect();
+    Series { all, whole, strips }
 }
