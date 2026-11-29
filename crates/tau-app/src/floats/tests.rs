@@ -36,7 +36,7 @@ fn an_answer_command_outside_its_decision_says_to_open_one() {
 fn a_command_of_several_views_names_each() {
     assert_eq!(
         unavailable(Keymap::design(), command("toggle.details"), Ctx::List),
-        Some("open a conversation or a decision first".to_string())
+        Some("open a conversation, a decision or a chart first".to_string())
     );
 }
 
