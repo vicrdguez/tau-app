@@ -14,6 +14,7 @@ pub mod shapes;
 pub mod sse;
 pub mod store;
 pub mod streams;
+pub mod telemetry;
 pub mod transport;
 pub mod wire;
 
