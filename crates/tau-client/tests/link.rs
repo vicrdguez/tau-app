@@ -111,6 +111,57 @@ fn demo_link_shows_fixed_date_metrics_on_the_system_clock() {
     );
 }
 
+#[test]
+fn metric_timeout_tells_the_frame_to_redraw() {
+    use tau_client::telemetry::{MetricQuery, Range};
+    use tau_client::transport::{Deliver, Reply, StreamHandle};
+    struct SilentMetrics(FixtureTransport);
+    impl Transport for SilentMetrics {
+        fn call(&self, t: &Target, req: Request, reply: Reply) {
+            if req.call != CallName::Metrics {
+                self.0.call(t, req, reply)
+            }
+        }
+        fn open(&self, t: &Target, req: Request, deliver: Deliver) -> Box<dyn StreamHandle> {
+            self.0.open(t, req, deliver)
+        }
+    }
+    let f = Fixture::design();
+    let clock = ManualClock::new(Now::default());
+    let config = LinkConfig {
+        dir: None,
+        clock: Arc::new(clock.clone()),
+        secrets: Secrets::memory(),
+    };
+    let url = f.url();
+    let mut link = Link::with_transport(config, Arc::new(SilentMetrics(FixtureTransport::new(f))));
+    link.pair(&url, "1234");
+    settle(&mut link);
+    let q = MetricQuery {
+        project: "render-core".into(),
+        metric: "work".into(),
+        range: Range::Week,
+        utc_offset_min: 0,
+    };
+    link.set_focused(true);
+    link.watch_metrics([q.clone()].into());
+    settle(&mut link);
+    link.set_focused(false);
+    clock.advance(Duration::from_secs(20));
+    let changed = link.pump();
+    assert_eq!(
+        link.server().metrics[&q],
+        tau_client::MetricRead::NoReply {
+            since: Wall(20_000)
+        }
+    );
+    assert!(
+        changed,
+        "a local timeout changed the chart even though no message arrived"
+    );
+    assert!(!link.pump());
+}
+
 /// Pumps until nothing changes, as a UI does frame after frame.
 fn settle(link: &mut Link) {
     for _ in 0..20 {

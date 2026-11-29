@@ -64,6 +64,7 @@ pub struct Link {
     token: Option<Token>,
     clock: Arc<dyn Clock>,
     timer: Timer,
+    deadline: Option<Mono>,
     status: LinkStatus,
     events: Vec<LinkEvent>,
 }
@@ -134,6 +135,7 @@ impl Link {
             token,
             clock: config.clock,
             timer,
+            deadline: None,
             status,
             events: Vec::new(),
         };
@@ -151,7 +153,7 @@ impl Link {
         let now = self.clock.now();
         let inputs =
             std::mem::take(&mut *self.queue.inputs.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut changed = !inputs.is_empty();
+        let mut changed = !inputs.is_empty() || self.deadline.is_some_and(|due| due <= now.mono);
         for input in inputs {
             if let Input::Stream { id, event } = &input
                 && ended(event)
@@ -167,10 +169,7 @@ impl Link {
 
     /// How long until a timer is due, for a UI that wakes itself; the link's own timer calls the waker then too.
     pub fn next_deadline(&self) -> Option<Duration> {
-        let now = self.clock.now();
-        self.engine
-            .next_deadline(now)
-            .map(|due| due.since(now.mono))
+        self.deadline.map(|due| due.since(self.clock.now().mono))
     }
 
     pub fn server(&self) -> &Server {
@@ -289,7 +288,8 @@ impl Link {
         let status = self.engine.status(now);
         changed |= status != self.status;
         self.status = status;
-        self.timer.set(self.engine.next_deadline(now));
+        self.deadline = self.engine.next_deadline(now);
+        self.timer.set(self.deadline);
         changed
     }
 
