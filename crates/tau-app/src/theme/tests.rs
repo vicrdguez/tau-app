@@ -106,6 +106,28 @@ fn each_variant_reads_its_own_colours() {
 }
 
 #[test]
+fn metrics_band_stays_visible_on_the_stage_and_under_the_cursor() {
+    let design: serde_json::Value = serde_json::from_str(EMBEDDED).unwrap();
+    let floor = design["tau"]["fill_cue_min"]["ratio"].as_f64().unwrap() as f32;
+    for variant in [Variant::Ember, Variant::EmberSoft, Variant::EmberLight] {
+        let palette = tokens().palette(variant);
+        let band = palette.border.strong;
+        for (name, surface) in [
+            ("surface.read", palette.surface.read),
+            ("surface.cursor.read", palette.surface.cursor_read),
+        ] {
+            let fill = surface.mix(band, band.a).luminance();
+            let bg = surface.luminance();
+            let ratio = (fill.max(bg) + 0.05) / (fill.min(bg) + 0.05);
+            assert!(
+                ratio >= floor,
+                "{variant:?}: band on {name} is {ratio:.2}:1, below {floor}:1"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_colour_missing_from_one_variant_is_an_error_naming_it() {
     let err = Tokens::parse(&without(&["variants", "ember-light", "surface", "raised"]))
         .expect_err("an error");
