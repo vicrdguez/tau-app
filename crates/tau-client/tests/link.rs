@@ -29,7 +29,7 @@ fn fixture_filters_shifted_intervals_and_metric_attributes() {
             "telemetry":{"result":{"items":[{"source":"tau"}]}},
             "projects":{"result":{"items":[{"project":"p"},{"project":"empty"}]}},
             "metrics p work":{"result":{"items":rows}},
-            "metrics p":{"refusal":{"code":"telemetry_unavailable","message":"No store."}}
+            "metrics p":{"refused":{"code":"telemetry_unavailable","message":"No store."}}
         }})
         .to_string(),
     )

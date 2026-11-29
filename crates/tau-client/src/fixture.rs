@@ -221,7 +221,7 @@ impl FixtureTransport {
                 refused("unknown_project", format!("No project is named {project}."))
             };
         };
-        if let Some(r) = entry.get("refusal") {
+        if let Some(r) = entry.get("refused") {
             return refused(
                 r["code"].as_str().unwrap_or_default(),
                 r["message"].as_str().unwrap_or_default().into(),
