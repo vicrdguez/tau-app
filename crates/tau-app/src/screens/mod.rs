@@ -105,6 +105,7 @@ pub struct Screens {
     pub start: start::State,
     pub home: home::State,
     pub places: places::State,
+    pub metrics: metrics::State,
     pub project: project::State,
     pub peek: peek::State,
     pub conversation: conversation::State,

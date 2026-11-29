@@ -19,6 +19,8 @@ pub struct State {
     pub conversations: ListState,
     pub timeline: ListState,
     pub faults: ListState,
+    #[serde(default)]
+    pub metrics: super::metrics::Board,
     #[serde(skip)]
     loaded_url: Option<String>,
 }
