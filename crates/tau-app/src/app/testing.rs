@@ -74,7 +74,7 @@ pub(crate) struct Setup {
     pub link: Link,
     pub wire: Arc<Wire>,
     pub clock: ManualClock,
-    _dir: tempfile::TempDir,
+    pub dir: tempfile::TempDir,
 }
 
 pub(crate) fn refreshed_models() -> Outcome {
@@ -129,7 +129,7 @@ pub(crate) fn linked(dir: tempfile::TempDir, secrets: Secrets, silent: bool) -> 
         link: Link::with_transport(config, wire.clone()),
         wire,
         clock,
-        _dir: dir,
+        dir,
     }
 }
 

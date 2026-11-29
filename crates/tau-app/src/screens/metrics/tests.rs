@@ -32,6 +32,30 @@ fn old_places_files_keep_existing_filters_and_default_the_board() {
 }
 
 #[test]
+fn an_empty_board_on_an_older_server_explains_why_a_chart_cannot_be_made() {
+    use tau_client::wire::{Outcome, Refusal, RefusalCode};
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    link::settle(&mut a);
+    *setup.wire.refuse.lock().unwrap() = Some(Outcome::Refused(Refusal {
+        code: RefusalCode::UnknownCall,
+        message: "unknown call".into(),
+        extra: Default::default(),
+    }));
+    a.link.refresh_catalogue();
+    link::settle(&mut a);
+    a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
+    let mut rt = testing::window(a);
+    let msg = "This server has no telemetry. It may be older than this client.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(msg)));
+    rt.update(|a, _| {
+        press(a, "<leader>mn");
+        assert!(a.floats.is_empty());
+        assert_eq!(a.echo.as_deref(), Some(msg));
+    });
+}
+
+#[test]
 fn unreadable_pins_survive_a_save_attempt_byte_for_byte() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = testing::launch(dir.path(), "test");
@@ -66,10 +90,10 @@ fn choose(a: &mut App, key: &str, query: &str) {
 
 #[test]
 fn new_chart_split_keep_pin_and_jump_back_selects_the_new_pin() {
-    let mut a = fixture();
+    let (mut a, _dir) = fixture();
     a.show(crate::app::Stage::Place(crate::frame::Place::Home));
     press(&mut a, "<leader>om");
-    super::filter(&mut a, Some("render-core".into()));
+    choose(&mut a, "<leader>pf", "render-core");
     choose(&mut a, "<leader>mn", "pi.ai.tokens");
     link::settle(&mut a);
     choose(&mut a, "<leader>mg", "model");
@@ -282,7 +306,7 @@ fn pin_press_selects_for_peek_without_opening_the_chart() {
 
 #[test]
 fn histogram_total_readout_reports_the_plotted_total_not_the_mean() {
-    let mut a = fixture();
+    let (mut a, _dir) = fixture();
     let mut c: Chart =
         serde_json::from_value(testing::fixture().value()["local"]["metrics"]["pins"][2].clone())
             .unwrap();
@@ -298,11 +322,11 @@ fn histogram_total_readout_reports_the_plotted_total_not_the_mean() {
     );
 }
 
-fn fixture() -> App {
+fn fixture() -> (App, tempfile::TempDir) {
     let setup = testing::paired(false);
     let mut app = App::launch(setup.link);
     link::settle(&mut app);
-    app
+    (app, setup.dir)
 }
 fn fetch(app: &mut App, chart: &Chart) {
     app.link.watch_metrics([chart.query(app)].into());
@@ -329,7 +353,7 @@ fn only_additive_statistics_offer_bars() {
 
 #[test]
 fn histogram_reports_all_counts_and_only_known_bucket_figures() {
-    let mut a = fixture();
+    let (mut a, _dir) = fixture();
     let c: Chart =
         serde_json::from_value(testing::fixture().value()["local"]["metrics"]["pins"][2].clone())
             .unwrap();
@@ -349,7 +373,7 @@ fn histogram_reports_all_counts_and_only_known_bucket_figures() {
 
 #[test]
 fn net_change_is_not_a_level_and_the_cut_names_every_merged_attribute() {
-    let mut a = fixture();
+    let (mut a, _dir) = fixture();
     let mut c = Chart::new("forecasts", "pi.durable.tasks.active");
     c.range = Range::Day;
     fetch(&mut a, &c);
@@ -368,7 +392,7 @@ fn net_change_is_not_a_level_and_the_cut_names_every_merged_attribute() {
 
 #[test]
 fn refusal_names_the_project_and_log_instead_of_claiming_it_is_empty() {
-    let mut a = fixture();
+    let (mut a, _dir) = fixture();
     let c = Chart::new("scratch", "pi.ai.tokens");
     fetch(&mut a, &c);
     assert!(matches!(read(&a,&c,None), Drawn::Line(s) if s == "scratch opened without telemetry"));

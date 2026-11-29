@@ -9,6 +9,8 @@ use tau_client::{
     wire::RefusalCode,
 };
 
+pub const NO_TELEMETRY: &str = "This server has no telemetry. It may be older than this client.";
+
 /// A question, never an answer. Equal questions identify the same pin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chart {
@@ -252,9 +254,7 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
     let range = range_words(c.range);
     let board = cursor.is_none();
     if matches!(server.telemetry, Known::Gone { .. }) {
-        return Drawn::Line(
-            "This server has no telemetry. It may be older than this client.".into(),
-        );
+        return Drawn::Line(NO_TELEMETRY.into());
     }
     let (cube, at, stale) = match server.metrics.get(&q) {
         Some(MetricRead::Have {

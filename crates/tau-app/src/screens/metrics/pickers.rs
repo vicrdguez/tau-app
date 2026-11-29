@@ -116,6 +116,12 @@ pub fn open(a: &mut App, inv: &Invocation, _: &mut Tx) {
     }
 }
 pub fn show(a: &mut App, id: &str) {
+    if matches!(id, "chart.new" | "chart.metric")
+        && matches!(a.link.server().telemetry, tau_client::Known::Gone { .. })
+    {
+        a.say(chart::NO_TELEMETRY);
+        return;
+    }
     let v = a.screens.metrics.view.as_ref();
     let c = v.map(|v| &v.chart);
     match id {

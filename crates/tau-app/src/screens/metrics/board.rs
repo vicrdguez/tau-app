@@ -131,6 +131,8 @@ pub fn view(t: Theme, a: &App) -> El {
     if rows.is_empty() || a.screens.metrics.unreadable {
         let msg = if a.screens.metrics.unreadable {
             line(t, UNREADABLE, t.ty.ui, t.c.fg.alt)
+        } else if matches!(a.link.server().telemetry, tau_client::Known::Gone { .. }) {
+            line(t, chart::NO_TELEMETRY, t.ty.ui, t.c.fg.alt)
         } else {
             row()
                 .center_y()
