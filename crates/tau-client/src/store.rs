@@ -108,8 +108,19 @@ impl Store {
 
     /// Reads a file of the current server's state; `None` when absent or unreadable.
     pub fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
-        let text = fs::read(self.server.as_ref()?.join(name)).ok()?;
-        serde_json::from_slice(&text).ok()
+        self.try_load(name).ok().flatten()
+    }
+
+    /// Read one server file without mistaking unreadable state for a new installation.
+    pub fn try_load<T: serde::de::DeserializeOwned>(&self, name: &str) -> io::Result<Option<T>> {
+        let Some(dir) = &self.server else {
+            return Ok(None);
+        };
+        match fs::read(dir.join(name)) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Writes a file of the current server's state, whole or not at all.

@@ -159,6 +159,27 @@ fn an_unwritable_symlink_target_is_an_error_without_replacing_the_link() {
 }
 
 #[test]
+fn metrics_reads_distinguish_missing_wrong_shape_and_another_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::at(dir.path().into());
+    store.use_server("one");
+    let saved = Fixture::design().value()["local"]["metrics"].clone();
+    store.save("metrics.json", &saved).unwrap();
+    store.use_server("two");
+    assert_eq!(
+        store.try_load::<serde_json::Value>("metrics.json").unwrap(),
+        None
+    );
+    store.save("metrics.json", &17).unwrap();
+    assert!(store.try_load::<Vec<String>>("metrics.json").is_err());
+    store.forget_server().unwrap();
+    store.use_server("two");
+    assert_eq!(store.try_load::<i32>("metrics.json").unwrap(), None);
+    store.use_server("one");
+    assert_eq!(store.try_load("metrics.json").unwrap(), Some(saved));
+}
+
+#[test]
 fn state_lives_under_the_root() {
     let dir = tempfile::tempdir().unwrap();
     let _link = paired_by_hand(dir.path(), Secrets::memory());
