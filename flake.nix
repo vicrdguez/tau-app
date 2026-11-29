@@ -9,7 +9,7 @@
     };
     crane.url = "github:ipetkov/crane";
     # The tau server the end-to-end test runs against (nix run .#e2e).
-    tau.url = "github:vicrdguez/tau/render-core";
+    tau.url = "github:vicrdguez/tau/trunk";
   };
 
   outputs =
