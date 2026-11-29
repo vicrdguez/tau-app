@@ -129,7 +129,7 @@ pub fn plot_words(plot: Option<Plot>, kind: Kind, range: Range) -> String {
         Stat::Max => "max",
     };
     let mark = match p.mark {
-        PlotMark::Band => "as a line over min to max",
+        PlotMark::Band => "over min to max",
         PlotMark::Bars => "as bars",
         PlotMark::Line => "as a line",
     };
@@ -139,7 +139,7 @@ pub fn plot_words(plot: Option<Plot>, kind: Kind, range: Range) -> String {
         bucket_words(range)
     )
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChartCursor {
     pub bucket: usize,
     pub strip: usize,

@@ -64,6 +64,7 @@ pub fn remember_project(app: &mut App) {
 
 pub fn save(app: &mut App) {
     remember_project(app);
+    screens::metrics::remember(app);
     let saved = Saved {
         sidebar: Some(app.sidebar_visible),
         details: app.details_visible,

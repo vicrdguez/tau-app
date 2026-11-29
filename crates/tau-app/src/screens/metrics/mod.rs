@@ -1,7 +1,9 @@
 mod board;
 pub mod chart;
+mod pickers;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use super::{Screen, places};
 use crate::{
@@ -31,6 +33,7 @@ pub struct Saved {
 #[derive(Default)]
 pub struct State {
     pub saved: Saved,
+    pub view: Option<ChartView>,
     undo: Option<(usize, Chart)>,
     loaded: Option<String>,
     unreadable: bool,
@@ -109,6 +112,9 @@ pub fn selected(a: &App) -> Option<&Chart> {
 pub fn wanted(a: &App) -> BTreeSet<MetricQuery> {
     if a.stage != Stage::Place(Place::Metrics) {
         return BTreeSet::new();
+    }
+    if let Some(v) = &a.screens.metrics.view {
+        return [v.chart.query(a)].into();
     }
     visible(a).iter().map(|c| c.query(a)).collect()
 }
@@ -191,10 +197,108 @@ pub fn motion(a: &mut App, keys: &[Key], count: Option<u32>) -> bool {
     true
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChartView {
+    pub chart: Chart,
+    pub from: Option<Chart>,
+    pub cursor: chart::ChartCursor,
+    #[serde(skip)]
+    sorted_at: Option<tau_client::Wall>,
+}
+fn enter(a: &mut App, c: Chart, from: Option<Chart>) {
+    let cursor = chart::ChartCursor::new(&c);
+    a.screens.metrics.view = Some(ChartView {
+        chart: c,
+        from,
+        cursor,
+        sorted_at: None,
+    });
+    a.link.watch_metrics(wanted(a));
+    sync(a);
+}
+pub fn open_selected(a: &mut App) {
+    if let Some(c) = selected(a).cloned() {
+        enter(a, c.clone(), Some(c));
+    }
+}
+pub fn remember(a: &mut App) {
+    let Some(v) = &a.screens.metrics.view else {
+        return;
+    };
+    if !a.screens.metrics.saved.pins.contains(&v.chart)
+        && a.screens.metrics.saved.unpinned.as_ref() != Some(&v.chart)
+    {
+        a.screens.metrics.saved.unpinned = Some(v.chart.clone());
+        save(a);
+    }
+}
+fn sync(a: &mut App) -> bool {
+    let Some(v) = &a.screens.metrics.view else {
+        return false;
+    };
+    let Some(tau_client::MetricRead::Have { at, .. }) =
+        a.link.server().metrics.get(&v.chart.query(a))
+    else {
+        return false;
+    };
+    if Some(*at) == v.sorted_at {
+        return false;
+    }
+    let at = *at;
+    let order = match chart::read(a, &v.chart, Some(v.cursor.clone())) {
+        chart::Drawn::Chart(s) => s.order,
+        _ => vec![],
+    };
+    let v = a.screens.metrics.view.as_mut().unwrap();
+    v.sorted_at = Some(at);
+    let selected = v.cursor.order.get(v.cursor.strip);
+    v.cursor.strip = selected
+        .and_then(|key| order.iter().position(|v| v == key))
+        .unwrap_or(0);
+    v.cursor.order = order;
+    true
+}
+fn move_cursor(a: &mut App, inv: &crate::app::Invocation, tx: &mut Tx) {
+    sync(a);
+    let Some(v) = a.screens.metrics.view.as_mut() else {
+        return;
+    };
+    let Some(&key) = inv.keys.last() else { return };
+    let n = inv.count.unwrap_or(1) as usize;
+    if key == Key::char('h') {
+        v.cursor.bucket = v.cursor.bucket.saturating_sub(n)
+    }
+    if key == Key::char('l') {
+        v.cursor.bucket = v
+            .cursor
+            .bucket
+            .saturating_add(n)
+            .min(v.chart.range.buckets() - 1)
+    }
+    if key == Key::char('j') {
+        v.cursor.strip = v
+            .cursor
+            .strip
+            .saturating_add(n)
+            .min(v.cursor.order.len().saturating_sub(1))
+    }
+    if key == Key::char('k') {
+        v.cursor.strip = v.cursor.strip.saturating_sub(n)
+    }
+    let v = a.screens.metrics.view.as_ref().unwrap();
+    if let chart::Drawn::Chart(s) = chart::read(a, &v.chart, Some(v.cursor.clone())) {
+        tx.announce(s.readout, rune::LiveRegion::Polite)
+    }
+}
+
 pub struct Metrics;
 impl Screen for Metrics {
-    fn ctx(&self, _: &App) -> Ctx {
-        Ctx::Metrics
+    fn ctx(&self, a: &App) -> Ctx {
+        if a.screens.metrics.view.is_some() {
+            Ctx::Chart
+        } else {
+            Ctx::Metrics
+        }
     }
     fn globals(&self) -> Vec<(&'static str, Handler)> {
         vec![("open.metrics", |a, _, _| {
@@ -203,12 +307,52 @@ impl Screen for Metrics {
     }
     fn commands(&self) -> Vec<(&'static str, Handler)> {
         vec![
-            ("metrics.unpin", |a, _, _| unpin(a)),
-            ("metrics.restore", |a, _, _| restore(a)),
+            ("metrics.unpin", |a, inv, _| {
+                if inv.applies {
+                    unpin(a)
+                }
+            }),
+            ("metrics.restore", |a, inv, _| {
+                if inv.applies {
+                    restore(a)
+                }
+            }),
+            ("list.open", |a, inv, _| {
+                if inv.applies {
+                    open_selected(a)
+                }
+            }),
+            ("chart.new", pickers::open),
+            ("chart.metric", pickers::open),
+            ("chart.range", pickers::open),
+            ("chart.plot", pickers::open),
+            ("chart.project", pickers::open),
+            ("list.filter_project", pickers::open),
+            ("chart.split", pickers::open),
+            ("chart.keep", pickers::open),
+            ("picker.keys", crate::floats::project_picker::keys),
+            ("chart.time", move_cursor),
+            ("chart.strip", move_cursor),
+            ("chart.limits", |a, _, _| {
+                if let Some(v) = &a.screens.metrics.view {
+                    a.say(view::limits(a, &v.chart));
+                }
+            }),
+            ("chart.pin", |a, _, _| {
+                if let Some(v) = a.screens.metrics.view.clone() {
+                    pin(a, &v.chart, v.from.as_ref());
+                    if !a.screens.metrics.unreadable {
+                        a.screens.metrics.view.as_mut().unwrap().from = Some(v.chart);
+                    }
+                }
+            }),
         ]
     }
     fn keys(&self, a: &mut App, keys: &[Key], count: Option<u32>) -> bool {
-        motion(a, keys, count)
+        if !a.floats.is_empty() {
+            return crate::floats::project_picker::typing(a);
+        }
+        a.screens.metrics.view.is_some() || motion(a, keys, count)
     }
     fn shown(&self, a: &mut App) {
         load(a);
@@ -218,13 +362,21 @@ impl Screen for Metrics {
     fn poll(&self, a: &mut App, _: f64, _: &mut Tx) -> bool {
         if a.stage == Stage::Place(Place::Metrics) {
             a.link.watch_metrics(wanted(a));
+            return sync(a);
         }
         false
     }
-    fn has_peek(&self, _: &App) -> bool {
-        true
+    fn has_peek(&self, a: &App) -> bool {
+        a.screens.metrics.view.is_none()
     }
     fn crumbs(&self, a: &App) -> Vec<Crumb> {
+        if let Some(v) = &a.screens.metrics.view {
+            return vec![
+                Crumb::Text("Metrics".into()),
+                Crumb::Project(v.chart.project.clone()),
+                Crumb::Id(v.chart.metric.clone()),
+            ];
+        }
         let p = &a.screens.places.metrics.project;
         let mut parts = vec![
             Crumb::Text("Metrics".into()),
@@ -235,7 +387,61 @@ impl Screen for Metrics {
         }
         parts
     }
+    fn has_details(&self, a: &App) -> bool {
+        a.screens.metrics.view.is_some()
+    }
+    fn details(&self, t: Theme, a: &App) -> El {
+        view::details(t, a)
+    }
+    fn segments(&self, a: &App) -> Vec<crate::frame::Segment> {
+        let Some(v) = &a.screens.metrics.view else {
+            return vec![];
+        };
+        if a.screens.metrics.saved.pins.contains(&v.chart) {
+            return vec![];
+        }
+        vec![crate::frame::Segment {
+            seq: "<leader>mp",
+            word: if v.from.is_some() {
+                "update pin"
+            } else {
+                "pin"
+            }
+            .into(),
+            kind: crate::frame::SegmentKind::Quiet,
+        }]
+    }
+    fn anchor(&self, a: &App) -> Option<super::Anchor> {
+        Some(serde_json::json!({"view":a.screens.metrics.view}))
+    }
+    fn land(&self, a: &mut App, anchor: &super::Anchor) {
+        if let Some(part) = anchor.as_str() {
+            pickers::show(a, part);
+            return;
+        }
+        if let Ok(view) = serde_json::from_value(anchor["view"].clone()) {
+            a.screens.metrics.view = view;
+            a.link.watch_metrics(wanted(a));
+        }
+    }
+    fn targets(&self, a: &App) -> Vec<super::HintTarget> {
+        if a.screens.metrics.view.is_none() {
+            return vec![];
+        }
+        ["range", "split", "keep", "plot"]
+            .map(|p| super::HintTarget {
+                key: format!("metric-{p}"),
+                at: [0., 0.],
+                within: "metric-chart",
+                anchor: format!("chart.{p}").into(),
+            })
+            .into()
+    }
     fn view(&self, t: Theme, a: &App) -> El {
-        board::view(t, a)
+        if let Some(v) = &a.screens.metrics.view {
+            view::view(t, a, v)
+        } else {
+            board::view(t, a)
+        }
     }
 }

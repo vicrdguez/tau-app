@@ -136,7 +136,10 @@ pub fn view(t: Theme, a: &App) -> El {
             pin.key(format!("metrics-pin-{i}"))
                 .on_press(move |a: &mut App| {
                     if a.floats.is_empty() {
+                        let from = crate::nav::here(a);
                         select(a, Some(c.clone()));
+                        open_selected(a);
+                        crate::nav::left(a, from);
                     }
                 }),
         );

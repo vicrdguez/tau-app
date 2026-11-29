@@ -47,6 +47,127 @@ fn unreadable_pins_survive_a_save_attempt_byte_for_byte() {
     );
 }
 
+fn choose(a: &mut App, key: &str, query: &str) {
+    press(a, key);
+    assert_eq!(a.scope().ctx, crate::keys::Ctx::Picker);
+    for ch in query.chars() {
+        let handled = crate::app::input::press(
+            a,
+            crate::keys::Key::char(ch),
+            false,
+            &mut rune::Tx::default(),
+        );
+        assert!(!handled);
+        let q = format!("{}{ch}", a.float_edit().text);
+        a.float_edit().replace_text(q);
+    }
+    press(a, "<CR>");
+}
+
+#[test]
+fn new_chart_split_keep_pin_and_jump_back_selects_the_new_pin() {
+    let mut a = fixture();
+    a.show(crate::app::Stage::Place(crate::frame::Place::Home));
+    press(&mut a, "<leader>om");
+    super::filter(&mut a, Some("render-core".into()));
+    choose(&mut a, "<leader>mn", "pi.ai.tokens");
+    link::settle(&mut a);
+    choose(&mut a, "<leader>mg", "model");
+    choose(&mut a, "<leader>mf", "output");
+    press(&mut a, "<leader>mp<C-o>");
+    assert_eq!(a.scope().ctx, crate::keys::Ctx::Metrics);
+    let c = super::selected(&a).unwrap();
+    assert_eq!(
+        (c.metric.as_str(), c.range, c.by.as_deref()),
+        ("pi.ai.tokens", Range::Week, Some("model"))
+    );
+    assert_eq!(c.filters["kind"].label(), "output");
+    assert_eq!(super::wanted(&a).len(), 1);
+    press(&mut a, "<CR>hjuK");
+    let v = a.screens.metrics.view.as_ref().unwrap();
+    assert_eq!(v.cursor.bucket, 82);
+    assert_eq!(v.cursor.strip, 1);
+    assert!(a.echo.as_deref().unwrap().contains("one measurement"));
+    press(&mut a, "<leader>om");
+    assert_eq!(a.scope().ctx, crate::keys::Ctx::Metrics);
+}
+
+#[test]
+fn unpinned_chart_leads_the_metric_picker_after_restart_and_pinning_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let launch = || {
+        let mut a = testing::launch(dir.path(), "test");
+        link::settle(&mut a);
+        a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
+        a
+    };
+    let mut a = launch();
+    super::filter(&mut a, Some("render-core".into()));
+    choose(&mut a, "<leader>mn", "pi.ai.cost");
+    choose(&mut a, "<leader>mr", "last hour");
+    press(&mut a, "<leader>om");
+    drop(a);
+    let mut a = launch();
+    press(&mut a, "<leader>mn");
+    let mut rt = testing::window(a);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Not pinned"))
+    );
+    rt.update(|a, _| {
+        press(a, "<CR><leader>mp");
+        let c = &a.screens.metrics.saved.pins[0];
+        assert_eq!((c.metric.as_str(), c.range), ("pi.ai.cost", Range::Hour));
+        assert!(a.screens.metrics.saved.unpinned.is_none());
+    });
+}
+
+#[test]
+fn editing_a_pin_replaces_it_and_project_and_plot_pick_the_actual_query() {
+    let mut a = App::default();
+    link::settle(&mut a);
+    a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
+    press(&mut a, "<CR>");
+    choose(&mut a, "<leader>mr", "last hour");
+    choose(&mut a, "<leader>mt", "line");
+    choose(&mut a, "<leader>pf", "forecasts");
+    link::settle(&mut a);
+    press(&mut a, "<leader>mp");
+    let pins = &a.screens.metrics.saved.pins;
+    assert_eq!(pins.len(), 5);
+    assert_eq!(pins[0].project, "forecasts");
+    assert_eq!(pins[0].plot.unwrap().mark, PlotMark::Line);
+    assert_eq!(pins[0].range, Range::Hour);
+    assert!(
+        matches!(read(&a,&pins[0],Some(ChartCursor::new(&pins[0]))),Drawn::Line(s) if s == "No measurements of pi.ai.tokens in forecasts in the last hour.")
+    );
+    choose(&mut a, "<leader>mm", "tau.decision.wait");
+    let v = a.screens.metrics.view.as_ref().unwrap();
+    assert_eq!(v.chart.metric, "tau.decision.wait");
+    assert!(v.chart.by.is_none() && v.chart.filters.is_empty() && v.chart.plot.is_none());
+}
+
+#[test]
+fn unanswered_refresh_keeps_the_figure_and_labels_its_time() {
+    use tau_client::wire::Outcome;
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    link::settle(&mut a);
+    let c = Chart::new("render-core", "pi.ai.cost");
+    fetch(&mut a, &c);
+    *setup.wire.refuse.lock().unwrap() = Some(Outcome::Done(serde_json::json!({})));
+    a.link.refresh_metrics();
+    link::settle(&mut a);
+    let s = drawn(&a, &c);
+    let stamp = format!(
+        "as of {}",
+        crate::time::clock(tau_client::Wall(1794674400000))
+    );
+    assert_eq!(s.figure, format!("{stamp} · $14.20"));
+    assert!(s.summary.ends_with(&stamp));
+}
+
 fn fixture() -> App {
     let setup = testing::paired(false);
     let mut app = App::launch(setup.link);
