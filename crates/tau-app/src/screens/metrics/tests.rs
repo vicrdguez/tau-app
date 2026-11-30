@@ -211,6 +211,24 @@ fn chart_facts_name_the_saved_plot_without_a_catalogue() {
 }
 
 #[test]
+fn chart_facts_say_default_when_the_saved_plot_does_not_fit_the_kind() {
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    link::settle(&mut a);
+    press(&mut a, "<Esc><leader>om");
+    a.screens.metrics.saved.pins = vec![Chart {
+        plot: Some(Plot {
+            stat: Stat::Mean,
+            mark: PlotMark::Line,
+        }),
+        ..Chart::new("render-core", "pi.ai.tokens")
+    }];
+    press(&mut a, "<CR>");
+    let rt = testing::window(a);
+    assert_plot_fact(&rt, "default: total per 2 h as bars");
+}
+
+#[test]
 fn unreadable_pins_survive_a_save_attempt_byte_for_byte() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = testing::launch(dir.path(), "test");

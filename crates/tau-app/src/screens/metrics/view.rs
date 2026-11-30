@@ -1,5 +1,5 @@
 use super::{
-    chart::{Drawn, plot_words, read},
+    chart::{Drawn, plot_words, plots, read},
     *,
 };
 use crate::{
@@ -125,7 +125,12 @@ pub fn details(t: Theme, a: &App) -> El {
 pub fn view(t: Theme, a: &App, v: &ChartView) -> El {
     let c = &v.chart;
     let drawn = read(a, c, Some(v.cursor.clone()));
-    let plot_words = plot_words(c.plot, c.kind(a), c.range);
+    let kind = c.kind(a);
+    let drawn_plot = match kind {
+        Some(k) => c.plot.filter(|p| plots(k).contains(p)),
+        None => c.plot,
+    };
+    let plot_words = plot_words(drawn_plot, kind, c.range);
     let keep = if c.filters.is_empty() {
         "every value".into()
     } else {
