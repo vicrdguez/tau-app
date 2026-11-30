@@ -21,6 +21,13 @@ pub struct Strip<'a> {
     pub buckets: &'a [Bucket],
 }
 
+impl Strip<'_> {
+    fn wrapped_figure(&self, t: Theme, width: f32) -> Option<(&str, &str)> {
+        let parts = self.figure.split_once(" · ")?;
+        (label_width(t, self.figure) > width).then_some(parts)
+    }
+}
+
 /// Full and Pin draw the first strip. Split and Peek draw every strip. Labels are bucket-start
 /// indices; ticks are top, middle and bottom. Pin and Peek ignore the time cursor.
 #[derive(Clone, Copy)]
@@ -49,11 +56,32 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
         return chart;
     };
     let unknown = strips.iter().any(|s| s.buckets.contains(&Bucket::Unknown));
-    let figure_column = |minimum| {
-        strips
+    let strip_columns = |preferred: f32, minimum: f32, gap: f32| {
+        let widest = strips
             .iter()
             .map(|s| label_width(t, s.figure))
-            .fold(minimum, f32::max)
+            .fold(minimum, f32::max);
+        let available = width - 2.0 * gap;
+        let preferred =
+            if matches!(layout, Layout::Split { .. }) && available - preferred - widest < 400.0 {
+                120.0
+            } else {
+                preferred
+            };
+        let budget = available - width / 4.0;
+        let left = (budget - widest).clamp(72.0, preferred);
+        let limit = budget - left;
+        if widest <= limit {
+            return (left, widest);
+        }
+        let right = strips
+            .iter()
+            .map(|s| match s.wrapped_figure(t, limit) {
+                Some((mean, max)) => label_width(t, mean).max(label_width(t, max)),
+                None => label_width(t, s.figure),
+            })
+            .fold(minimum, f32::max);
+        (left, right)
     };
     let (left, right, gap, top, height, foot) = match layout {
         Layout::Full { ticks, .. } => {
@@ -61,16 +89,18 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
                 .into_iter()
                 .map(|tick| label_width(t, tick))
                 .fold(56.0, f32::max);
-            (0.0, right, 16.0, 0.0, 280.0, 0.0)
+            (
+                0.0,
+                right,
+                16.0,
+                t.ty.mono_small.line_height / 2.0,
+                280.0,
+                0.0,
+            )
         }
         Layout::Split { .. } => {
-            let minimum = 64.0;
-            let left = if width - 180.0 - minimum - 32.0 < 400.0 {
-                120.0
-            } else {
-                180.0
-            };
-            (left, figure_column(minimum), 16.0, 6.0, 34.0, 8.0)
+            let (left, right) = strip_columns(180.0, 64.0, 16.0);
+            (left, right, 16.0, 6.0, 34.0, 8.0)
         }
         Layout::Pin => {
             if unknown {
@@ -80,11 +110,11 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
             }
         }
         Layout::Peek => {
-            let right = figure_column(44.0);
+            let (left, right) = strip_columns(140.0, 44.0, 12.0);
             if unknown {
-                (140.0, right, 12.0, 3.0, 19.0, 12.0)
+                (left, right, 12.0, 3.0, 19.0, 12.0)
             } else {
-                (140.0, right, 12.0, 3.0, 26.0, 5.0)
+                (left, right, 12.0, 3.0, 26.0, 5.0)
             }
         }
     };
@@ -164,18 +194,22 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
                     .absolute(0.0, (row_h - t.ty.ui.line_height) / 2.0)
                     .a11y_hidden(),
             );
-            line = line.child(
+            let line_height = t.ty.mono_small.line_height;
+            let number = |s: &str, y| {
                 row()
                     .w(right)
                     .justify_end()
-                    .absolute(width - right, (row_h - t.ty.mono_small.line_height) / 2.0)
-                    .child(
-                        text(strip.figure.to_owned())
-                            .font(t.ty.mono_small)
-                            .color(fg),
-                    )
-                    .a11y_hidden(),
-            );
+                    .absolute(width - right, y)
+                    .child(text(s.to_owned()).font(t.ty.mono_small).color(fg))
+                    .a11y_hidden()
+            };
+            if let Some((mean, max)) = strip.wrapped_figure(t, right) {
+                line = line
+                    .child(number(mean, row_h / 2.0 - line_height))
+                    .child(number(max, row_h / 2.0));
+            } else {
+                line = line.child(number(strip.figure, (row_h - line_height) / 2.0));
+            }
         }
         if let Layout::Full { ticks, .. } = layout {
             for (tick, y) in ticks
@@ -215,11 +249,13 @@ fn x_axis(
     buckets: usize,
 ) -> El {
     let mut axis = el().h(gap + t.ty.mono_small.line_height).w_full();
+    let mut previous_end = 0.0;
     for (i, label) in labels.iter().filter(|(i, _)| *i < buckets) {
         let x = *i as f32 * width / buckets as f32;
-        let room = width - x;
-        if room > (width * 0.06).max(label_width(t, label)) {
+        let end = x + label_width(t, label);
+        if x >= previous_end && end <= width {
             axis = axis.child(axis_text(t, label).absolute(left + x, gap));
+            previous_end = end;
         }
     }
     axis
@@ -493,6 +529,9 @@ fn dash(a: Point, b: Point, into: &mut Vec<[Point; 2]>) {
         start += 2.0 * dash;
     }
 }
+
+#[cfg(test)]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {
