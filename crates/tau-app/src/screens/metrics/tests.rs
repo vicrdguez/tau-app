@@ -22,6 +22,117 @@ fn board_keys_unpin_and_restore_at_the_original_index_once() {
     assert_eq!(super::selected(&a), Some(&pins[1]));
 }
 
+fn element<'a>(els: &'a [rune::ElementInfo], key: &str) -> &'a rune::ElementInfo {
+    els.iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no {key} on screen"))
+}
+
+fn assert_full_pin_cursor(rt: &rune::Runtime<App>, message: &str) -> [f32; 4] {
+    let els = rt.elements();
+    let t = rt.state.theme();
+    let pin = element(&els, "metrics-pin-0");
+    let prefix = format!("{}/", pin.path);
+    let content = |e: &&rune::ElementInfo| e.path.starts_with(&prefix);
+    assert!(
+        els.iter()
+            .filter(content)
+            .any(|e| e.text.as_deref() == Some(message))
+    );
+    let bar = els
+        .iter()
+        .filter(content)
+        .find(|e| e.fill == t.c.state.attn)
+        .unwrap();
+    let [x, y, w, h] = pin.rect;
+    let [bx, by, bw, bh] = bar.rect;
+    assert!(
+        bx >= x && by >= y && bx + bw <= x + w && by + bh <= y + h,
+        "{message}: cursor bar {:?} extends outside pin {:?}",
+        bar.rect,
+        pin.rect
+    );
+    assert_eq!(pin.fill, t.c.surface.cursor_read, "{message}");
+    assert_eq!(bar.rect, [x, y, 2., 76.], "{message}");
+    assert_eq!(h, 76., "{message}");
+    pin.rect
+}
+
+#[test]
+fn a_pin_without_rows_keeps_its_cursor_above_the_next_plot() {
+    let mut a = App::default();
+    super::scenes::board(&mut a);
+    let with_rows = a.screens.metrics.saved.pins[3].clone();
+    a.screens.metrics.saved.pins = vec![Chart::new("notes-cli", "tau.decision.wait"), with_rows];
+    press(&mut a, "<leader>om");
+    link::settle(&mut a);
+    let rt = testing::window(a);
+    let els = rt.elements();
+    let next = element(&els, "metrics-pin-1");
+    assert!(
+        els.iter()
+            .any(|e| e.path.starts_with(&next.path) && e.text.as_deref() == Some("412 k tokens"))
+    );
+    let [_, y, _, h] = assert_full_pin_cursor(&rt, "No measurements in the last 7 days");
+    assert_eq!(next.rect[1], y + h + 12.);
+}
+
+#[test]
+fn pins_keep_full_cursors_when_the_link_cannot_supply_a_plot() {
+    use tau_client::wire::{Outcome, Refusal, RefusalCode, Unknown};
+    let refused = |code, message: &str| {
+        Outcome::Refused(Refusal {
+            code,
+            message: message.into(),
+            extra: Default::default(),
+        })
+    };
+    for (outcome, message) in [
+        (
+            Some(refused(RefusalCode::Unauthorized, "Not authorized.")),
+            "Not authorized.",
+        ),
+        (None, "Nothing received from the server yet"),
+        (
+            Some(Outcome::Unknown(Unknown::Timeout)),
+            "No reply from the server. Asking again.",
+        ),
+        (
+            Some(refused(
+                RefusalCode::TelemetryUnavailable,
+                "telemetry unavailable",
+            )),
+            "render-core opened without telemetry",
+        ),
+        (
+            Some(refused(RefusalCode::UnknownProject, "unknown project")),
+            "render-core is gone from the server",
+        ),
+        (
+            Some(refused(RefusalCode::UnknownCall, "unknown call")),
+            "This server has no telemetry. It may be older than this client.",
+        ),
+    ] {
+        let setup = testing::paired(false);
+        let mut a = App::launch(setup.link);
+        link::settle(&mut a);
+        if outcome.is_none() {
+            setup
+                .wire
+                .silent
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        *setup.wire.refuse.lock().unwrap() = outcome;
+        a.link.refresh_catalogue();
+        link::settle(&mut a);
+        press(&mut a, "<Esc><leader>om");
+        a.screens.metrics.saved.pins = vec![Chart::new("render-core", "pi.ai.tokens")];
+        a.link.watch_metrics(super::wanted(&a));
+        link::settle(&mut a);
+        assert_full_pin_cursor(&testing::window(a), message);
+    }
+}
+
 #[test]
 fn old_places_files_keep_existing_filters_and_default_the_board() {
     let list = serde_json::json!({"project":"notes-cli","state":null,"search":"","show_hidden":false,"cursor":{"id":null}});

@@ -149,6 +149,7 @@ pub fn view(t: Theme, a: &App) -> El {
         return body.child(msg.mx(12.).mt(14.));
     }
     let width = super::super::home::list::width(a);
+    let head_height = 28.;
     let selected = selected(a);
     for (i, c) in rows.iter().enumerate() {
         if i == 0 || rows[i - 1].project != c.project {
@@ -173,7 +174,7 @@ pub fn view(t: Theme, a: &App) -> El {
             );
         }
         let on = selected == Some(*c);
-        let mut head = row().h(28.).w_full().center_y().gap(8.).child(
+        let mut head = row().h(head_height).w_full().center_y().gap(8.).child(
             line(t, &c.metric, t.ty.mono_small, t.c.kind.literal)
                 .shrink()
                 .min_w(0.),
@@ -188,14 +189,19 @@ pub fn view(t: Theme, a: &App) -> El {
         let same_group = rows
             .get(i + 1)
             .is_some_and(|next| next.project == c.project);
-        let mut pin = col().w_full().px(12.).mb(if same_group { 12. } else { 0. });
+        let mut pin = col()
+            .w_full()
+            .h(head_height + ui::PIN_STRIP_HEIGHT)
+            .px(12.)
+            .mb(if same_group { 12. } else { 0. });
         if on {
             pin = pin.fill(t.c.surface.cursor_read);
             if a.scope().ctx == Ctx::Metrics {
                 pin = pin.child(
                     rune::el()
                         .absolute(0., 0.)
-                        .size(2., 76.)
+                        .w(2.)
+                        .h_full()
                         .fill(t.c.state.attn),
                 );
             }

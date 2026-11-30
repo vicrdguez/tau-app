@@ -73,6 +73,15 @@ pub(super) fn all() -> Vec<Scene> {
             a.screens.metrics.saved.pins.clear();
             a.link.watch_metrics(wanted(a));
         }),
+        ("metrics-board-no-rows", |a| {
+            board(a);
+            let mut with_rows = Chart::new("notes-cli", "pi.ai.tokens");
+            with_rows.range = Range::Day;
+            a.screens.metrics.saved.pins =
+                vec![Chart::new("notes-cli", "tau.decision.wait"), with_rows];
+            a.link.watch_metrics(wanted(a));
+            link::settle(a);
+        }),
         ("metrics-chart", full),
         ("metrics-chart-split", split),
         ("metrics-chart-histogram", |a| {
