@@ -405,7 +405,7 @@ fn project(
                 out.unknown.push(center);
                 None
             }
-            (Mark::Bars | Mark::SignedBars, Bucket::Value(v)) if v != 0.0 => {
+            (Mark::Bars | Mark::SignedBars, Bucket::Value(v)) => {
                 let (zero, value) = (y(0.0), y(v));
                 let ink = if filling {
                     Ink::Outline
@@ -414,8 +414,13 @@ fn project(
                 } else {
                     Ink::Muted
                 };
-                out.areas
-                    .push((ink, span(zero.min(value), zero.max(value))));
+                let rect = if v == 0.0 {
+                    let top = if mark.signed() { zero } else { zero - 1.0 };
+                    span(top, top + 1.0)
+                } else {
+                    span(zero.min(value), zero.max(value))
+                };
+                out.areas.push((ink, rect));
                 None
             }
             (Mark::Band, Bucket::Band { min, mean, max }) => {
@@ -601,6 +606,47 @@ mod tests {
                 (Ink::Muted, Rect::new(10.5, 16.0, 9.0, 5.0)),
             ]
         );
+    }
+
+    #[test]
+    fn bars_mark_a_measured_zero_but_leave_a_gap_empty() {
+        use Bucket::*;
+        let buckets = [Value(0.65), Gap, Value(0.0), Value(0.65)];
+        for (mark, bar_top, bar_height, zero_top) in [
+            (Mark::Bars, 13.0, 13.0, 25.0),
+            (Mark::SignedBars, 9.5, 6.5, 16.0),
+        ] {
+            let marks = project(mark, &buckets, plot(40.0), 4, None, 0);
+            assert_eq!(
+                marks.areas,
+                [
+                    (Ink::Muted, Rect::new(0.5, bar_top, 9.0, bar_height)),
+                    (Ink::Muted, Rect::new(20.5, zero_top, 9.0, 1.0)),
+                    (Ink::Muted, Rect::new(30.5, bar_top, 9.0, bar_height)),
+                ],
+                "{mark:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_bar_uses_the_cursor_or_filling_ink_like_other_bars() {
+        let cursor = Some(Cursor {
+            bucket: 0,
+            strip: 0,
+            has_keys: false,
+        });
+        for (filling_from, expected) in [(1, Ink::Foreground), (0, Ink::Outline)] {
+            let marks = project(
+                Mark::Bars,
+                &[Bucket::Value(0.0)],
+                plot(10.0),
+                filling_from,
+                cursor,
+                0,
+            );
+            assert_eq!(marks.areas, [(expected, Rect::new(0.5, 25.0, 9.0, 1.0))]);
+        }
     }
 
     #[test]
