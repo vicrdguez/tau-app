@@ -108,12 +108,11 @@ The Metrics place (`spec.md` §5.10) was drafted on 2026-11-23 and reviewed on 2
 
 **Reasoned only:**
 - The size of a `metrics` reply over each range (`open-questions.md` §3).
-- Drawing charts with rune's canvas.
 
 ## 8. Reasoned only
 
 - Everything about rune: wrap with pills, the virtual list at long transcripts, key timestamps against the drawn frame, IME behaviour. The earlier rune spike (E-RUNE-1) measured wrapping and fonts for the Render client, not these screens.
-- Every behaviour of the server, from `docs/core` and `packages/host/src`; no client has run against a real `tau`.
+- Server behaviour the end-to-end tests don't exercise, from tau's docs and source. `nix run .#e2e` and `nix run .#e2e-ui` run the client against a real `tau`.
 - The cost of polling `conversations` (it reads each conversation's `pi.live`) and `faults` (it scans every finished task of the workflow kinds) on a large store.
 - Mapping a Visual selection in rendered Markdown back to exact UTF-16 source ranges.
 - That the since-line's window-focus rule matches how the owner leaves and returns.
