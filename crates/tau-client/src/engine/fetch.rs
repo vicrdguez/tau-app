@@ -5,6 +5,7 @@ use super::link::{HISTORY_PAGE, keep_entries};
 use super::*;
 use crate::model::{Known, Older};
 use crate::shapes::{Entry, EntryBody, label};
+use crate::telemetry::Catalogue;
 use crate::wire::{
     DecisionStatus, DecisionView, ExtensionInfo, ModelInfo, OptionsItem, Order, Page, ProjectView,
 };
@@ -25,9 +26,14 @@ pub const DECISION_EVERY: Duration = Duration::from_secs(30);
 const CONVERSATIONS_LIMIT: u32 = 500;
 
 impl Engine {
-    /// `projects`, `extensions` and `models`.
+    /// The server's projects, extensions, models and telemetry definitions.
     pub fn refresh_catalogue(&mut self, now: Now) {
-        for call in [CallName::Projects, CallName::Extensions, CallName::Models] {
+        for call in [
+            CallName::Projects,
+            CallName::Extensions,
+            CallName::Models,
+            CallName::Telemetry,
+        ] {
             self.catalogue(call, now);
         }
     }
@@ -123,6 +129,7 @@ impl Engine {
     pub fn set_focused(&mut self, focused: bool, now: Now) {
         let was = std::mem::replace(&mut self.focused, focused);
         if focused && !was {
+            self.refresh_metrics(now);
             self.poll_all_now(now);
         }
         if !focused {
@@ -153,6 +160,7 @@ impl Engine {
     /// `core-reconciliation.md` "the extension catalogue is live").
     pub(super) fn reconnected(&mut self, now: Now) {
         self.refresh_catalogue(now);
+        self.refresh_metrics(now);
         if self.focused {
             self.poll_all_now(now);
         }
@@ -331,6 +339,7 @@ impl Engine {
     pub(super) fn on_fetched(&mut self, purpose: Purpose, outcome: Outcome, now: Now) {
         match purpose {
             Purpose::Catalogue(call) => self.on_catalogue(call, outcome, now),
+            Purpose::Metrics(query) => self.on_metrics(query, outcome, now),
             Purpose::RefreshModels => {
                 let result = match outcome {
                     Outcome::Done(_) => known_from(outcome, "items", now)
@@ -364,6 +373,18 @@ impl Engine {
 
     fn on_catalogue(&mut self, call: CallName, outcome: Outcome, now: Now) {
         match call {
+            CallName::Telemetry => match outcome {
+                Outcome::Done(result) if result["items"].is_array() => {
+                    self.server.telemetry = Known::Have {
+                        value: Catalogue::parse(&result),
+                        at: now.wall,
+                    };
+                }
+                Outcome::Refused(r) if r.code == RefusalCode::UnknownCall => {
+                    self.server.telemetry = Known::Gone { message: r.message };
+                }
+                _ => {}
+            },
             CallName::Projects => {
                 if let Some(known) = known_from::<Vec<ProjectView>>(outcome, "items", now) {
                     self.server.projects = known;

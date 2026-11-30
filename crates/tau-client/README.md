@@ -17,17 +17,22 @@ The UI owns one `Link`.
 | Frame loop | `set_waker(Fn() + Send + Sync)`, `pump() -> bool` (applied anything the UI shows?), `next_deadline() -> Option<Duration>` |
 | Read | `server() -> &Server`, `outbox() -> &Outbox`, `status() -> &LinkStatus`, `take_events() -> Vec<LinkEvent>`, `store() -> &Store` for the UI's own device-local state |
 | Write | `write(Write) -> Result<WriteId, NotSent>`, `retry(WriteId) -> Result<(), NotSent>` (`␣rt`), `forget(WriteId)` (`x`) |
-| Watch and fetch | `show(Slot::Stage \| Slot::Peek, Option<ConvRef>)`, `watch_decision(Option<DecisionRef>)`, `fetch_decision(DecisionRef)`, `fetch_options(Project)`, `refresh_catalogue()`, `refresh_faults()`, `page_older(TranscriptKey)`, `want_label(ConvRef)`, `set_focused(bool)`, `reconnect()` (`␣rc`) |
+| Watch and fetch | `show(Slot::Stage \| Slot::Peek, Option<ConvRef>)`, `watch_decision(Option<DecisionRef>)`, `fetch_decision(DecisionRef)`, `fetch_options(Project)`, `watch_metrics(BTreeSet<MetricQuery>)`, `refresh_metrics()`, `refresh_catalogue()`, `refresh_faults()`, `page_older(TranscriptKey)`, `want_label(ConvRef)`, `set_focused(bool)`, `reconnect()` (`␣rc`) |
 | Server | `pair(url, code)`, `forget_server()` |
 
 `Write` has one arm per write call: `Input {conv, text, mode}`, `Continue`, `Stop`, `SetModel`, `SetOptions`,
 `Bind`, `AddExtensions`, `Answer`, and `Start {project, with: Workflow | Model, text}`, which makes `create` and,
 only on its result, `input`.
 
-`Server` holds each fetched thing as `Known::NotYet`, `Known::Have {value, at}` or `Known::Gone {message}`, so
+`Server` holds most fetched data as `Known::NotYet`, `Known::Have {value, at}` or `Known::Gone {message}`, so
 the UI can say "Nothing received from the server yet" instead of drawing an empty list. `LinkStatus.phase` is the
 server line: not paired, pairing, other protocol, revoked, refused by the server, offline since, connecting,
 server stopped, reconnecting in N s, live.
+
+`Server.telemetry` holds the metric catalogue. `Gone` means the server does not know the `telemetry` call.
+`Server.metrics` holds one `MetricRead` per query that received an outcome. A missing key means no reply yet.
+Only watched queries refresh while focused. A lost reply keeps the last cube and the time the refresh first failed.
+A refusal keeps the server's code and message until a new read.
 
 Server messages change `server()`, `outbox()` and `status()` only inside `pump`, so keys resolve against the frame
 the user saw (`design/reference/grammar.md` §7). Call `pump` when the waker fires and once per frame.
@@ -48,6 +53,7 @@ The real-server UI check sets both paths to a fresh temporary directory.
 | `sse`, `ops` | bytes to frames; stream ops applied to a JSON value, refusing prototype path segments |
 | `shapes` | lenient typed views of pi entries and documents, and the names `spec.md` §3.2 derives |
 | `model` | `Server`, the read-only model |
+| `telemetry` | metric schemas, local-time bucket windows, row roll-up, filters and splits |
 | `outbox` | entries with their exact bodies, states, the resend table and schedule |
 | `streams` | one stream's supervision: phases, backoff, silence, `end` causes |
 | `engine` | the pure core: UI commands, replies, frames and ticks in; calls, stream opens and closes, saves and deadlines out. It never reads a clock or does I/O |

@@ -50,6 +50,10 @@ pub fn refusal(
         UnknownProject | UnknownConversation | UnknownDecision | NotAWorkflow => {
             Some(refused.message.clone())
         }
+        TelemetryUnavailable => Some(match body["project"].as_str() {
+            Some(project) => format!("The server opened {project} without telemetry."),
+            None => refused.message.clone(),
+        }),
         TooLarge => Some("Over 1 MiB · the server refused it · nothing was done".into()),
         Conflict if call == CallName::Answer => Some(
             refused

@@ -227,6 +227,18 @@ fn every_fixture_refusal_has_exact_copy() {
 
 #[test]
 fn refusal_edges_keep_server_words_and_details() {
+    let unavailable = refusal_value(RefusalCode::TelemetryUnavailable, "Store unavailable.");
+    assert_eq!(
+        refusal(
+            CallName::Metrics,
+            &json!({"project":"scratch"}),
+            &unavailable,
+            AnswerAction::Answer
+        )
+        .message
+        .as_deref(),
+        Some("The server opened scratch without telemetry.")
+    );
     for code in [
         RefusalCode::UnknownProject,
         RefusalCode::UnknownDecision,

@@ -14,6 +14,7 @@ pub mod shapes;
 pub mod sse;
 pub mod store;
 pub mod streams;
+pub mod telemetry;
 pub mod transport;
 pub mod wire;
 
@@ -25,5 +26,5 @@ pub use ids::{
     WriteId,
 };
 pub use link::{Link, LinkConfig};
-pub use model::{Known, Label, Server};
+pub use model::{Known, Label, MetricRead, Server};
 pub use outbox::{NotSent, Outbox, OutboxEntry, StartWith, Write, WriteCall, WriteState};

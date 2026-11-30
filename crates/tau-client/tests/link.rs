@@ -9,6 +9,176 @@ use tau_client::store::{ClientConfig, Secrets, Store};
 use tau_client::wire::InputMode;
 use tau_client::{ConvRef, Fixture, Link, LinkConfig, LinkPhase, Project, Slot, Write, WriteState};
 
+use serde_json::{Value, json};
+use tau_client::transport::{Target, Transport};
+use tau_client::wire::{CallName, Outcome, RefusalCode, Request};
+
+#[test]
+fn fixture_filters_shifted_intervals_and_metric_attributes() {
+    let rows = [
+        (0, 1, "a"),
+        (10_000, 1, "a"),
+        (20_000, 1, "a"),
+        (30_000, 1, "a"),
+        (10_000, 2, "a"),
+        (10_000, 1, "b"),
+    ]
+    .map(|(at, x, y)| json!({"intervalMs":at,"name":"work","attributes":{"x":x,"y":y}}));
+    let fixture = Fixture::parse(
+        &json!({"now":30_000,"calls":{
+            "telemetry":{"result":{"items":[{"source":"tau"}]}},
+            "projects":{"result":{"items":[{"project":"p"},{"project":"empty"}]}},
+            "metrics p work":{"result":{"items":rows}},
+            "metrics p":{"refused":{"code":"telemetry_unavailable","message":"No store."}}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    for (clock, lower, upper) in [(30_000, 10_000, 20_000), (46_500, 30_000, 40_000)] {
+        let transport = FixtureTransport::at(fixture.clone(), Wall(clock));
+        let call = |call, body: Value| {
+            let (tx, rx) = mpsc::channel();
+            transport.call(
+                &Target {
+                    url: String::new(),
+                    token: None,
+                },
+                Request { call, body },
+                Box::new(move |o| tx.send(o).unwrap()),
+            );
+            rx.recv().unwrap()
+        };
+        assert_eq!(
+            call(CallName::Telemetry, json!({})),
+            Outcome::Done(json!({"items":[{"source":"tau"}]}))
+        );
+        let out = call(
+            CallName::Metrics,
+            json!({"project":"p","name":"work","startMin":lower,"startMax":upper,"attributes":{"x":1,"y":"a"}}),
+        );
+        let Outcome::Done(out) = out else {
+            panic!("expected rows")
+        };
+        assert_eq!(
+            out["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["intervalMs"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            [lower, upper]
+        );
+        let Outcome::Refused(r) = call(CallName::Metrics, json!({"project":"p","name":"other"}))
+        else {
+            panic!("expected refusal")
+        };
+        assert_eq!(
+            (r.code, r.message.as_str()),
+            (RefusalCode::TelemetryUnavailable, "No store.")
+        );
+        assert_eq!(
+            call(CallName::Metrics, json!({"project":"empty","name":"work"})),
+            Outcome::Done(json!({"items":[]}))
+        );
+        assert!(
+            matches!(call(CallName::Metrics,json!({"project":"gone","name":"work"})), Outcome::Refused(r) if r.code == RefusalCode::UnknownProject)
+        );
+    }
+}
+
+#[test]
+fn fixture_can_show_a_server_without_telemetry() {
+    let mut value = Fixture::design().value().clone();
+    value["calls"]["telemetry"] =
+        json!({"refused":{"code":"unknown_call","message":"No telemetry call."}});
+    let mut link = Link::fixture(Fixture::parse(&value.to_string()).unwrap());
+    link.set_focused(true);
+    settle(&mut link);
+
+    assert_eq!(
+        link.server().telemetry,
+        Known::Gone {
+            message: "No telemetry call.".into()
+        }
+    );
+}
+
+#[test]
+fn demo_link_shows_fixed_date_metrics_on_the_system_clock() {
+    use tau_client::telemetry::{Attrs, MetricQuery, Range, series};
+    let f = Fixture::parse(&json!({"now":90_000, "server":{"url":"demo","discovery":{"reply":{"result":{}}}},
+        "streams":{"inbox":{"first":{"ops":[["r",{}]]}}},"calls":{"metrics p work":{"result":{"items":[{
+        "intervalMs":60_000,"kind":"counter","attributes":{},"count":1,"sum":4,"min":4,"max":4,"name":"work"}]}}}}).to_string()).unwrap();
+    let mut link = Link::fixture(f);
+    let q = MetricQuery {
+        project: "p".into(),
+        metric: "work".into(),
+        range: Range::Hour,
+        utc_offset_min: 0,
+    };
+    link.watch_metrics([q.clone()].into());
+    link.set_focused(true);
+    settle(&mut link);
+    let tau_client::MetricRead::Have { cube, .. } = &link.server().metrics[&q] else {
+        panic!("missing demo chart")
+    };
+    assert_eq!(
+        series(cube, &Attrs::new(), None).whole.unwrap().sum,
+        Some(4.)
+    );
+}
+
+#[test]
+fn metric_timeout_tells_the_frame_to_redraw() {
+    use tau_client::telemetry::{MetricQuery, Range};
+    use tau_client::transport::{Deliver, Reply, StreamHandle};
+    struct SilentMetrics(FixtureTransport);
+    impl Transport for SilentMetrics {
+        fn call(&self, t: &Target, req: Request, reply: Reply) {
+            if req.call != CallName::Metrics {
+                self.0.call(t, req, reply)
+            }
+        }
+        fn open(&self, t: &Target, req: Request, deliver: Deliver) -> Box<dyn StreamHandle> {
+            self.0.open(t, req, deliver)
+        }
+    }
+    let f = Fixture::design();
+    let clock = ManualClock::new(Now::default());
+    let config = LinkConfig {
+        dir: None,
+        clock: Arc::new(clock.clone()),
+        secrets: Secrets::memory(),
+    };
+    let url = f.url();
+    let mut link = Link::with_transport(config, Arc::new(SilentMetrics(FixtureTransport::new(f))));
+    link.pair(&url, "1234");
+    settle(&mut link);
+    let q = MetricQuery {
+        project: "render-core".into(),
+        metric: "work".into(),
+        range: Range::Week,
+        utc_offset_min: 0,
+    };
+    link.set_focused(true);
+    link.watch_metrics([q.clone()].into());
+    settle(&mut link);
+    link.set_focused(false);
+    clock.advance(Duration::from_secs(21));
+    let changed = link.pump();
+    assert_eq!(
+        link.server().metrics[&q],
+        tau_client::MetricRead::NoReply {
+            since: Wall(21_000)
+        }
+    );
+    assert!(
+        changed,
+        "a local timeout changed the chart even though no message arrived"
+    );
+    assert!(!link.pump());
+}
+
 /// Pumps until nothing changes, as a UI does frame after frame.
 fn settle(link: &mut Link) {
     for _ in 0..20 {

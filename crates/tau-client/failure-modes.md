@@ -131,6 +131,29 @@ Written before the code, one list per module. Each failure names the test that w
 | routine model listing refreshes the server, an explicit refresh sends the wrong request, or a pending ordinary list hides the refreshed list | `model_refresh_uses_the_same_call_and_supersedes_an_older_listing` |
 | a failed refresh clears the cached list, is silent, or cannot be retried | `model_refresh_errors_keep_the_catalogue_and_allow_retry` |
 
+## telemetry (`tests/telemetry.rs`, `tests/conformance.rs`, `tests/link.rs`)
+
+| Failure | Test |
+|---|---|
+| A partial bucket looks settled before the ten-second interval flushes (FT1) | `recently_ended_bucket_waits_for_the_flush` |
+| A late reply replaces the chart for a different query (FT2) | `late_metrics_reply_keeps_its_query` |
+| A refusal looks like an empty chart or polls forever (FT3) | `metric_refusal_waits_for_refresh` |
+| A nonfinite measurement vanishes from a total (FT4) | `null_statistics_poison_the_merge_but_keep_the_count` |
+| A histogram gives an average of averages (FT5) | `histogram_mean_uses_the_measurement_count` |
+| A watch before the handshake or after reconnect never fetches (FT10) | `metric_watch_survives_handshake_and_reconnect` |
+| Hidden charts keep polling, or a shown chart refreshes twice or at the wrong cadence (FT11) | `metrics_poll_only_while_shown_and_focused` |
+| A refresh during a call sends a duplicate, advertises an immediate timer, or is lost when the reply arrives | `metric_refresh_during_flight_runs_after_refusal`, `metric_refresh_during_flight_runs_after_rows` |
+| Rewatching during a call waits a full cadence after the reply | `metric_rewatch_during_flight_runs_after_reply` |
+| A lost reply discards the last cube, resets its time, or never retries (FT12) | `missing_metrics_reply_keeps_the_last_cube_and_retries`, `metric_timeout_tells_the_frame_to_redraw` |
+| An older server's missing catalogue reads as an empty list | `old_server_has_no_telemetry_catalogue` |
+| The fixture ignores a telemetry refusal, leaving the catalogue unread | `fixture_can_show_a_server_without_telemetry` |
+| Queries lose their local time grid or send a filter | `windows_end_on_the_next_local_edge` |
+| A bad row hides good rows, or rows outside the window change a total | `rows_land_in_their_window_and_bad_rows_do_not_hide_good_ones` |
+| Filters include rows missing a key, or a split loses them | `filters_require_every_pair_and_split_puts_missing_last` |
+| Attribute values lose their JSON types or labels | `attribute_values_keep_their_json_types` |
+| One bad definition hides the catalogue, or unbound sources appear | `catalogue_skips_bad_definitions_and_orders_project_sources` |
+| The demo shows fixed dates or returns rows outside the requested bounds | `fixture_filters_shifted_intervals_and_metric_attributes`, `demo_link_shows_fixed_date_metrics_on_the_system_clock` |
+
 ## start, answers (`tests/conformance.rs`)
 
 | Failure | Test |

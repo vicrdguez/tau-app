@@ -16,6 +16,224 @@ use tau_client::sse::EndReason;
 use tau_client::streams::StreamKey;
 use tau_client::wire::{CallName, InputMode, RefusalCode, RunState, Unknown};
 
+use tau_client::MetricRead;
+use tau_client::telemetry::{Kind, MetricQuery, Range};
+
+fn metric(range: Range) -> MetricQuery {
+    MetricQuery {
+        project: project("render-core"),
+        metric: "work".into(),
+        range,
+        utc_offset_min: 0,
+    }
+}
+
+#[test]
+fn old_server_has_no_telemetry_catalogue() {
+    let (mut h, _) = Harness::connected();
+    h.e.refresh_catalogue(h.now);
+    let (id, body) = h.call(CallName::Telemetry);
+    assert_eq!(body, json!({}));
+    h.reply(
+        id,
+        outcome(&json!({"refused":{"code":"unknown_call","message":"No telemetry call."}})),
+    );
+    assert_eq!(
+        h.e.server().telemetry,
+        Known::Gone {
+            message: "No telemetry call.".into()
+        }
+    );
+}
+
+#[test]
+fn late_metrics_reply_keeps_its_query() {
+    let (mut h, _) = Harness::connected();
+    h.e.refresh_catalogue(h.now);
+    let (id, _) = h.call(CallName::Telemetry);
+    h.done(id,&json!({"items":[{"source":"tau","schema":{"metrics":{"work":{"kind":"upDownCounter","description":"Active","unit":"task"}}}}]}));
+    h.e.set_focused(true, h.now);
+    let (a, b) = (metric(Range::Day), metric(Range::Week));
+    h.e.watch_metrics([a.clone()].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+    h.e.watch_metrics([b.clone()].into(), h.now);
+    let _ = h.call(CallName::Metrics);
+    h.done(id, &json!({"items":[]}));
+    assert!(!h.e.server().metrics.contains_key(&b));
+    let MetricRead::Have { cube, .. } = &h.e.server().metrics[&a] else {
+        panic!("missing old reply")
+    };
+    assert_eq!(
+        (cube.kind, cube.unit.as_deref()),
+        (Some(Kind::UpDownCounter), Some("task"))
+    );
+}
+
+#[test]
+fn metric_refusal_waits_for_refresh() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    let q = metric(Range::Hour);
+    h.e.watch_metrics([q.clone()].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+    h.reply(id,outcome(&json!({"refused":{"code":"telemetry_unavailable","message":"Telemetry store failed."}})));
+    assert_eq!(
+        h.e.server().metrics[&q],
+        MetricRead::Refused {
+            code: RefusalCode::TelemetryUnavailable,
+            message: "Telemetry store failed.".into()
+        }
+    );
+    h.e.watch_metrics([q].into(), h.now);
+    h.idle(60.);
+    h.no_calls(CallName::Metrics);
+    h.e.refresh_metrics(h.now);
+    h.call(CallName::Metrics);
+}
+
+#[test]
+fn metric_refresh_during_flight_runs_after_refusal() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    h.e.watch_metrics([metric(Range::Week)].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+
+    h.e.refresh_metrics(h.now);
+    h.no_calls(CallName::Metrics);
+    assert!(h.e.next_deadline(h.now).is_some_and(|at| at > h.now.mono));
+    h.reply(
+        id,
+        outcome(&json!({"refused":{"code":"unknown_project","message":"No project."}})),
+    );
+    h.call(CallName::Metrics);
+}
+
+#[test]
+fn metric_refresh_during_flight_runs_after_rows() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    h.e.watch_metrics([metric(Range::Week)].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+
+    h.e.refresh_metrics(h.now);
+    h.no_calls(CallName::Metrics);
+    h.done(
+        id,
+        &json!({"items":[{"intervalMs":h.now.wall,"kind":"counter","attributes":{},"count":1,"sum":7,"min":7,"max":7}]}),
+    );
+    h.call(CallName::Metrics);
+}
+
+#[test]
+fn metric_rewatch_during_flight_runs_after_reply() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    let q = metric(Range::Week);
+    h.e.watch_metrics([q.clone()].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+
+    h.e.watch_metrics(Default::default(), h.now);
+    h.e.watch_metrics([q].into(), h.now);
+    h.no_calls(CallName::Metrics);
+    h.done(id, &json!({"items":[]}));
+    h.call(CallName::Metrics);
+}
+
+#[test]
+fn metric_watch_survives_handshake_and_reconnect() {
+    let mut h = Harness::paired();
+    let q = metric(Range::Week);
+    h.e.set_focused(true, h.now);
+    h.e.watch_metrics([q.clone()].into(), h.now);
+    h.no_calls(CallName::Metrics);
+    let c = h.connect();
+    let (id, body) = h.call(CallName::Metrics);
+    assert_eq!(body, q.body(h.now.wall));
+    h.done(id, &json!({"items":[]}));
+    h.cut(c.inbox);
+    h.secs(1.);
+    let (inbox, _) = h.open(CallName::Inbox);
+    h.frame(inbox, &stream_first("inbox"));
+    h.call(CallName::Metrics);
+    h.call(CallName::Telemetry);
+}
+
+#[test]
+fn metrics_poll_only_while_shown_and_focused() {
+    for (range, seconds) in [(Range::Hour, 10.), (Range::Day, 60.), (Range::Week, 300.)] {
+        let (mut h, _) = Harness::connected();
+        let q = metric(range);
+        h.e.watch_metrics([q.clone()].into(), h.now);
+        h.no_calls(CallName::Metrics);
+        h.e.set_focused(true, h.now);
+        let (id, _) = h.call(CallName::Metrics);
+        h.e.watch_metrics([q].into(), h.now);
+        h.no_calls(CallName::Metrics);
+        h.secs(2.);
+        h.done(id, &json!({"items":[]}));
+        h.no_calls(CallName::Metrics);
+        h.idle(seconds - 1.);
+        h.no_calls(CallName::Metrics);
+        h.secs(1.);
+        let (id, _) = h.call(CallName::Metrics);
+        h.e.set_focused(false, h.now);
+        h.done(id, &json!({"items":[]}));
+        h.idle(seconds);
+        h.no_calls(CallName::Metrics);
+        h.e.set_focused(true, h.now);
+        let (id, _) = h.call(CallName::Metrics);
+        h.e.watch_metrics(Default::default(), h.now);
+        h.done(id, &json!({"items":[]}));
+        h.idle(seconds);
+        h.no_calls(CallName::Metrics);
+    }
+}
+
+#[test]
+fn missing_metrics_reply_keeps_the_last_cube_and_retries() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    let q = metric(Range::Week);
+    h.e.watch_metrics([q.clone()].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+    h.unknown(id);
+    assert_eq!(
+        h.e.server().metrics[&q],
+        MetricRead::NoReply { since: h.now.wall }
+    );
+    h.idle(29.);
+    h.no_calls(CallName::Metrics);
+    h.secs(1.);
+    let (id, _) = h.call(CallName::Metrics);
+    h.done(id,&json!({"items":[{"intervalMs":h.now.wall,"kind":"counter","attributes":{},"count":1,"sum":7,"min":7,"max":7}]}));
+    let MetricRead::Have {
+        cube,
+        at,
+        no_reply_since: None,
+    } = h.e.server().metrics[&q].clone()
+    else {
+        panic!("missing cube")
+    };
+    assert_eq!(at, h.now.wall);
+    h.e.refresh_metrics(h.now);
+    h.call(CallName::Metrics);
+    h.idle(21.);
+    let since = h.now.wall;
+    h.idle(29.);
+    h.no_calls(CallName::Metrics);
+    h.secs(1.);
+    let (id, _) = h.call(CallName::Metrics);
+    h.unknown(id);
+    assert_eq!(
+        h.e.server().metrics[&q],
+        MetricRead::Have {
+            cube,
+            at,
+            no_reply_since: Some(since)
+        }
+    );
+}
+
 fn f(path: &[&str]) -> &'static Value {
     path.iter().fold(fixture(), |v, k| &v[*k])
 }
@@ -860,7 +1078,7 @@ fn a_lost_create_is_never_resent() {
     let (mut h, _) = Harness::connected();
     let id = h.e.write(start(), h.now).unwrap();
     h.call(CallName::Create);
-    h.idle(20.0);
+    h.idle(21.0);
     assert!(!h.e.outbox().starting());
     assert_eq!(h.e.outbox().unknown_count(), 1);
     h.idle(600.0);
@@ -875,7 +1093,7 @@ fn a_good_start_forgets_the_lost_create() {
     let (mut h, _) = Harness::connected();
     let lost = h.e.write(start(), h.now).unwrap();
     h.call(CallName::Create);
-    h.idle(20.0);
+    h.idle(21.0);
     h.e.write(start(), h.now).unwrap();
     let (call, _) = h.call(CallName::Create);
     h.done(call, f(&["calls", "create w1 render-core", "result"]));
@@ -983,7 +1201,7 @@ fn lost_answer() -> (Harness, Connected, WriteId, DecisionRef) {
     let id = h.e.write(w, h.now).unwrap();
     let (_, body) = h.call(CallName::Answer);
     assert_eq!(&body, req);
-    h.idle(20.0);
+    h.idle(21.0);
     assert_eq!(h.e.outbox().unknown_count(), 1, "? 1");
     assert!(
         h.e.outbox().answer_unsettled(&decision).is_some(),
@@ -1098,7 +1316,7 @@ fn one_answer_at_a_time() {
     };
     h.e.write(answer(&d), h.now).unwrap();
     assert_eq!(h.e.write(answer(&d), h.now), Err(NotSent::AnswerUnsettled));
-    h.idle(20.0);
+    h.idle(21.0);
     assert_eq!(h.e.write(answer(&d), h.now), Err(NotSent::AnswerUnsettled));
     h.e.write(
         answer(&DecisionRef::new("forecasts", "w2:2:rune-release#2")),

@@ -14,9 +14,10 @@ use crate::outbox::{NotSent, Outbox, Write};
 use crate::sse::Frame;
 use crate::store::{ClientConfig, Secrets, Store};
 use crate::streams::StreamId;
+use crate::telemetry::MetricQuery;
 use crate::transport::{StreamHandle, Target, Transport};
 use crate::wire::Token;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -63,6 +64,7 @@ pub struct Link {
     token: Option<Token>,
     clock: Arc<dyn Clock>,
     timer: Timer,
+    deadline: Option<Mono>,
     status: LinkStatus,
     events: Vec<LinkEvent>,
 }
@@ -86,12 +88,8 @@ impl Link {
             clock: Arc::new(SystemClock),
         };
         let paired = Some((fixture.url(), Device::new(fixture.device())));
-        Link::start(
-            config,
-            Store::none(),
-            paired,
-            Arc::new(FixtureTransport::new(fixture)),
-        )
+        let transport = FixtureTransport::at(fixture, config.clock.now().wall);
+        Link::start(config, Store::none(), paired, Arc::new(transport))
     }
 
     /// A link over any transport.
@@ -137,6 +135,7 @@ impl Link {
             token,
             clock: config.clock,
             timer,
+            deadline: None,
             status,
             events: Vec::new(),
         };
@@ -154,7 +153,7 @@ impl Link {
         let now = self.clock.now();
         let inputs =
             std::mem::take(&mut *self.queue.inputs.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut changed = !inputs.is_empty();
+        let mut changed = !inputs.is_empty() || self.deadline.is_some_and(|due| due <= now.mono);
         for input in inputs {
             if let Input::Stream { id, event } = &input
                 && ended(event)
@@ -170,10 +169,7 @@ impl Link {
 
     /// How long until a timer is due, for a UI that wakes itself; the link's own timer calls the waker then too.
     pub fn next_deadline(&self) -> Option<Duration> {
-        let now = self.clock.now();
-        self.engine
-            .next_deadline(now)
-            .map(|due| due.since(now.mono))
+        self.deadline.map(|due| due.since(self.clock.now().mono))
     }
 
     pub fn server(&self) -> &Server {
@@ -223,6 +219,14 @@ impl Link {
 
     pub fn fetch_options(&mut self, project: Project) {
         self.command(|e, now| e.fetch_options(project, now))
+    }
+
+    pub fn watch_metrics(&mut self, queries: BTreeSet<MetricQuery>) {
+        self.command(|e, now| e.watch_metrics(queries, now))
+    }
+
+    pub fn refresh_metrics(&mut self) {
+        self.command(|e, now| e.refresh_metrics(now))
     }
 
     pub fn refresh_catalogue(&mut self) {
@@ -284,7 +288,8 @@ impl Link {
         let status = self.engine.status(now);
         changed |= status != self.status;
         self.status = status;
-        self.timer.set(self.engine.next_deadline(now));
+        self.deadline = self.engine.next_deadline(now);
+        self.timer.set(self.deadline);
         changed
     }
 
