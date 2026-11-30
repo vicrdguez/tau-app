@@ -92,6 +92,54 @@ fn metric_refusal_waits_for_refresh() {
 }
 
 #[test]
+fn metric_refresh_during_flight_runs_after_refusal() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    h.e.watch_metrics([metric(Range::Week)].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+
+    h.e.refresh_metrics(h.now);
+    h.no_calls(CallName::Metrics);
+    assert!(h.e.next_deadline(h.now).is_some_and(|at| at > h.now.mono));
+    h.reply(
+        id,
+        outcome(&json!({"refused":{"code":"unknown_project","message":"No project."}})),
+    );
+    h.call(CallName::Metrics);
+}
+
+#[test]
+fn metric_refresh_during_flight_runs_after_rows() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    h.e.watch_metrics([metric(Range::Week)].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+
+    h.e.refresh_metrics(h.now);
+    h.no_calls(CallName::Metrics);
+    h.done(
+        id,
+        &json!({"items":[{"intervalMs":h.now.wall,"kind":"counter","attributes":{},"count":1,"sum":7,"min":7,"max":7}]}),
+    );
+    h.call(CallName::Metrics);
+}
+
+#[test]
+fn metric_rewatch_during_flight_runs_after_reply() {
+    let (mut h, _) = Harness::connected();
+    h.e.set_focused(true, h.now);
+    let q = metric(Range::Week);
+    h.e.watch_metrics([q.clone()].into(), h.now);
+    let (id, _) = h.call(CallName::Metrics);
+
+    h.e.watch_metrics(Default::default(), h.now);
+    h.e.watch_metrics([q].into(), h.now);
+    h.no_calls(CallName::Metrics);
+    h.done(id, &json!({"items":[]}));
+    h.call(CallName::Metrics);
+}
+
+#[test]
 fn metric_watch_survives_handshake_and_reconnect() {
     let mut h = Harness::paired();
     let q = metric(Range::Week);
@@ -119,10 +167,11 @@ fn metrics_poll_only_while_shown_and_focused() {
         h.no_calls(CallName::Metrics);
         h.e.set_focused(true, h.now);
         let (id, _) = h.call(CallName::Metrics);
-        h.e.refresh_metrics(h.now);
         h.e.watch_metrics([q].into(), h.now);
         h.no_calls(CallName::Metrics);
+        h.secs(2.);
         h.done(id, &json!({"items":[]}));
+        h.no_calls(CallName::Metrics);
         h.idle(seconds - 1.);
         h.no_calls(CallName::Metrics);
         h.secs(1.);

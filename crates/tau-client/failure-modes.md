@@ -142,6 +142,8 @@ Written before the code, one list per module. Each failure names the test that w
 | A histogram gives an average of averages (FT5) | `histogram_mean_uses_the_measurement_count` |
 | A watch before the handshake or after reconnect never fetches (FT10) | `metric_watch_survives_handshake_and_reconnect` |
 | Hidden charts keep polling, or a shown chart refreshes twice or at the wrong cadence (FT11) | `metrics_poll_only_while_shown_and_focused` |
+| A refresh during a call sends a duplicate, advertises an immediate timer, or is lost when the reply arrives | `metric_refresh_during_flight_runs_after_refusal`, `metric_refresh_during_flight_runs_after_rows` |
+| Rewatching during a call waits a full cadence after the reply | `metric_rewatch_during_flight_runs_after_reply` |
 | A lost reply discards the last cube, resets its time, or never retries (FT12) | `missing_metrics_reply_keeps_the_last_cube_and_retries`, `metric_timeout_tells_the_frame_to_redraw` |
 | An older server's missing catalogue reads as an empty list | `old_server_has_no_telemetry_catalogue` |
 | Queries lose their local time grid or send a filter | `windows_end_on_the_next_local_edge` |

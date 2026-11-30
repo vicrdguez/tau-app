@@ -21,27 +21,33 @@ impl Engine {
         self.tick_metrics(now);
     }
 
+    pub(super) fn scheduled_metrics(&self) -> impl Iterator<Item = (&MetricQuery, Mono)> {
+        self.metrics_due.iter().filter_map(|(q, due)| {
+            due.filter(|_| !self.in_flight(|p| matches!(p, Purpose::Metrics(key) if key == q)))
+                .map(|at| (q, at))
+        })
+    }
+
     pub(super) fn tick_metrics(&mut self, now: Now) {
         if self.conn != Conn::Ready || !self.focused {
             return;
         }
         let due: Vec<_> = self
-            .metrics_due
-            .iter_mut()
-            .filter_map(|(q, due)| due.take_if(|at| *at <= now.mono).map(|_| q.clone()))
+            .scheduled_metrics()
+            .filter(|(_, at)| *at <= now.mono)
+            .map(|(q, _)| q.clone())
             .collect();
         for q in due {
-            if !self.in_flight(|p| matches!(p, Purpose::Metrics(key) if *key == q)) {
-                let body = q.body(now.wall);
-                self.call(
-                    Purpose::Metrics(q),
-                    Request {
-                        call: CallName::Metrics,
-                        body,
-                    },
-                    now,
-                );
-            }
+            *self.metrics_due.get_mut(&q).expect("watched metric") = None;
+            let body = q.body(now.wall);
+            self.call(
+                Purpose::Metrics(q),
+                Request {
+                    call: CallName::Metrics,
+                    body,
+                },
+                now,
+            );
         }
     }
 
@@ -88,7 +94,9 @@ impl Engine {
                 (read, Some(Duration::from_secs(30)))
             }
         };
-        if let Some(due) = self.metrics_due.get_mut(&query) {
+        if let Some(due) = self.metrics_due.get_mut(&query)
+            && due.is_none()
+        {
             *due = retry.map(|d| now.mono.after(d));
         }
         self.server.metrics.insert(query, read);

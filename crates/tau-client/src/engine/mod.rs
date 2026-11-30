@@ -492,7 +492,7 @@ impl Engine {
         }
         if self.conn == Conn::Ready {
             if self.focused {
-                at.extend(self.metrics_due.values().flatten().copied());
+                at.extend(self.scheduled_metrics().map(|(_, at)| at));
             }
             for polls in self.polls.values() {
                 at.extend(
