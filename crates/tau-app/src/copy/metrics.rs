@@ -68,7 +68,8 @@ pub fn tick(value: f64, unit: Option<&str>) -> String {
         };
         return format!("{words} {suffix}");
     }
-    let words = figure(if rounded.is_finite() { rounded } else { value }, unit);
+    let raw = !rounded.is_finite() || number.abs() < 1e-12;
+    let words = figure(if raw { value } else { rounded }, unit);
     let (number, suffix) = words.split_once(' ').unwrap_or((&words, ""));
     if suffix.is_empty() {
         trim_zeros(number).into()
@@ -379,6 +380,9 @@ mod tests {
             (1.234e21, Some("ms"), "2.06e16 m"),
             (1.234e100, Some("By"), "1.23e100 B"),
             (1.23e-20, Some("USD"), "$1.23e-20"),
+            (9.999e-13, Some("USD"), "$1e-12"),
+            (9.999e-13, None, "1e-12"),
+            (-9.999e-13, Some("By"), "-1e-12 B"),
             (100_000.0, Some("ms"), "1.67 m"),
             (125_000.0, Some("ms"), "2.08 m"),
             (-12_345.678, Some("ms"), "-12.3 s"),
