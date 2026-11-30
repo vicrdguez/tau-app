@@ -96,7 +96,7 @@ impl FixtureTransport {
             CallName::Handshake => envelope(&f["server"]["discovery"]["reply"]),
             CallName::Pair => envelope(&f["pair"]["reply"]),
             CallName::Extensions | CallName::Models | CallName::Projects | CallName::Telemetry => {
-                Outcome::Done(f["calls"][request.call.path()]["result"].clone())
+                envelope(&f["calls"][request.call.path()])
             }
             CallName::Options | CallName::Conversations | CallName::Faults => {
                 named(format!("{} {project}", request.call.path()), no_project())

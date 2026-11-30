@@ -146,6 +146,7 @@ Written before the code, one list per module. Each failure names the test that w
 | Rewatching during a call waits a full cadence after the reply | `metric_rewatch_during_flight_runs_after_reply` |
 | A lost reply discards the last cube, resets its time, or never retries (FT12) | `missing_metrics_reply_keeps_the_last_cube_and_retries`, `metric_timeout_tells_the_frame_to_redraw` |
 | An older server's missing catalogue reads as an empty list | `old_server_has_no_telemetry_catalogue` |
+| The fixture ignores a telemetry refusal, leaving the catalogue unread | `fixture_can_show_a_server_without_telemetry` |
 | Queries lose their local time grid or send a filter | `windows_end_on_the_next_local_edge` |
 | A bad row hides good rows, or rows outside the window change a total | `rows_land_in_their_window_and_bad_rows_do_not_hide_good_ones` |
 | Filters include rows missing a key, or a split loses them | `filters_require_every_pair_and_split_puts_missing_last` |

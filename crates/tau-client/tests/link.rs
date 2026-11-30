@@ -87,6 +87,23 @@ fn fixture_filters_shifted_intervals_and_metric_attributes() {
 }
 
 #[test]
+fn fixture_can_show_a_server_without_telemetry() {
+    let mut value = Fixture::design().value().clone();
+    value["calls"]["telemetry"] =
+        json!({"refused":{"code":"unknown_call","message":"No telemetry call."}});
+    let mut link = Link::fixture(Fixture::parse(&value.to_string()).unwrap());
+    link.set_focused(true);
+    settle(&mut link);
+
+    assert_eq!(
+        link.server().telemetry,
+        Known::Gone {
+            message: "No telemetry call.".into()
+        }
+    );
+}
+
+#[test]
 fn demo_link_shows_fixed_date_metrics_on_the_system_clock() {
     use tau_client::telemetry::{Attrs, MetricQuery, Range, series};
     let f = Fixture::parse(&json!({"now":90_000, "server":{"url":"demo","discovery":{"reply":{"result":{}}}},
