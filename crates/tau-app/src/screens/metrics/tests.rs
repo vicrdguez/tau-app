@@ -166,6 +166,50 @@ fn an_empty_board_on_an_older_server_explains_why_a_chart_cannot_be_made() {
     });
 }
 
+fn assert_plot_fact(rt: &rune::Runtime<App>, expected: &str) {
+    let els = rt.elements();
+    let plot = element(&els, "metric-plot");
+    let words: Vec<_> = els
+        .iter()
+        .filter(|e| e.path.starts_with(&plot.path))
+        .filter_map(|e| e.text.as_deref())
+        .collect();
+    assert_eq!(words, ["plot", expected]);
+}
+
+#[test]
+fn chart_facts_name_the_saved_plot_without_a_catalogue() {
+    use tau_client::wire::{Outcome, Refusal, RefusalCode};
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    link::settle(&mut a);
+    *setup.wire.refuse.lock().unwrap() = Some(Outcome::Refused(Refusal {
+        code: RefusalCode::UnknownCall,
+        message: "unknown call".into(),
+        extra: Default::default(),
+    }));
+    a.link.refresh_catalogue();
+    link::settle(&mut a);
+    press(&mut a, "<Esc><leader>om");
+    let default = Chart::new("render-core", "pi.ai.tokens");
+    let line = Chart {
+        plot: Some(Plot {
+            stat: Stat::Total,
+            mark: PlotMark::Line,
+        }),
+        ..default.clone()
+    };
+    a.screens.metrics.saved.pins = vec![default, line];
+    press(&mut a, "<CR>");
+    let mut rt = testing::window(a);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref()
+        == Some("This server has no telemetry. It may be older than this client.")));
+    assert_plot_fact(&rt, "default");
+    rt.update(|a, _| press(a, "<C-o>j<CR>"));
+    rt.frame(1.0);
+    assert_plot_fact(&rt, "total per 2 h as a line");
+}
+
 #[test]
 fn unreadable_pins_survive_a_save_attempt_byte_for_byte() {
     let dir = tempfile::tempdir().unwrap();
@@ -513,13 +557,19 @@ fn net_change_is_not_a_level_and_the_cut_names_every_merged_attribute() {
     let s = drawn(&a, &c);
     assert_eq!(s.figure, "net +1");
     assert!(s.summary.contains("net change +1"));
-    assert!(s.plot_words.contains("net change"));
-    let mut c = Chart::new("render-core", "pi.ai.tokens");
-    c.by = Some("model".into());
-    fetch(&mut a, &c);
+    let mut tokens = Chart::new("render-core", "pi.ai.tokens");
+    tokens.by = Some("model".into());
+    fetch(&mut a, &tokens);
     assert_eq!(
-        drawn(&a, &c).summary,
+        drawn(&a, &tokens).summary,
         "1.24 M tokens in the last 7 days, summed over every provider and kind"
+    );
+    press(&mut a, "<Esc><leader>om");
+    a.screens.metrics.saved.pins = vec![c];
+    press(&mut a, "<CR>");
+    assert_plot_fact(
+        &testing::window(a),
+        "default: net change per 15 min as bars",
     );
 }
 

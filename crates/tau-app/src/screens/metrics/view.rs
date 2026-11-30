@@ -125,12 +125,7 @@ pub fn details(t: Theme, a: &App) -> El {
 pub fn view(t: Theme, a: &App, v: &ChartView) -> El {
     let c = &v.chart;
     let drawn = read(a, c, Some(v.cursor.clone()));
-    let plot_words = match &drawn {
-        Drawn::Chart(s) => s.plot_words.clone(),
-        _ => c
-            .kind(a)
-            .map_or_else(|| "default".into(), |k| plot_words(c.plot, k, c.range)),
-    };
+    let plot_words = plot_words(c.plot, c.kind(a), c.range);
     let keep = if c.filters.is_empty() {
         "every value".into()
     } else {

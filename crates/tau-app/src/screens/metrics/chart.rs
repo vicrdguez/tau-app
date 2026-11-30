@@ -120,10 +120,14 @@ pub fn plots(kind: Kind) -> Vec<Plot> {
 pub fn default_plot(kind: Kind) -> Plot {
     plots(kind)[0]
 }
-pub fn plot_words(plot: Option<Plot>, kind: Kind, range: Range) -> String {
-    let p = plot.unwrap_or_else(|| default_plot(kind));
+pub fn plot_words(plot: Option<Plot>, kind: Option<Kind>, range: Range) -> String {
+    let p = match (plot, kind) {
+        (Some(p), _) => p,
+        (None, Some(k)) => default_plot(k),
+        (None, None) => return "default".into(),
+    };
     let stat = match p.stat {
-        Stat::Total if kind == Kind::UpDownCounter => "net change",
+        Stat::Total if kind == Some(Kind::UpDownCounter) => "net change",
         Stat::Total => "total",
         Stat::Count => "measurements",
         Stat::Mean => "mean",
@@ -176,7 +180,6 @@ pub struct Shown {
     pub summary: String,
     pub figures: Vec<std::ops::Range<usize>>,
     pub figure: String,
-    pub plot_words: String,
     pub scale: String,
     pub readout: String,
     pub unknown: Vec<String>,
@@ -352,8 +355,10 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
         summary += &format!(" · {note}");
         fig = format!("{note} · {fig}");
     }
-    let chosen = c.plot.filter(|p| plots(kind).contains(p));
-    let plot = chosen.unwrap_or_else(|| default_plot(kind));
+    let plot = c
+        .plot
+        .filter(|p| plots(kind).contains(p))
+        .unwrap_or_else(|| default_plot(kind));
     let unit = if plot.stat == Stat::Count { None } else { unit };
     let signed = kind == Kind::UpDownCounter;
     let mark = match plot.mark {
@@ -519,7 +524,6 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
         summary,
         figures,
         figure: fig,
-        plot_words: plot_words(chosen, kind, c.range),
         readout,
         unknown,
         all,

@@ -165,7 +165,7 @@ pub fn show(a: &mut App, id: &str) {
                                 let mut next = c.clone();
                                 next.plot = p;
                                 menu.add(
-                                    &plot_words(p, kind, c.range),
+                                    &plot_words(p, Some(kind), c.range),
                                     Take::Edit(next),
                                     p == c.plot,
                                 );
