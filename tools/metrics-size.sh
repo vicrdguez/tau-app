@@ -15,32 +15,55 @@
 # Calls may take up to 120 s, past the app's 20 s, so a reply too big for the app is still measured.
 set -euo pipefail
 
-url=${1:?usage: metrics-size.sh URL [PROJECT ...]}
-url=${url%/}
+entered_url=${1:?usage: metrics-size.sh URL [PROJECT ...]}
 shift
-token=${TAU_TOKEN:-$(security find-generic-password -s "tau $url" -a "device token" -w)}
+url=$entered_url
+while [[ $url == */ ]]; do url=${url%/}; done
+token=${TAU_TOKEN:-}
+if [ -z "$token" ]; then
+	if [ "$entered_url" != "$url" ]; then
+		token=$(security find-generic-password -s "tau $entered_url" -a "device token" -w 2>/dev/null) || token=
+	fi
+	[ -n "$token" ] || token=$(security find-generic-password -s "tau $url" -a "device token" -w)
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 call() {
-	curl -sS --max-time 120 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-		-d "$2" -o "$tmp/reply.json" -w '%{size_download}\t%{time_total}' "$url/v1/$1"
-}
-rows() {
-	jq -r 'if .result then (.result.items | length) else .refused.code end' "$tmp/reply.json"
+	local stats status reply
+	if ! stats=$(curl -sS --max-time 120 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+		-d "$2" -o "$tmp/reply.json" -w '%{http_code}\t%{size_download}\t%{time_total}' "$url/v1/$1"); then
+		echo "metrics-size.sh: $1 failed (HTTP ${stats%%$'\t'*})" >&2
+		return 1
+	fi
+	status=${stats%%$'\t'*}
+	if ! reply=$(jq -ers '
+		select(length == 1) | .[] | objects
+		| if has("result") and (has("refused") | not) then
+			.result.items | arrays | length | "result:\(.)"
+		  elif has("refused") and (has("result") | not) then
+			.refused.code | strings | "refused:\(.)"
+		  else empty end
+	' "$tmp/reply.json" 2>/dev/null); then
+		echo "metrics-size.sh: $1 returned an invalid reply (HTTP $status)" >&2
+		return 1
+	fi
+	if [ "$1" = metrics ]; then
+		printf '%s\t%s\n' "${reply#*:}" "${stats#*$'\t'}"
+	elif [[ $reply == refused:* ]]; then
+		echo "metrics-size.sh: $1 refused (HTTP $status): ${reply#refused:}" >&2
+		return 1
+	fi
 }
 
-call telemetry '{}' >/dev/null
-if ! jq -e .result "$tmp/reply.json" >/dev/null; then
-	echo "metrics-size.sh: $url/v1/telemetry did not answer: $(cat "$tmp/reply.json")" >&2
-	exit 1
-fi
+call telemetry '{}'
 metrics=${TAU_METRICS:-$(jq -r '.result.items[].schema.metrics // {} | keys[]' "$tmp/reply.json" | sort -u)}
 if [ $# -eq 0 ]; then
-	call projects '{}' >/dev/null
+	call projects '{}'
+	projects=$(jq -r '.result.items[].project' "$tmp/reply.json")
 	while IFS= read -r project; do
-		set -- "$@" "$project"
-	done < <(jq -r '.result.items[].project' "$tmp/reply.json")
+		[ -n "$project" ] && set -- "$@" "$project"
+	done <<< "$projects"
 fi
 
 now=$(($(date +%s) * 1000))
@@ -50,8 +73,8 @@ for project in "$@"; do
 		for range in 1h:3600000 24h:86400000 7d:604800000 30d:2592000000 90d:7776000000; do
 			body=$(jq -nc --arg p "$project" --arg n "$metric" --argjson s $((now - ${range#*:})) \
 				'{project: $p, name: $n, startMin: $s}')
-			size=$(call metrics "$body")
-			printf '%s\t%s\t%s\t%s\t%s\n' "$project" "$metric" "${range%%:*}" "$(rows)" "$size"
+			measurement=$(call metrics "$body")
+			printf '%s\t%s\t%s\t%s\n' "$project" "$metric" "${range%%:*}" "$measurement"
 		done
 	done
 done
