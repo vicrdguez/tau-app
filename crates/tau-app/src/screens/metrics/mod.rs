@@ -9,7 +9,7 @@ mod view;
 use super::{Screen, places};
 use crate::{
     app::{App, Handler, Stage},
-    frame::{Crumb, Place},
+    frame::{Crumb, Place, Room},
     keys::{Ctx, Key},
     theme::Theme,
 };
@@ -104,12 +104,14 @@ fn visible(a: &App) -> Vec<&Chart> {
     }
     groups.into_iter().flat_map(|(_, pins)| pins).collect()
 }
+fn selected_index(a: &App, pins: &[&Chart]) -> Option<usize> {
+    pins.iter()
+        .position(|&c| Some(c) == a.screens.places.metrics.cursor.as_ref())
+        .or_else(|| (!pins.is_empty()).then_some(0))
+}
 pub fn selected(a: &App) -> Option<&Chart> {
     let pins = visible(a);
-    pins.iter()
-        .copied()
-        .find(|c| Some(*c) == a.screens.places.metrics.cursor.as_ref())
-        .or_else(|| pins.first().copied())
+    selected_index(a, &pins).map(|i| pins[i])
 }
 pub fn wanted(a: &App) -> BTreeSet<MetricQuery> {
     if a.stage != Stage::Place(Place::Metrics) {
@@ -368,14 +370,21 @@ impl Screen for Metrics {
         if a.stage == Stage::Place(Place::Metrics) {
             if a.screens.metrics.view.is_none()
                 && std::mem::take(&mut a.screens.metrics.reveal)
-                && let Some(i) = visible(a).iter().position(|c| Some(*c) == selected(a))
+                && let Some(key) = board::selected_key(a)
             {
-                tx.scroll_into_view(format!("metrics-pin-{i}"));
+                tx.scroll_into_view(key);
             }
             a.link.watch_metrics(wanted(a));
             return sync(a);
         }
         false
+    }
+    fn room(&self, a: &App) -> Room {
+        Room::Lift(if a.screens.metrics.view.is_none() {
+            board::selected_key(a)
+        } else {
+            None
+        })
     }
     fn has_peek(&self, a: &App) -> bool {
         a.screens.metrics.view.is_none()

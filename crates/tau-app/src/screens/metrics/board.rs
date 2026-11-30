@@ -120,6 +120,14 @@ pub fn peek(t: Theme, a: &App) -> El {
     }
 }
 
+fn pin_key(i: usize) -> String {
+    format!("metrics-pin-{i}")
+}
+
+pub(super) fn selected_key(a: &App) -> Option<String> {
+    selected_index(a, &visible(a)).map(pin_key)
+}
+
 pub fn view(t: Theme, a: &App) -> El {
     let rows = visible(a);
     let mut body = col().w_full().pt(28.).px(28.).child(
@@ -150,7 +158,7 @@ pub fn view(t: Theme, a: &App) -> El {
     }
     let width = list::width(a);
     let head_height = 28.;
-    let selected = selected(a);
+    let selected = selected_index(a, &rows);
     for (i, c) in rows.iter().enumerate() {
         if i == 0 || rows[i - 1].project != c.project {
             let count = rows[i..]
@@ -173,7 +181,7 @@ pub fn view(t: Theme, a: &App) -> El {
                     )),
             );
         }
-        let on = selected == Some(*c);
+        let on = selected == Some(i);
         let mut head = row().h(head_height).w_full().center_y().gap(8.).child(
             line(t, &c.metric, t.ty.mono_small, t.c.kind.literal)
                 .shrink()
@@ -229,7 +237,7 @@ pub fn view(t: Theme, a: &App) -> El {
         }
         let c = (*c).clone();
         body = body.child(
-            pin.key(format!("metrics-pin-{i}"))
+            pin.key(pin_key(i))
                 .on_press(move |a: &mut App| {
                     if a.floats.is_empty() {
                         a.focus = crate::app::Focus::Stage;
