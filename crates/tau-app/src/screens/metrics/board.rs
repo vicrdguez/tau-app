@@ -2,7 +2,7 @@ use super::{
     chart::{Drawn, Shown, Track, read},
     *,
 };
-use crate::{content::line, copy::metrics::range_words, ui::chart as ui};
+use crate::{content::line, copy::metrics::range_words, screens::home::list, ui::chart as ui};
 use rune::{col, row, text};
 
 pub(super) fn plot(
@@ -148,7 +148,7 @@ pub fn view(t: Theme, a: &App) -> El {
         };
         return body.child(msg.mx(12.).mt(14.));
     }
-    let width = super::super::home::list::width(a);
+    let width = list::width(a);
     let head_height = 28.;
     let selected = selected(a);
     for (i, c) in rows.iter().enumerate() {
@@ -196,7 +196,7 @@ pub fn view(t: Theme, a: &App) -> El {
             .mb(if same_group { 12. } else { 0. });
         if on {
             pin = pin.fill(t.c.surface.cursor_read);
-            if a.scope().ctx == Ctx::Metrics {
+            if list::cursor_active(a) && a.hints.is_none() {
                 pin = pin.child(
                     rune::el()
                         .absolute(0., 0.)

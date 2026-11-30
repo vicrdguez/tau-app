@@ -309,10 +309,32 @@ fn narrow_peek_uses_the_board_selection_and_opens_that_pin() {
     super::scenes::board(&mut a);
     a.window = [800., 600.];
     link::settle(&mut a);
-    press(&mut a, "K");
-    assert_eq!(a.scope().ctx, crate::keys::Ctx::Peek);
-    press(&mut a, "j");
     let mut rt = testing::window_at(a, [800., 600.]);
+    let cursors: Vec<_> = [("K", "metrics-pin-0"), ("j", "metrics-pin-1")]
+        .into_iter()
+        .map(|(keys, pin)| {
+            rt.update(|a, _| press(a, keys));
+            rt.frame(1.0);
+            assert_eq!(rt.state.scope().ctx, crate::keys::Ctx::Peek);
+            let els = rt.elements();
+            let pin = element(&els, pin);
+            let coral: Vec<_> = els
+                .iter()
+                .filter(|e| {
+                    e.fill == rt.state.theme().c.state.attn && e.rect[2] == 2. && e.rect[3] > 2.
+                })
+                .collect();
+            (
+                coral.len(),
+                coral.first().is_some_and(|e| e.path.starts_with(&pin.path)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cursors,
+        [(1, true), (1, true)],
+        "coral cursor after K and K j"
+    );
     assert!(
         rt.elements()
             .iter()
