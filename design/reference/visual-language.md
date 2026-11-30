@@ -221,7 +221,7 @@ IBM Carbon icons (`@carbon/icons` 11.90.0, Apache-2.0), drawn as SVG paths and t
 | a waiting or queued task | Carbon `hourglass` | `fg.muted` |
 | local draft | Carbon `edit` | sage |
 | offline, reconnecting | ring | `fg.muted` |
-| sidebar rows and kinds | `add` new, `search` find, `home`, `chat` conversation and Conversations, `time` Timeline, `folder` project and Projects, outline diamond decision, `settings` Server | `fg.muted`; `fg.alt` on the current row |
+| sidebar rows and kinds | `add` new, `search` find, `home`, `chat` conversation and Conversations, `time` Timeline, `folder` project and Projects, `chart--column` Metrics, outline diamond decision, `settings` Server | `fg.muted`; `fg.alt` on the current row |
 | the sidebar toggle | `side-panel--close` (shown), `side-panel--open` (hidden) | `fg.muted` |
 | who speaks: your message, the agent's | Carbon `user` by `input`, Carbon `bot` by `agent`; 14 px | steel (`state.stale`); `fg.muted` |
 
@@ -279,3 +279,19 @@ From `../brand/`. The name is written `tau` everywhere but the logo.
 - **The Dock icon:** `tau-icon-coral`, with a badge carrying the `◆` count while it is above 0.
 
 Coral in the brand is the one coral that doesn't follow the keyboard or mean "needs you". It sits only in these three places, never beside a count, so it can't be read as one.
+
+## 12. Charts
+
+A Metrics chart (`../spec.md` §5.10) draws on `rune::el::canvas` with `Shape::view_box(buckets, 1000)`, so x counts buckets and y counts thousandths of the scale. Stroke widths stay in points. Axis labels and the readout are ordinary text beside the canvas, because a shape draws no text. No colour token is new.
+
+- **Marks.** Bars fill `fg.muted`, 6.09 / 6.30 / 5.95 : 1 on `surface.read` (Ember / Soft / Light), with a 1 px gap between bars. The bar under the time cursor fills `fg`, so the cursor shows in the data as well as under it. A line is 1.5 px `fg`. A histogram's band from min to max fills `border.strong`, with the mean line over it, and the band under the time cursor fills `fg.muted`.
+- **Why those tokens.** Bars in `fg.alt` stand 7.8:1 against the stage and 1.5:1 from body text, so a board of strips would be the loudest thing in the app. A band in `border.hairline` is 1.30:1 on the stage and 1.11:1 under the cursor column, below `tau.fill_cue_min` (1.15, §4.4). `border.strong` is 1.67 / 1.72 / 1.84 on the stage and 1.43 / 1.45 / 1.56 under the cursor.
+- **Signed bars** stand about a zero line (`border.strong`) at half height. Both signs fill `fg.muted`. Olive and rose label outcomes only (§4.2, rule 5).
+- **The newest bucket** draws as a 1 px `fg.muted` outline. A histogram's last line segment is dashed.
+- **Axes.** A 1 px `border.strong` baseline and two `border.hairline` rules at the middle and top ticks. The y ticks stand in a 56 px column at the plot's right (`mono.small` `fg.muted`), so every number on the page sits at the right: the ticks, the strips' figures and the pins' figures. The x labels (`mono.small` `fg.muted`) read in the copy rules' forms (`../spec.md` §8): `Nov 8` at each midnight for 7 days; `20:00` every 4 hours for 24 hours, with `Nov 14` at midnight; and every 10 minutes for 1 hour. A label too close to the right edge is left out.
+- **The time cursor.** Its column gets a `surface.cursor.read` band behind the marks, through every strip. In a split chart the selected strip gets the same band as a row, and its label and figure turn `fg`. While the stage has the keys, a 2 px coral bar sits under the column, 2 px below the selected strip's baseline, so it shows only where the column crosses the selected strip. That bar is the page's one coral cursor (§4.3). Without the keys, the column and the row keep their bands and the bar goes (§1). On the board, the pin under the cursor gets the list's usual band and coral bar. The peek has no cursor.
+- **Unknown.** A bucket with a null value draws no mark. The outline `?` (Carbon `help`, 11 px, `state.unknown`) sits under the baseline at that bucket, the silhouette §4.6 gives unknown, so it can't read as an empty bucket. The readout's unknown line says why.
+- **Content.** Descriptions, attribute values and strip labels are extension text. They render as plain lines, never as chips or coloured text (§8).
+- **Motion.** None. A refresh, a new cut, a range and every cursor move land within one frame (§7). No bar grows in.
+
+**Strips replace series colours.** A split chart draws one strip per value on one shared scale, not one plot with a colour per series. §4.2 gives every hue one meaning: olive means ok, rose means failed, sage means a project. A palette of six series colours would either break those meanings or need six new neutral tones that look alike. Strips need no new colour, and they read like the app's lists. They also need no "top 4 and others" rule that could hide a group.

@@ -20,7 +20,9 @@ jumplist_size = 100
 global = ""
 list = "global"                    # Home, Conversations, Timeline, Faults, Projects
 sidebar = "list"                   # the sidebar while it has the keys: places, open items, Server
+metrics = "list"
 reader = "global"
+chart = "reader"
 conversation = "reader"
 decision = "reader"
 project = "reader"                 # the Project view's option fields
@@ -144,8 +146,11 @@ ex = "yank-clip"
 desc = "yank to clipboard"
 tier = "local"
 kind = "operator"
-ctx = ["reader", "editor"]
-keys = [{ mode = "n", ctx = "global", seq = "<leader>y" }, { mode = "v", ctx = "global", seq = "<leader>y" }]
+ctx = ["conversation", "decision", "project", "editor"]
+keys = [{ mode = "n", ctx = "conversation", seq = "<leader>y" }, { mode = "v", ctx = "conversation", seq = "<leader>y" },
+        { mode = "n", ctx = "decision", seq = "<leader>y" }, { mode = "v", ctx = "decision", seq = "<leader>y" },
+        { mode = "n", ctx = "project", seq = "<leader>y" }, { mode = "v", ctx = "project", seq = "<leader>y" },
+        { mode = "n", ctx = "editor", seq = "<leader>y" }, { mode = "v", ctx = "editor", seq = "<leader>y" }]
 
 [[command]]
 id = "open.messages"
@@ -260,6 +265,16 @@ ctx = ["global"]
 keys = [{ mode = "n", ctx = "global", seq = "<leader>op" }]
 
 [[command]]
+id = "open.metrics"
+ex = "metrics"
+desc = "metrics"
+tier = "local"
+kind = "command"
+jump = true
+ctx = ["global"]
+keys = [{ mode = "n", ctx = "global", seq = "<leader>om" }]
+
+[[command]]
 id = "open.server"
 ex = "server"
 desc = "server and streams"
@@ -344,8 +359,8 @@ ex = "details"
 desc = "details panel"
 tier = "local"
 kind = "command"
-ctx = ["conversation", "decision"]
-note = "The right panel of a view's secondary facts: a conversation's settings, decisions and events; a decision's extension, conversation, basis and then task. Hidden at first; remembered on this device. 'details' in the title block does the same."
+ctx = ["conversation", "decision", "chart"]
+note = "The right panel of a view's secondary facts: a conversation's settings, decisions and events; a decision's extension, conversation, basis and then task; a chart's metric schema and limits. Hidden at first; remembered on this device. 'details' in the title block does the same."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>td" }]
 
 # ───────────────────────────── moving: jumps, hints, goto ─────────────────────────────
@@ -407,8 +422,8 @@ desc = "open external link"
 tier = "local"
 kind = "command"
 confirm_local = true
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "gx" }]
+ctx = ["conversation", "decision"]
+keys = [{ mode = "n", ctx = "conversation", seq = "gx" }, { mode = "n", ctx = "decision", seq = "gx" }]
 
 [[command]]
 id = "float.close"
@@ -441,9 +456,11 @@ desc = "open / edit under cursor"
 tier = "local"
 kind = "command"
 jump = true
-ctx = ["list", "reader"]
-note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation). In the sidebar: the place or open item, and the stage gets the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
-keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" }, { mode = "n", ctx = "reader", seq = "<CR>" }]
+ctx = ["list", "conversation", "decision", "project"]
+note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: the place or open item, and the stage gets the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
+keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" },
+        { mode = "n", ctx = "conversation", seq = "<CR>" }, { mode = "n", ctx = "decision", seq = "<CR>" },
+        { mode = "n", ctx = "project", seq = "<CR>" }]
 
 [[command]]
 id = "group.next"
@@ -467,6 +484,129 @@ local_only = true
 ctx = ["list", "outbox"]
 note = "A fault row or a failed-run row: hidden on this device until it fails again (x again shows it while ␣th is on). An outbox entry: forgotten on this device. Never a server call."
 keys = [{ mode = "n", ctx = "list", seq = "x" }, { mode = "ob", ctx = "outbox", seq = "x" }]
+
+# ───────────────────────────── Metrics ─────────────────────────────
+
+[[command]]
+id = "metrics.unpin"
+ex = "unpin-chart"
+desc = "unpin chart"
+tier = "local"
+kind = "command"
+ctx = ["metrics"]
+keys = [{ mode = "n", ctx = "metrics", seq = "x", shadows = "parent" }]
+
+[[command]]
+id = "metrics.restore"
+ex = "restore-pin"
+desc = "restore the last unpin"
+tier = "local"
+kind = "command"
+ctx = ["metrics"]
+keys = [{ mode = "n", ctx = "metrics", seq = "u" }]
+
+[[command]]
+id = "chart.new"
+ex = "new-chart"
+desc = "new chart"
+tier = "local"
+kind = "command"
+ctx = ["metrics", "chart"]
+keys = [{ mode = "n", ctx = "metrics", seq = "<leader>mn" }, { mode = "n", ctx = "chart", seq = "<leader>mn" }]
+
+[[command]]
+id = "chart.time"
+ex = "chart-time"
+desc = "move the time cursor"
+tier = "local"
+kind = "motion"
+jump = false
+countable = true
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "h", shadows = "parent" }, { mode = "n", ctx = "chart", seq = "l", shadows = "parent" }]
+
+[[command]]
+id = "chart.strip"
+ex = "chart-strip"
+desc = "move between strips"
+tier = "local"
+kind = "motion"
+jump = false
+countable = true
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "j", shadows = "parent" }, { mode = "n", ctx = "chart", seq = "k", shadows = "parent" }]
+
+[[command]]
+id = "chart.metric"
+ex = "chart-metric"
+desc = "choose metric"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mm" }]
+
+[[command]]
+id = "chart.project"
+ex = "chart-project"
+desc = "choose project"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>pf" }]
+
+[[command]]
+id = "chart.range"
+ex = "chart-range"
+desc = "choose range"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mr" }]
+
+[[command]]
+id = "chart.split"
+ex = "chart-split"
+desc = "split by attribute"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mg" }]
+
+[[command]]
+id = "chart.keep"
+ex = "chart-keep"
+desc = "keep only a value"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mf" }]
+
+[[command]]
+id = "chart.plot"
+ex = "chart-plot"
+desc = "choose plot"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mt" }]
+
+[[command]]
+id = "chart.pin"
+ex = "pin-chart"
+desc = "pin / update pin"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mp" }]
+
+[[command]]
+id = "chart.limits"
+ex = "chart-limits"
+desc = "what the chart can't show"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "K", shadows = "parent" }]
 
 # ───────────────────────────── conversation (␣c) ─────────────────────────────
 
@@ -622,10 +762,12 @@ ex = "fold"
 desc = "toggle fold"
 tier = "local"
 kind = "command"
-ctx = ["reader"]
+ctx = ["conversation", "decision"]
 note = "Tool blocks, folded tool groups, thinking blocks, long inputs. In a conversation reader, za and Enter toggle the fold under the cursor; a press also toggles a tool row, tool group or thinking line and puts the cursor there. An opened tool row shows full input above output when its summary omits fields or lines."
-keys = [{ mode = "n", ctx = "reader", seq = "za" }, { mode = "n", ctx = "reader", seq = "zo" }, { mode = "n", ctx = "reader", seq = "zc" },
-        { mode = "n", ctx = "reader", seq = "zR" }, { mode = "n", ctx = "reader", seq = "zM" }]
+keys = [{ mode = "n", ctx = "conversation", seq = "za" }, { mode = "n", ctx = "conversation", seq = "zo" }, { mode = "n", ctx = "conversation", seq = "zc" },
+        { mode = "n", ctx = "conversation", seq = "zR" }, { mode = "n", ctx = "conversation", seq = "zM" },
+        { mode = "n", ctx = "decision", seq = "za" }, { mode = "n", ctx = "decision", seq = "zo" }, { mode = "n", ctx = "decision", seq = "zc" },
+        { mode = "n", ctx = "decision", seq = "zR" }, { mode = "n", ctx = "decision", seq = "zM" }]
 
 [[command]]
 id = "textobject.tau"
@@ -633,7 +775,7 @@ ex = "textobjects"
 desc = "message / paragraph objects"
 tier = "local"
 kind = "textobject"
-ctx = ["reader"]
+ctx = ["conversation", "decision", "project"]
 chars = { m = "message", p = "paragraph", s = "sentence", w = "word" }
 keys = []
 
@@ -643,8 +785,10 @@ ex = "yank"
 desc = "yank text"
 tier = "local"
 kind = "operator"
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "y" }, { mode = "v", ctx = "reader", seq = "y" }]
+ctx = ["conversation", "decision", "project"]
+keys = [{ mode = "n", ctx = "conversation", seq = "y" }, { mode = "v", ctx = "conversation", seq = "y" },
+        { mode = "n", ctx = "decision", seq = "y" }, { mode = "v", ctx = "decision", seq = "y" },
+        { mode = "n", ctx = "project", seq = "y" }, { mode = "v", ctx = "project", seq = "y" }]
 
 # ───────────────────────────── decision: notes ─────────────────────────────
 
@@ -718,8 +862,8 @@ desc = "undo draft change"
 tier = "local"
 kind = "command"
 countable = true
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "u" }]
+ctx = ["decision"]
+keys = [{ mode = "n", ctx = "decision", seq = "u" }]
 
 [[command]]
 id = "draft.redo"
@@ -728,8 +872,8 @@ desc = "redo draft change"
 tier = "local"
 kind = "command"
 countable = true
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "<C-r>" }]
+ctx = ["decision"]
+keys = [{ mode = "n", ctx = "decision", seq = "<C-r>" }]
 
 # ───────────────────────────── answer (␣a): the decide tier ─────────────────────────────
 
@@ -801,7 +945,7 @@ desc = "filter list: project, state"
 tier = "local"
 kind = "command"
 ctx = ["list"]
-note = "Conversations, Timeline and Faults: a project; Conversations also a state (failed, running, idle). Each place keeps one filter, never global. Home and Projects have none. Opening a place from a Project view, or Home's more-failed-runs line, sets it."
+note = "Conversations, Timeline, Faults and Metrics: a project; Conversations also a state (failed, running, idle). Each place keeps one filter, never global. Home and Projects have none. Opening a place from a Project view, or Home's more-failed-runs line, sets it."
 keys = [{ mode = "n", ctx = "list", seq = "<leader>pf" }]
 
 [[command]]

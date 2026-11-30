@@ -185,6 +185,18 @@ All calls of protocol 1 (`packages/host/src/calls.ts:162-616`), with what this c
 | `answer` | `decision`, `basis`, `choice`, `annotations` | `{decision, repeated}`; no `then` (`calls.ts:563-570`) | readback `y` (`␣ad`, `␣ar`) |
 | `timeline` | `after?` | stream of the event log's `ConversationView` | Home Activity, Timeline, conversation margins |
 | `faults` | `cursor?`, `limit?` | page of `{task, kind, conversation, error, endedAt?, decision?}` (`faults.ts:14-21`) | Home Failed, Faults (polled, §5) |
+| `telemetry` | `{}` (no project) | `items: {source, schema}`: every metric definition on the server, per source, each with `kind`, `unit?`, `description` and `attributes` | the Metric picker, a chart's details panel, the kind and unit of every chart |
+| `metrics` | `name`, `startMin?`, `startMax?`, `attributes?` | `items: StoredMetric[]`: one row per 10-second interval per attribute set, `{intervalMs, name, kind, unit?, attributes, count, sum, min, max}` | the Metrics board, its peek and its charts (§5.2) |
+
+**Telemetry** (tau `trunk` `a371345`, PR #131). These facts shape Metrics (`spec.md` §5.10):
+- `telemetry` is server-wide: `pi-durable`, `pi-ai`, `tau`, then each loaded extension's schema in catalogue order. An extension's `source` is its name, and each of its metric names starts with `<extension>.`. A project's metrics are those of the three core sources and of the extensions in its `extensions`. `telemetry` refuses nothing; a server older than telemetry answers `unknown_call` (§6).
+- `metrics` reads one metric of one project, ordered by `intervalMs`, then by attribute set. It has no rollup, no limit and no paging. `intervalMs` is the interval's start in epoch milliseconds, floored to 10 s. `startMin` and `startMax` bound the interval start, both inclusive. `attributes` keeps the rows whose scalar attributes equal every value given. It refuses `unknown_project` (404) and `telemetry_unavailable` (409, the project opened without telemetry).
+- A row appears after its 10-second interval ends, plus up to 1 s for the flush. Rows older than 90 days are deleted.
+- A histogram's row keeps `count`, `sum`, `min` and `max`. The server keeps no bucket counts (a schema's `boundaries` are hints only), so no client can show a percentile or a median.
+- An upDownCounter's rows hold deltas. The server keeps no opening value, and old rows are deleted, so the client can't prove a level such as "3 tasks active now".
+- A nonfinite measurement makes its row's `sum`, `min` and `max` null; `count` stays.
+
+Neither call writes, so neither goes through the outbox.
 
 The client never sends `whenIdle` (`calls.ts:423-437`): a steer whose run ended in flight starts a run, and the transcript shows that. It never opens the event log as a conversation, so `event_log` is never provoked.
 
@@ -198,7 +210,8 @@ The core has no stream of conversation states or of faults, so the client polls 
 |---|---|
 | `conversations {project, limit: 500}`, **following `next` to the end** | every 10 s per project while the window is focused; at once on focus and on reconnect; 1 s after this device's `input`, `continue`, `stop` or `create` in that project |
 | `faults {project}`, following `next` to the end | every 5 min while focused; at once on focus, on reconnect, and when Home or Faults opens |
-| `projects`, `extensions`, `models` | on connect, and when a view, picker or the start page that shows them opens |
+| `projects`, `extensions`, `models`, `telemetry` | on connect, and when a view, picker or the start page that shows them opens (Metrics and its pickers for `telemetry`) |
+| `metrics` for each metric and range the stage shows | on the range's cadence while shown and focused; §5.2 |
 | `options {project}` | when the Project view opens, when the start page's project is set or changes, and after `setOptions` |
 | `history` for a label | §5.1 |
 | `decision` for an answered decision whose `then` task is not terminal | `spec.md` §5.6 |
@@ -210,6 +223,35 @@ The `open` stream of the conversation the stage shows, and the peek's, are live,
 ### 5.1 Labels
 
 A conversation's label is the first line of its first `pi.user` entry. The client asks `history {project, conversation, order: "ascending", limit: 10}` and follows `next` until it finds a `pi.user` entry, at most 5 pages (50 entries). **Only a found label is cached**, and then for good, because entries never change. A conversation with no `pi.user` yet (just created) is asked again the next time its row is drawn, at most once a minute, and reads `empty conversation` meanwhile. A conversation whose `open` stream shows a first `pi.user` takes its label from there.
+
+### 5.2 Charts
+
+**One call per metric and range, cut on this device.** The client asks `metrics {project, name, startMin}` with no `attributes`, `startMin` at the start of the range's first bucket. It rolls the reply into the range's buckets once, keeping one track per attribute set. The values a chart keeps, its split and its plot are cuts of that roll-up, so changing any of them redraws at once, with no call. Pins of one metric and range share one call. The cost is a larger reply where a filter would have narrowed it; whether that matters is unmeasured (`open-questions.md` §3).
+
+- **A query** is the project, the metric, the range and this device's UTC offset. Bucket edges sit on local time, so a 2-hour bucket starts at an even local hour.
+- **Buckets merge exactly:** counts and sums add, and min and max take the extreme, so a mean is the merged sum over the merged count, never an average of averages. A null in a row makes that statistic of its bucket unknown and leaves the count as it is. A bucket with no measurements is empty, which is not unknown.
+- **The newest bucket** holds the reply's time and is still filling; it is marked in progress.
+
+**The watch set.** On every frame, the Metrics screen declares the set of queries the stage draws: the board's pins, the peek's and the chart's. Declaring the same set again changes nothing. The client sends a watched query once the link is ready and the window is focused. A query left out of the set stops refreshing.
+
+A successful reply schedules the next refresh on the range's cadence. The client also asks again on focus, on reconnect, and when the place shows again. After a refusal, those events are the only triggers for a new call.
+
+| Range | Refresh while shown and focused |
+|---|---|
+| `1 h` | every 10 s |
+| `24 h` | every 1 min |
+| `7 d` | every 5 min |
+
+**One call in flight per query.** Each query has its own slot, keyed by the whole query, and at most one call in flight. A reply fills only its own query's slot: a slow reply to a 7-day query fills the 7-day slot, never the slot of the 24-hour query that replaced it on screen. A slot holds one of three things:
+- the rolled-up rows, the time they arrived, and, after a failed refresh, the time since which no reply came;
+- a refusal, its code and its message (§6);
+- no reply yet, and since when.
+
+**A failed refresh** (no reply, a cut, 20 s) keeps the rows held and records the time. The chart stays drawn and says `as of 16:40`; with nothing held it reads `No reply from the server. Asking again.` (`spec.md` §5.10). While there is no reply, the client asks again every 30 s.
+
+**The reply's size.** `metrics` has no limit, and the client's calls stop at 20 s and 64 MiB (`crates/tau-client/src/http.rs`). A busy metric over 90 days could pass either, and its size is unmeasured, so ranges stop at 7 days. `open-questions.md` §3.1 says how to measure it, the rule that lets a longer range ship, and what a reply too large looks like.
+
+**A metric no schema lists now** keeps its pins and charts: the client draws the rows `metrics` returns and says `not in the server's schemas now`.
 
 ---
 
@@ -224,7 +266,9 @@ The client branches on `code`, shows `message` as the server wrote it where the 
 | `unauthorized` | 401 | `pair` | Connect: the server's sentence, then `A code works once, for 10 minutes, and five wrong tries cancel every pending code. Run tau device pair <name> again.` (`devices.ts:20-21`, `devices.ts:114-124`) |
 | `unauthorized` | 401 | any other call | §6.1 |
 | `unknown_call` | 404 | any | `This server has no call <name>; it may be older than this client.` |
-| `unknown_project`, `unknown_conversation`, `unknown_decision` | 404 | any | the message (`render-core has no conversation 99.`); an open item on that object keeps its label in `fg.muted`, and its view reads `gone from the server` |
+| `unknown_call` | 404 | `telemetry` | the server predates telemetry. Metrics reads `This server has no telemetry. It may be older than this client.` on the board and in a chart |
+| `unknown_project`, `unknown_conversation`, `unknown_decision` | 404 | any | the message (`render-core has no conversation 99.`); an open item on that object keeps its label in `fg.muted`, and its view reads `gone from the server`. On `metrics`, a pin reads `render-core is gone from the server`, and so does its chart |
+| `telemetry_unavailable` | 409 | `metrics` | the server opened that project without telemetry, so it keeps no metrics for it; never shown as "no measurements" or "loading". A pin reads `render-core opened without telemetry`; a chart reads `The server opened render-core without telemetry, so it keeps no metrics for it. Its log names the cause in a line that starts with tau: telemetry render-core.` |
 | `too_large` | 413 | `input`, `answer` | `Over 1 MiB · the server refused it · nothing was done`; the draft stays |
 | `conflict` | 409 | `answer` | the view takes the reply's `decision` at once (answered, no Answer), and the readback turns into the reply: `Not recorded. <by> answered <choice> at <time>.` with that record's choice and notes; your notes stay as drafts (`primitives.md:139`, `packages/store/src/types.ts` `AnswerRefusal`) |
 | `conflict` | 409 | `bind` | `<project> is already bound with other fields:` and the stored project (`projects.ts:214-216`) |
@@ -275,7 +319,8 @@ Kept on this device per server URL, beside the outbox. It survives a restart, is
 | Sidebar visible | a boolean, `true` at first | the only sidebar state: `␣tb` sets it above 1000 px. Under a 1000 px window the sidebar is drawn only while it has the keys, and nothing changes the choice (`spec.md` §4.7) |
 | Details panel visible | a boolean, `false` at first | `␣td` sets it, for every view |
 | Open items | groups in order, each `{project, items}`; an item is `{kind, id, cursor?}`: a conversation and its number, a decision and its ID, or the project itself; `cursor` is where this device left the view's cursor | groups in the order of each project's first item, items in the order opened (`spec.md` §4.1). Added when the stage shows the object; removed only by `x` in the sidebar or `:q` |
-| Places | per place, its `filter` (Conversations `{project, state}`; Timeline and Faults `{project}`; Home and Projects none) and its `cursor` (an object ID) | kept when you leave the place and across launches. A cursor whose object is gone moves to the nearest row |
+| Places | in `places.json`: per place, its `filter` (Conversations `{project, state}`; Timeline, Faults and Metrics `{project}`; Home and Projects none) and its `cursor` (an object ID; on the Metrics board, a pin) | kept when you leave the place and across launches. A cursor whose object is gone moves to the nearest row |
+| Metrics pins | in `metrics.json`, beside `places.json`: `{"pins": [Chart…], "unpinned": Chart \| null}`. A Chart is `{"project", "metric", "filters"?: {attr: value}, "by"?: attr, "range": "1h" \| "24h" \| "7d", "plot"?: {"stat": "total" \| "count" \| "mean" \| "min" \| "max", "mark": "bars" \| "line" \| "band"}}`; an absent `plot` means the kind's default | pins in the order pinned, and never two equal charts; `unpinned` is the one chart left unpinned (`spec.md` §5.10). Optional fields take their defaults, so a file from an older client still loads. The file is read with a read that can fail: one that exists but can't be read is left untouched, never overwritten, and Metrics says `Pinned charts on this device couldn't be read.` In `--demo`, pins last for the session |
 | Last project | a project name | set when `create` from the start page succeeds |
 | Last workflow per project | per project, `{workflow}` or `{model}` for the bare agent | set with the last project |
 | Start page draft | `{text, project, workflow}` or `{text, project, model}`, or none | kept until `create` succeeds (§2.4) |
@@ -314,3 +359,12 @@ The tabs and each list tab's filter of the previous design are gone. The rest of
 | the start page on render-core with `calls."options render-core (reviewer model gone)"` | the line `w1 workflow · options don't fit: reviewer`; the Project view's Extensions row `1 doesn't fit`; `⌘⏎` opens the Project view at `reviewer` and sends nothing |
 | `refusals."options_invalid (create w1 in render-core, a model the server no longer has)"` | `w1 can't start: its options are not all set or don't fit`; the Project view at `reviewer`; the text kept |
 | `hostile` | every case in its `cases` list shows as its `expect` says (`failure-catalogue.md` FS1–FS6) |
+| `calls.telemetry` | the Metric picker in `render-core` lists its metrics under a head per source, the workflow extensions first, then `tau`, `pi-ai` and `pi-durable`; each row ends `kind · unit` |
+| `local.metrics` | the board groups pins by project in the order pinned. The Metric picker has no `Not pinned` group. [FT18](failure-catalogue.md#metrics-ft) covers a chart left unpinned in a unit test. |
+| `calls."metrics <project> <name>"` for a pin | the pin's figure and strip; on its chart, a summary that names every attribute summed over; a bucket whose row holds a null draws the outline `?` and the readout's unknown line |
+| any chart of `scratch` | `scratch opened without telemetry` on the board, and the chart's sentence of §6; never `No measurements` |
+| a chart of a metric with no entry for its project | `No measurements of <metric> in <project> in the last 7 days.` |
+| `calls.telemetry` answered `unknown_call` | `This server has no telemetry. It may be older than this client.` |
+| a refresh with no reply after rows arrived | the chart kept, the summary ending `as of <time>` |
+
+**The fixture's telemetry.** `calls.telemetry.result.items` is the `telemetry` reply. `calls."metrics <project> <name>".result.items` holds the `StoredMetric` rows of that metric in that project. `calls."metrics scratch"` is `{"refused": {"code": "telemetry_unavailable", …}}`, the reply envelope the other entries mirror with `result`, and makes every metric of `scratch` refuse. A project with no entry for a metric answers `items: []`. `local.metrics` holds what `metrics.json` would (§8). The rows carry fixed dates, so a client fed the fixture reads them on a clock set to the fixture's `now`; `--demo` shifts each row's `intervalMs` by the gap between its own clock and the fixture's `now`, so its charts are not empty.

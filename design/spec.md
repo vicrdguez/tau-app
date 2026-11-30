@@ -2,7 +2,7 @@
 
 The desktop client of a tau server: what it shows, how it flows, and what each screen asks of the server. Visual rules are in `reference/visual-language.md`, keyboard rules in `reference/grammar.md` and `keymap.toml`, and connection behaviour in `client.md`. Test data shaped like the protocol is `fixture.json`.
 
-**Words.** *The server* is a running `tau`: the host layer and the store layer of `docs/core`. *A call* is one `POST /v1/<name>`. *A stream* is a call answered by server-sent events (`open`, `inbox`, `timeline`). *Extension text* is text an extension's code wrote: a decision title, an event's `text`, a fault's `error`. *Agent text* is what a model wrote. *A place* is one of Home, Conversations, Timeline, Projects and Faults. *An open item* is a conversation, decision or project you opened; the sidebar lists them. The name is written `tau`; `τau` is the logo only. Keys: `␣` is Space (the leader), `⏎` Enter, `C-x` Ctrl, `M-x` Option, `⌘` Cmd. On screen the app prints an Option chord as it prints a Cmd one, `⌥P` beside `⌘K`; `M-x` is only the keymap's notation.
+**Words.** *The server* is a running `tau`: the host layer and the store layer of `docs/core`. *A call* is one `POST /v1/<name>`. *A stream* is a call answered by server-sent events (`open`, `inbox`, `timeline`). *Extension text* is text an extension's code wrote: a decision title, an event's `text`, a fault's `error`. *Agent text* is what a model wrote. *A place* is one of Home, Conversations, Timeline, Projects, Faults and Metrics. *An open item* is a conversation, decision or project you opened; the sidebar lists them. The name is written `tau`; `τau` is the logo only. Keys: `␣` is Space (the leader), `⏎` Enter, `C-x` Ctrl, `M-x` Option, `⌘` Cmd. On screen the app prints an Option chord as it prints a Cmd one, `⌥P` beside `⌘K`; `M-x` is only the keymap's notation.
 
 ---
 
@@ -34,7 +34,11 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 | A `create` that is safe to repeat | `create` is never resent automatically, and `⌘⏎` is off while one is in flight (`client.md` §2.4) | an empty duplicate can stay; it shows as `empty conversation` |
 | A time on a failed run | failed runs are counted, never timed | the since-line leaves them out |
 | A tool call's start and end | a finished tool row shows its outcome word and no duration; a running row counts up from the `timestamp` of the `pi.assistant` message that made the call (D12) | the running count includes the time the model took to write that message |
-| A pinned shape for `pi.usage` | not shown | no token or cost display in v1 |
+| A pinned shape for `pi.usage` | doesn't read it; cost and tokens come from pi-ai's metrics (`pi.ai.cost`, `pi.ai.tokens`) in Metrics (§5.10) | no token or cost figure in a conversation; cost per workflow inside a project isn't recorded (`open-questions.md` §4) |
+| Percentiles: a histogram's row keeps only `count`, `sum`, `min` and `max` | shows the mean with the count, the max and the min; never a percentile or a median | a skewed distribution shows only through its max |
+| The level of an upDownCounter: its rows are deltas, with no opening value, and rows older than 90 days are deleted | draws the net change per bucket, never a level | no "3 tasks active now" |
+| A list of the metrics that have data in a project | lists every metric the project's sources declare (`telemetry`), with data or not | a chart can read `No measurements of …` |
+| A rollup, a limit or paging on `metrics`: one row per 10 s per attribute set | asks per metric and range and rolls the reply into buckets itself (`client.md` §5.2); ranges stop at 7 days | 30 and 90 days wait until the reply's size is measured (`open-questions.md` §3.1) |
 | A distinct code for a refused `Host` | reads that one `message`, with a safe fallback (`client.md` §6.1) | fragile if the server rewords it |
 
 ---
@@ -54,8 +58,9 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 | Decision | (project, `subject#n`) | `inbox`, `decision`, `answer` | **Decision view**; Needs you rows; an open item |
 | Event | (project, entry ID in the log) | `timeline`, `history` on the log | rows in Activity, Timeline, a conversation's details |
 | Fault | (project, task ID) | `faults` | rows in Failed and Faults |
+| Metric | (project, name) | its definition from `telemetry`; its rows from `metrics` | the Metrics board and its charts (§5.10) |
 
-The screens you act in are the start page, Home, Conversation, Decision and Project. The other places (Conversations, Timeline, Faults, Projects) exist because Home shows only what changed or needs you.
+The screens you act in are the start page, Home, Conversation, Decision and Project. The other places (Conversations, Timeline, Faults, Projects) exist because Home shows only what changed or needs you. Metrics shows how the work performs over time.
 
 ### 3.2 Names the client derives, from core contracts only
 
@@ -81,8 +86,10 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 | An open conversation | one `open` for the conversation the stage shows, plus one for the peek; an open item that isn't shown reopens with `after` when shown (`client.md` §3.4), and its sidebar mark comes from the poll | live while shown |
 | A decision record | `decision` | §5.6, "Refreshing" |
 | Projects, extensions, models, options | the calls | on connect, on opening their views and pickers, after each write |
+| Metric definitions, every source's | `telemetry` | with `projects`, `extensions` and `models` |
+| The rows of each metric and range shown | `metrics {project, name, startMin}` | on the range's cadence while shown and focused (`client.md` §5.2) |
 
-**Device-local state**, never sent (`client.md` §8): the server URL and device name (`~/.config/tau/client.toml`); the token (macOS Keychain); the theme, the reading width, motion and any key moved (`settings.toml` beside `client.toml`, changed in the settings float, `␣hs` `:settings` `⌘,`, and by `␣ht`); the sidebar's visibility and the details panel's; the open items, their order and each one's cursor; each place's filter and cursor; the last project used and the last workflow per project; the start page's draft; each conversation's composer draft; each decision's note drafts; the outbox; the label cache; hidden faults and hidden failed runs; the since-you-left base; the jumplist. `fixture.json` → `local` shows one instance.
+**Device-local state**, never sent (`client.md` §8): the server URL and device name (`~/.config/tau/client.toml`); the token (macOS Keychain); the theme, the reading width, motion and any key moved (`settings.toml` beside `client.toml`, changed in the settings float, `␣hs` `:settings` `⌘,`, and by `␣ht`); the sidebar's visibility and the details panel's; the open items, their order and each one's cursor; each place's filter and cursor; the Metrics pins and the chart left unpinned; the last project used and the last workflow per project; the start page's draft; each conversation's composer draft; each decision's note drafts; the outbox; the label cache; hidden faults and hidden failed runs; the since-you-left base; the jumplist. `fixture.json` → `local` shows one instance.
 
 ---
 
@@ -112,7 +119,7 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 1. **The window controls** at x 16, y 16.
 2. **Brand and server,** from y 44: the avatar (`brand/tau-icon-small-coral.svg`, 24 px) and beside it two lines, `tau` (`sidebar.brand`) and the **server line** (`sidebar.server`, 11.5/16). A click on the server line opens the Server float.
 3. **`+ New`** with its chip `␣cn`, and **`Find`** with its chip `␣.`, at the right. `+ New` is the current row while the start page shows.
-4. **The places:** **Home**, with the count tags at its right (§4.4); **Conversations**; **Timeline**; **Projects**. Faults has no row: it is reached with `␣of` and from the overflow line of Home's Failed group, and while it shows, Home is the current row.
+4. **The places:** **Home**, with the count tags at its right (§4.4); **Conversations**; **Timeline**; **Projects**; **Metrics** (Carbon `chart--column`). Faults has no row: it is reached with `␣of` and from the overflow line of Home's Failed group, and while it shows, Home is the current row. While a chart shows, Metrics is the current row (§5.10).
 5. **`OPEN`** (`sidebar.section`, 24 px above), then the open items, grouped by project. Each group opens with the project's name in sage (`sidebar.group`, 22 px). Each item is one 28 px row: a kind icon (`chat` conversation, outline diamond decision, `folder` project), a label cut with `…`, and a small state mark at the right. The section scrolls; everything above it and the `Server` row stay put.
 6. **`Server`** at the bottom (`settings` icon): opens the Server float.
 
@@ -151,12 +158,13 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 **Left:** the sidebar toggle (16 px `side-panel--close` while the sidebar shows, `side-panel--open` while hidden, `fg.muted`), then the **breadcrumb** (`ui`, separators `›` in `fg.muted`). The breadcrumb lives only here. Connect draws neither.
 - Start page: `New conversation`.
 - Home: the group and the cursor's place in it (`Home › Needs you › 1 of 3`). Home has no filter, and the breadcrumb never claims one.
-- A place: its filter (`Timeline › all projects`, `Conversations › render-core · failed`, `Projects`). While the filter is not the default, a quiet pressable `show all` (`ui.small`, `fg.muted`) stands 12 px after it and resets that place's filter, and no other place's; `␣pf`, whose first row is `all projects`, does the same from the keys.
-- A view: its object (`notes-cli › #4`, `render-core › w1:3:design#2`, `Projects › render-core`). The project is sage, `#4` and the decision ID orange mono.
+- A place: its filter (`Timeline › all projects`, `Conversations › render-core · failed`, `Metrics › render-core`, `Projects`). While the filter is not the default, a quiet pressable `show all` (`ui.small`, `fg.muted`) stands 12 px after it and resets that place's filter, and no other place's; `␣pf`, whose first row is `all projects`, does the same from the keys.
+- A view: its object (`notes-cli › #4`, `render-core › w1:3:design#2`, `Projects › render-core`, `Metrics › render-core › pi.ai.tokens`). The project is sage, `#4`, the decision ID and a metric name orange mono.
 
 **Right:** the view's action segments, 16 px apart: quiet `ui` in `fg.alt` with a key chip.
 - Conversation: running `␣cx stop`; failed or stopped `␣cc continue`; idle none.
 - Decision: open `◆ ␣ad Answer`: solid coral (`radius.pill`, 26 px tall, text knocked out in `surface.read`) only when `␣ad` would open the readback (§4.6); otherwise a muted outline (`border.hairline`, `fg.muted` text and chip). `␣ar send again` (quiet) when it is live (§5.7).
+- Chart: `␣mp pin` for a chart no pin holds; `␣mp update pin` for a chart opened from a pin and changed since (§5.10).
 - Every other page: none.
 
 A click on a segment does what its key does, only while the segment is lit, and on the coral Answer only while it is solid; that click opens the readback and never sends (§5.7). A disabled segment reads `<verb> · off` with a dashed `border.hairline` edge and no chip; a write segment is also off while the view's stream is down (§4.9). A segment that is on but whose key doesn't resolve where the keys are is muted (§4.6).
@@ -186,6 +194,7 @@ A tag reads to assistive technology as what it counts, plural by count: `3 open 
 **The details panel** is a view's secondary facts, at the stage's right edge: 240 px, a hairline at its left, 24 px padding, groups under `group` heads; each label (`ui.small` steel) sits over its value (`ui.small`), so a model ID never breaks. `␣td` or `details ›` in the title block shows and hides it; it is hidden at first, and the choice is kept on this device for every view. With it open, the view's column keeps the place it has with the panel closed while its right edge clears the panel's hairline by at least 24 px, so on a wide window nothing moves; otherwise it moves left only by the shortfall, down to its 16 px margin, and only then narrows, by its own width rule applied to the stage left of the panel (§4.7). With the sidebar, the conversation's 896 px column stays put from a 1672 px window up; at 1512 it moves 80 px left, from x 432 to 352. In a decision, where the notes margin folds and unfolds with it, the cursor's line keeps its height on screen through the open and the close. The slide is the `panel` spring (`reference/visual-language.md` §7).
 - **Conversation:** **Settings**: the model in full (`anthropic/claude-sonnet-4-5 · Claude Sonnet 4.5`), the thinking level (`model default` when `pi.agent` sets none), tools worded from `pi.agent.extensions` (absent `project default`; `{add:["w1"]}` `project default + w1`; a list `only coding-tools, w1`), `cwd` as `…/leaf`, and, when the selection names a workflow, `w1 may set the model again when it next sends work here`. **Decisions**: open decisions whose `conversation` is this one (from the inbox), `◆ title #n`. **Events**: the newest 5 that name it, time and text, cut with `…`.
 - **Decision:** **About**: `extension w1`, `conversation #3`, `basis entry 34 · 2,203 characters`, `then w1.design_answer`.
+- **Chart:** **About** (metric, from, kind, unit, bucket, refresh), **Description** (the schema's text as plain lines), **Attributes**, and **It can't show** (§5.10).
 
 Links in the panel and in facts lines (`#3`, `owned by #3`, a decision, an event) are hint targets (`gs`) and clickable; `gd` in a decision opens its conversation, and in an owned conversation its owner.
 
@@ -216,6 +225,7 @@ One region has the keys: the stage, the sidebar, or the top float. Two rules fol
 - **Conversation:** a column of the reading width plus 56 px, `min(reading width + 56, stage − 32)` (896 px by default), centred in the stage: a 24 px gutter for the speaker marks, then the boxes, 16 px wider than the text on each side (§5.5). With the details panel open it stands where §4.5 puts it, at most `min(reading width + 56, stage − 32)` of the stage left of the panel. Prose in it wraps at the reading width; when the column is narrower, the text narrows, and the gutter and the 16 px keep their size.
 - **Decision:** the 840 px text column, a 48 px gap and the 320 px notes margin centre together (1208 px) in the stage; with the details panel open they stand where §4.5 puts them. When the stage left of the details panel is under 1256 px, the margin folds: its head, the note on the whole and the Earlier lines sit under the facts line, in that order, and each passage's note sits under its paragraph; the text column is `min(840, stage − 32)`.
 - **Project view:** a 600 px column, `min(600, stage − 32)`.
+- **Chart view:** the places' list column, 40 px in on each side. With the details panel open it stands where §4.5 puts it, its right edge 24 px clear of the panel's hairline.
 - **Start page:** the composer is 640 px, `min(640, stage − 32)`.
 
 ### 4.8 Nothing received yet
@@ -337,6 +347,7 @@ Slots are fixed columns 12 px apart; the label takes the rest and is cut with `�
 | Event | the event text, kind (`w1.event`), time, project, `by task 18` when the entry has `byTaskId`; then the named conversation's peek | `open` for that conversation |
 | Fault | kind, task ID, the whole error in `mono`, conversation, `endedAt`; if it names a decision: that decision's title, choice, `by`, `at`, and `Open the decision to send the same answer again. It starts the work after it again.` | `decision` when named |
 | Project | workdir, extensions with kind, options state per extension (`all set` / `3 to set`), missing extensions | `options` |
+| Pin (Metrics) | the metric name; facts `render-core · by model · kind output · last 24 hours`; the summary sentence; its groups as strips on one scale, with the scale named (`one scale, 0 to 2 k per 15 min`); the newest bucket (`16:30 to now · so far 1.04 k tokens`) | none: the board's own `metrics` reads (§5.10) |
 
 **Markdown in the peek steps down** so it stays a preview: `h1` 14/20 700 rose with its rule, `h2` 13/19 600 orange, `h3`–`h6` 13/19 600 `fg`, body `prose.small` 13/19.
 
@@ -522,7 +533,7 @@ The same 400 ms rule applies.
 
 ### 5.8 The places
 
-Each place is one page with one filter and one cursor. It keeps both on this device when you leave it, and across launches. Filters: Conversations, a project and a state; Timeline and Faults, a project; Home and Projects, none. `␣pf` opens the filter float; the breadcrumb shows the filter and, while it isn't the default, `show all` to reset it (§4.2). Each place has its page title (`Conversations`, `Timeline`, `Faults`, `Projects`), rows of 28 px under `group` heads, and the peek (§5.4).
+Each place is one page with one filter and one cursor. It keeps both on this device when you leave it, and across launches. Filters: Conversations, a project and a state; Timeline, Faults and Metrics, a project; Home and Projects, none. `␣pf` opens the filter float; the breadcrumb shows the filter and, while it isn't the default, `show all` to reset it (§4.2). Each place has its page title (`Conversations`, `Timeline`, `Faults`, `Projects`, `Metrics`), rows of 28 px under `group` heads (Metrics has pins instead, §5.10), and the peek (§5.4).
 
 **Conversations** (`␣oc`, its sidebar row). **Answers:** every conversation, to continue or join one.
 - Grouped by project; the group head is the project (sage) and `1 running · 1 failed · 7 in all`; with a state filter, the rows shown come first, `1 running shown · 7 in all`. Rows newest ID first.
@@ -545,6 +556,8 @@ Each place is one page with one filter and one cursor. It keeps both on this dev
 
 **Projects** (`␣op`, its sidebar row): project (sage) · workdir (`mono` `fg.alt`, `…/leaf`) · extensions (`mono.small`) · `◆ 1` when it has open decisions · `1 missing` (rose) when the server lacks an extension. `⏎` opens the Project view; `␣pb` binds one.
 
+**Metrics** (`␣om`, `:metrics`, its sidebar row): the board of pinned charts, and each chart as a view of it (§5.10).
+
 **Empty:** one line where the first row would be (`ui`, `fg.alt`), saying which of three cases it is.
 - **The server has none:** `No faulted tasks.` · `No conversations yet.` · `No events yet. Bare conversations write none.` · `No projects yet · ␣pb binds one`.
 - **The filter keeps none:** it names the filter, `No faulted tasks in notes-cli.` · `No failed conversations in render-core.` · `No events in notes-cli yet.`, then a quiet pressable `show all projects` (`ui.small`, `fg.muted`; `show all` in Conversations with a state) that resets this place's filter and no other place's.
@@ -557,7 +570,7 @@ A search that matches nothing reads `No matching rows.`
 **Answers:** where this project's agents work, what they can use, and how much is going on. Breadcrumb `Projects › render-core`; no actions. A 600 px column.
 
 - **Title block:** the project's name (`title.page`); facts line `working directory /home/vrod/src/render · a path on the server`.
-- **Work** (group head): three rows that open a place filtered to this project, setting that place's filter: `Conversations` with `7 · 1 running · 1 failed` at the right, `Open decisions 1` (opens Home at Needs you; Home itself is never filtered), `Faults 1`. The counts come from the same polls as Home (`client.md` §5) and refresh with them.
+- **Work** (group head): four rows that open a place filtered to this project, setting that place's filter: `Conversations` with `7 · 1 running · 1 failed` at the right, `Open decisions 1` (opens Home at Needs you; Home itself is never filtered), `Faults 1`, and `Metrics` (the board filtered to this project, §5.10). The counts come from the same polls as Home (`client.md` §5) and refresh with them.
 - **Extensions** (group head): `name` (`mono`), kind (`workflow` / `tool`), options state (`all set`, or in rose `3 to set` and `1 doesn't fit`, from the `options` item's errors as §3.2 names them); a missing one reads `missing on the server · its tasks wait and its tools are not offered`. Footer line: `An extension can't be removed from a project.` `␣pa` adds.
 - **Options · w1**, **Options · websearch** (group heads): one row per schema property, in schema order:
 
@@ -576,6 +589,110 @@ A search that matches nothing reads `No matching rows.`
 - `␣cn`, `␣pa` and `␣po` here take this project.
 - **Calls:** `projects`, `options`, `setOptions`, `models`, `extensions`, `addExtensions`; the polled `conversations` and `faults`, and the `inbox`, for the Work counts.
 
+### 5.10 Metrics
+
+**Answers:** how much this work costs and how long it takes, per project, over the last hour, day or week.
+
+tau records telemetry per project. Model cost, tokens and request time come from pi-ai. Task phase durations and reports come from pi-durable. tau records the wait for an answered decision, and each workflow can declare its own metrics. In Metrics you pick any declared metric, cut it by its attributes, see it drawn the way its kind calls for or as a plot you choose, and pin the chart to a board. The client still knows no workflow (§1, principle 2): everything it draws comes from the server's metric definitions and rows, and no metric name appears in its code. A project's metrics are those of `pi-durable`, `pi-ai`, `tau` and the extensions bound to it (`client.md` §4).
+
+Metrics is a place. It opens with `␣om`, `:metrics` or its sidebar row (§4.1), and from the Project view's Work row `Metrics`, which sets the board's filter to that project (§5.9). It shows the board, or one chart as a view of the board. The renders are `mockups/metrics-*.png`; the text wins over them.
+
+**The board.**
+- **Frame.** Breadcrumb `Metrics › all projects`, or `Metrics › render-core` with the quiet `show all` while filtered (§4.2). `␣pf` filters the board by project, as in every place. The header has no action segments, as no place has. Title `Metrics`. The list column, the cursor band and the peek follow §4.7 and §5.8.
+- **Groups.** Pins are grouped by project under sage group heads with their count (`render-core 3 charts`), as Conversations groups its rows. Groups come in the order of their first pin, and pins in the order you pinned them. A pin's head never repeats its project, because the group head says it.
+- **A pin** is a 28 px head over a 48 px strip, with 12 px between pins. The head holds the metric name (`mono.small`, orange), the cut (`by model · kind output`, `ui.small` `fg.alt`), the range (`last 24 hours`, `fg.muted`) and, at the right, the whole-range figure (`mono.small` `fg.alt`, `fg` on the cursor pin). The figure is a counter's total (`38.4 k tokens`, `$14.20`), a histogram's mean with its max (`mean 3 m · max 8 m`), or an upDownCounter's net change (`net +2`). The strip draws the chart with every group merged: counters summed, histograms merged bucket by bucket (`client.md` §5.2). It has no axes.
+- **The cursor** pin gets the list's band and, while the stage has the keys, its 2 px coral bar.
+- **The peek** shows the cursor pin, live (§5.4): its name, a facts line (`render-core · by model · kind output · last 24 hours`), its summary sentence, its groups as strips on one scale with the scale named (`one scale, 0 to 2 k per 15 min`), and its newest bucket (`16:30 to now · so far 1.04 k tokens`). It has no cursor and prints no keys. Under a 1000 px stage it is the `K` float, as in every place.
+- **Keys.** `⏎` or `l` opens the pin's chart. `x` unpins, and the echo reads `Unpinned pi.ai.tokens by model, kind output`. `u` puts the last unpinned pin back in its place; a second `u` does nothing. `␣mn` starts a new chart in the cursor pin's project, else the board's filter, else the project last used on this device. The board prints no key, as no place does: `␣mn` is found through which-key (`␣m`, "this view"), the palette and the empty board's line.
+- **Empty.** One line where the first pin would be: `No pinned charts yet · ␣mn makes one`, the Projects pattern (§5.8). No cursor shows, and the peek column is empty.
+
+**The chart view.** A chart is a view of the Metrics place, as Faults is of Home. While it shows, Metrics is the sidebar's current row. It never becomes an open item, because it is no server object. `C-o` goes back to the board.
+- **Frame.** Breadcrumb `Metrics › render-core › pi.ai.tokens` (the project sage, the metric orange mono). The column is the places' list column (§4.7).
+- **Action segment,** at the header's right: `␣mp pin` for a chart no pin holds, `␣mp update pin` for a chart opened from a pin and changed since, and none for a chart that equals its pin.
+- **Title block.** The title is the metric name (`title.page`). The facts line is the chart's cut, four parts with steel labels and `fg` values: `range last 7 days · split model · keep kind output · plot default: total per 2 h as bars`. With no split and nothing kept, it reads `split none · keep every value`. Each part is a hint target (`gs`) and pressable, and opens its picker. A part that differs from the chart's pin carries the sage `edit` mark, as a drafted option does (§5.9). `details ›` stands at its right. The facts line names no kind and no unit; the details panel holds them.
+- **Summary,** 24 px under the title block (`ui`, `fg.alt`, its figures `fg`). It names the total, the range, every kept value and every attribute summed over: `1.24 M tokens in the last 7 days, summed over every provider, model and kind`. A histogram's pairs the count with the mean, the max and the min: `297 measurements in the last 24 hours where phase is implement, merged over every task and outcome · mean 3 m · max 8 m · min 1 m`. A split chart adds one muted line that names the scale: `one strip per model, on one scale from 0 to 5 k tokens per 2 h`. Its figures merge only the buckets whose value is known: the count counts every measurement, and the mean is the known total over the measurements of those same buckets. While a bucket in range is unknown, the readout's unknown line stays, wherever the time cursor is, so a figure that leaves a bucket out never stands as exact. A pin's figure follows the same rule.
+- **The plot,** 18 px under the summary: 280 px tall, or one 48 px strip per value. How it draws is `reference/visual-language.md` §12.
+- **The readout,** under the x labels: `Nov 13 12:00 to 14:00 · 76.5 k tokens`. In a split chart it names the selected strip's value and every value's: `Nov 13 14:00 to 16:00 · claude-sonnet-4-5 2.73 k tokens · every model 7.61 k tokens`. On the newest bucket: `16:30 to now · so far 2 measurements · mean 3 m · max 4 m`. On an empty bucket: `… · no measurements`. An unknown bucket in range adds a line with the small unknown mark: `09:15 to 09:30 · unknown: a measurement was not a finite number`.
+- **Details panel** (`␣td`, `details ›`): **About** (metric, from, kind, unit, bucket, refresh), **Description** (the schema's text as plain lines), **Attributes**, and **It can't show** (what `K` says; the kind table below).
+- **Keys.** `h` and `l` move the time cursor, which starts on the newest bucket. `j` and `k` move between strips. `K` says what the chart can't show and why, in the server's terms. The pickers open with `␣pf`, `␣mm`, `␣mr`, `␣mg`, `␣mf` and `␣mt` (below), and `␣mp` pins.
+
+**Strips, not colours.** A split chart draws one strip per attribute value, on one shared scale that the summary names. Each strip is 48 px: 6 px, a 34 px plot, 8 px. Its value's label sits in a 180 px column at the left (`ui`, `fg.alt`, plain text) and its whole-range figure in a 64 px column at the right (`mono.small` `fg.alt`). Rows that lack the attribute form their own `not set` strip. `j` and `k` move between strips. `h` and `l` move the time cursor, which is one column across every strip.
+- Strips are sorted by their figure when the chart opens or its cut changes. A refresh never reorders them, so the strip under the cursor stays put. A value new since the sort joins the end.
+- When the plot would be under 400 px wide, the label column narrows to 120 px and labels are cut with `…`. Figures never cut.
+- Strips need no new colour and no "top 4 and others" rule that could hide a group (`reference/visual-language.md` §12). They take more height than stacked bars, and a tiny group's strip lies flat on the shared scale; its figure at the right still gives the number.
+
+**A chart is one value, and a pin is that value.** A chart is a project, a metric, the values it keeps (exact equality per attribute, all at once), at most one attribute to split by, a range and a plot. The plot is `default`, which follows the kind's default plot so a pin improves when the rule does, or a chosen statistic (total, count, mean, min, max) with a chosen mark (bars, line, band). The board never holds two equal charts, so a chart is its own pin's identity and the board needs no IDs.
+- A new chart reads the last 7 days, with no split, nothing kept and the `default` plot.
+- A chart holds a question, never an answer. It stores no rows, no absolute times and no colours. A pin opened next week asks the same question about the last 7 days.
+- `␣mp` on a chart no pin holds adds it to the board: the echo reads `Pinned to the board`, and the segment goes. A chart opened from a pin remembers that pin. `␣mp` then replaces the pin in place, the echo says `Pin updated`, and the segment goes. Pinning a chart equal to a pin changes nothing.
+- A chart you leave unpinned is kept, as every place keeps its filter and cursor (§5.8). The Metric picker leads with it under a `Not pinned 1` group head (`pi.ai.tokens · by model · kind output · last 7 days`). Pinning it, or leaving another unpinned chart, replaces it.
+
+**Each kind has a default plot, and the Plot picker offers only plots that are true.**
+
+| Kind | Default plot | Also offered (`␣mt`) | It can't show |
+|---|---|---|---|
+| `counter` | total per bucket, bars | total as a line; number of measurements as bars | the value of one measurement, a rate finer than a bucket |
+| `histogram` | mean per bucket as a line over a band from min to max | mean, min or max as a line; measurements as bars; total of the values as bars (total wait, for example) | percentiles, a median, the distribution's shape |
+| `upDownCounter` | net change per bucket, signed bars about zero | net change as a line | the level (for example, tasks active now) |
+
+- `default` is the app's word for a value the client chooses (`model default`, `project default`, `default main`). The Plot picker reads `default: total per 2 h as bars` first, then the plots its kind allows, and marks the one in use `current`, as the Model picker does.
+- Bars appear only for a statistic that adds up (total, count). A bar of means or maxes would invite the reader to add them, so no kind offers one. A histogram's summary always pairs the mean with the max and the count, so a skewed mean can't hide the slow outlier.
+- `K` on a chart, and the details panel's **It can't show**, say what the chart can't show and why, in the server's terms.
+- The kind words (`counter`, `histogram`, `upDownCounter`) appear in the Metric picker and the details panel, never in the facts line, which uses plain plot words (§8).
+
+**Units and scales.** The unit sets how numbers read and never sets the plot.
+- `ms` reads `340 ms` under a second, then as ages read (§8): `4.2 s`, `12 s`, `4 m`.
+- `USD` reads `$14.20`, with three significant digits under a dollar.
+- `token` reads `1.24 M tokens`; `By` reads `1.2 MB`; a metric with no unit reads `1,204`. Any other unit prints as sent.
+- A scale's numbers drop trailing zeros (`5 k`, `50 k`, `10 m`). A scale tops out at the first of 1, 2, 2.5, 5 and 10 times a power of ten at or above the largest value, counted in minutes for `ms` over a minute.
+
+**Ranges stop at 7 days.**
+
+| Range | Words | Bucket | Buckets | Refresh while shown and focused |
+|---|---|---|---|---|
+| `1 h` | `last hour` | 1 min | 60 | every 10 s |
+| `24 h` | `last 24 hours` | 15 min | 96 | every 1 min |
+| `7 d` | `last 7 days` | 2 h | 84 | every 5 min |
+
+The page writes a range in its words everywhere: the pin's head, the facts line, the summary and the Range picker. Bucket edges sit on local time, so a 2-hour bucket starts at an even local hour. The newest bucket is still filling: it draws as an outline, and the readout says `so far`. 30 and 90 days wait until the reply's size is measured (`open-questions.md` §3.1).
+
+**Editing: one picker per part of the cut.** Every edit goes through the picker float, with group heads (§6). One choice per visit, then the picker closes.
+
+| Picker | Key | Rows |
+|---|---|---|
+| Metric | `␣mn` (new chart), `␣mm` (change metric) | the chart left unpinned, if any, under `Not pinned`; then the project's metrics under a head per source: name (orange mono), description cut with `…`, `kind · unit` at the right |
+| Project | `␣pf` | on the board, `all projects` and each project, the board's filter; on a chart, each project, the chart's project |
+| Range | `␣mr` | `last hour`, `last 24 hours`, `last 7 days`; `current` on the one in use |
+| Split | `␣mg` | `no split`, then each attribute with its number of values |
+| Keep only | `␣mf` | a head per attribute the chart doesn't split by, then `any <attribute>` and each value, with its whole-range figure; `current` on the values in use; the meta says which attribute is the split, which isn't listed |
+| Plot | `␣mt` | `default: <what it is>`, then the plots its kind allows; `current` on the one in use |
+
+`␣pf` keeps the meaning it has in every place, so the chart's other parts get keys of their own under the view's local leader (`␣m`, "this view"). As `␣mr` resets an option field in the Project view and `␣mn` writes a note in a decision, the local leader means what the view under it means, and which-key shows the chart's (`reference/grammar.md` §5).
+
+**States.**
+
+| State | Board row | Chart view |
+|---|---|---|
+| no pins | `No pinned charts yet · ␣mn makes one`, no cursor | |
+| nothing received yet | `Nothing received from the server yet` | same |
+| no reply, nothing held | `No reply from the server. Asking again.` | same |
+| refresh failed, data held | the chart, with `as of 16:40` before the figure | the chart, with the summary ending `as of 16:40` |
+| no rows in the range | `No measurements in the last 7 days` | `No measurements of pi.ai.tokens in render-core in the last 7 days.` |
+| empty bucket | | readout `no measurements` |
+| unknown bucket | | the outline `?` under it, and the readout's unknown line |
+| `telemetry_unavailable` | `render-core opened without telemetry` | `The server opened render-core without telemetry, so it keeps no metrics for it. Its log names the cause in a line that starts with tau: telemetry render-core.` |
+| `unknown_project` | `render-core is gone from the server` | same |
+| server without telemetry | `This server has no telemetry. It may be older than this client.` | same |
+| metric in no schema now | the chart, with `not in the server's schemas now` before the figure | the chart, with the summary ending `not in the server's schemas now`, and `K` says why |
+
+**Kept on this device** (`client.md` §8): the pins and the chart left unpinned, per server, in `metrics.json`; the board's filter and cursor with the other places'. Metric names and projects belong to one server, so a pin means nothing on another, and `:forget-server` deletes the pins with the rest. If the pins' file exists but can't be read, Metrics leaves it untouched and says `Pinned charts on this device couldn't be read.`
+
+**Accessibility.** A pin reads as its head and its figure: `pi.ai.tokens by model, kind output, last 24 hours, 38.4 k tokens`. A plot's description is its summary sentence, a strip reads as its label and figure, and a time cursor move announces the readout.
+
+**Calls:** `telemetry`, with the catalogue; `metrics {project, name, startMin}` once per metric and range shown, on the range's cadence (`client.md` §4, §5.2).
+
+**Keys:** board: `j k`, `⏎`/`l`, `x`, `u`, `K`, `␣mn`, `␣pf`. Chart: `h l`, `j k`, `K`, `␣mp`, `␣mm`, `␣mr`, `␣mg`, `␣mf`, `␣mt`, `␣pf`, `␣td`, `gs`, `C-o`.
+
 ---
 
 ## 6. Floats
@@ -583,7 +700,8 @@ A search that matches nothing reads `No matching rows.`
 **One shell for every bottom float.**
 - **Frame:** spans the stage, inset 12 px at the sides and 10 px at the foot; `surface.raised`, a 1 px `border.hairline`, a 2 px coral top rule, `radius.surface`, the upward shadow; up to 40 % of the window tall; 12 px padding above, 10 below. It rises from the stage's foot when it opens, goes back down when it closes, and its top edge glides to every new height (`reference/visual-language.md` §7). The page is clipped at the float's top edge, so the insets beside and under it show `surface.read`, never a line of the page.
 - **Head,** one line, 24 px in: an optional **tag** (the solid coral verb tag, or the neutral outline `◇ NOT RECORDED`), the **title** (`float.title`; it may carry an `#id` in orange mono, a project in sage, or a key glyph), a **subtitle** (`ui.small` `fg.muted`), and **meta** right-aligned (`ui.small` `fg.muted`).
-- **Body,** one of: **rows** (30 px, 24 px in, the selection a `surface.cursor.side` fill with the 2 px coral bar); a **key-value grid** (96 px steel labels, `fg` values, muted hints at the right); a **key grid** (which-key: 200 px columns of 26 px entries); or the readback's two columns (§5.7). Results freeze once you move. The head and the foot stay put and the body scrolls between them: when the float opens, when the selection moves either way, when typing changes the rows and when the window resizes, it moves just far enough to show the whole selected row (or the bind float's field with the caret).
+- **Body,** one of: **rows** (30 px, 24 px in, the selection a `surface.cursor.side` fill with the 2 px coral bar), optionally under group heads; a **key-value grid** (96 px steel labels, `fg` values, muted hints at the right); a **key grid** (which-key: 200 px columns of 26 px entries); or the readback's two columns (§5.7). Results freeze once you move. The head and the foot stay put and the body scrolls between them: when the float opens, when the selection moves either way, when typing changes the rows and when the window resizes, it moves just far enough to show the whole selected row (or the bind float's field with the caret).
+- **Group heads** split a picker's rows, in Settings and the Metrics pickers: a `group` head (steel) with the count of its rows the query keeps, 12 px below the rows above it, with no rule. It isn't selectable, and the cursor skips it. Typing filters every group, and a group with no match goes with its head.
 - **Foot,** above a hairline, 24 px in: an optional **input** at the left (`float.input`, Iosevka 14/20, a coral block caret; while it is empty, `type to filter` after the caret in `fg.muted`, `type to search` in Find; then a muted count of every row, `3 projects`, which reads `1 of 3 projects` once a query is typed), and **hints** at the right (key chips on `surface.cursor.side`, each followed by a muted word, 16 px apart). The input's accessible name says what it filters: `Filter projects`, `Filter commands`; Find's is `Search projects, conversations, decisions and events`.
 - **No match:** when the query keeps no row, the body is one line where the rows were, `ui` in `fg.alt` on a 30 px row, 24 px in, with the query as typed: `No project matches "zzzz"`, `No command matches "zzzz"`; Find's reads `Nothing matches "zzzz"`. `⏎ choose` stays in its place, muted and inert (§4.6). Clearing the query brings the rows and the cursor back.
 - **While a float holds the keys:** only its own keys act, with `Esc` (and `q` where it has no input) to close it; nothing of `global` does, so no leader, `:`, `⌘K` or `K` reaches the page under it (`reference/grammar.md` §3). Chips, hints and segments outside it draw `fg.muted` and are inert, the coral Answer turns to its outline, the stage's and the sidebar's cursors turn neutral, and the mode badge names the float's own mode, never `NORMAL` (§4.6).
@@ -600,6 +718,12 @@ A search that matches nothing reads `No matching rows.`
 | Workflow | `M-w` or `:workflow` on the start page | `Workflow` · `for the new conversation in render-core` | one flat list: the project's workflows, each `w1 · workflow`, with no icon, and in rose `needs options: designer, implementer, reviewer` or `options don't fit: reviewer` when its options have errors; then one row per model, `bare agent · Claude Sonnet 4.5`. Typing filters both, so `son ⏎` picks a bare agent on Sonnet. An extension the server lacks is never listed | `extensions`, `options`, `models` |
 | Model, thinking | `␣cm`, `␣ct`, a model field | `Model` · `for #5`; meta `w1 may set the model again when it next sends work here` when the selection names a workflow | rows: `models` with the current one marked `current`; the seven thinking levels | `models`, `setModel` |
 | Filter | `␣pf` in a place | `Filter` · the place | rows: `all projects` and each one; in Conversations, a second group of states (`failed`, `running`, `idle`) | none |
+| Metric | `␣mn` (a new chart), `␣mm` (change the chart's metric) | `Metric` · `for a new chart in render-core`, or the chart | the chart left unpinned, if any, under `Not pinned 1`; then the project's metrics under a head per source, the workflow extensions first, then `tau`, `pi-ai` and `pi-durable`: the name (orange mono), the description cut with `…`, and `kind · unit` at the right (`counter · tokens`) | held `telemetry` |
+| Project, on a chart | `␣pf` in a chart | `Project` · the chart | each project; `current` on the chart's | none |
+| Range | `␣mr` | `Range` · the chart | `last hour`, `last 24 hours`, `last 7 days`; `current` on the one in use | none |
+| Split | `␣mg` | `Split` · the chart | `no split`, then each attribute with its number of values | none |
+| Keep only | `␣mf` | `Keep only` · `pi.ai.tokens in render-core · last 7 days`; meta `model is the split, so it is not listed` | a head per attribute the chart doesn't split by, with its count; under it `any <attribute>` and each value, each with its whole-range figure at the right (`176 k tokens`); `current` on the values in use; input `9 values` | none |
+| Plot | `␣mt` | `Plot` · the chart | `default: <what it is>` (`default: total per 2 h as bars`), then the plots the metric's kind allows (§5.10); `current` on the one in use | none |
 | Bind | `␣pb`, `:bind`, `⌘⏎` on a start page with no projects | `Bind a project` | key-value grid: `name` (`^[a-z0-9][a-z0-9-]{0,62}$`) and `working directory` (an absolute path on the server, with the note `a path on the server`), both text fields; `extensions` (a checklist from `extensions`, with kind words; none is valid). `Tab` goes to the next of name, working directory and extensions, `S-Tab` to the previous, wrapping; `Tab` never ticks. In the checklist `j k`, `C-j C-k` and Down Up move, `␣` ticks or unticks the row under the cursor. The hints follow the focused part: in a field, `INSERT`, `Tab next · Esc Esc cancel` (the fields have no Normal mode: the first `Esc` goes to the checklist); in the checklist, `COMMAND`, `␣ toggle · ⏎ bind · Esc cancel`. `⏎` with a name or a working directory that does not fit puts the caret in that field and the reason under it, a rose `×` and the words, as on Connect (§5.1) | `extensions`, then `bind` |
 | Add extensions | `␣pa` | `Add extensions` · `to render-core` | a checklist of the server's extensions not in the project, in `COMMAND`, with Bind's checklist keys (`Tab` does nothing here); hints `␣ toggle · ⏎ add · Esc cancel` | `addExtensions` |
 | Settings | `␣hs`, `:settings`, `⌘,` | `Settings`; meta `settings.toml` | two groups, each under a `group` head with the count of its rows the query keeps: `Preferences 3` (theme, reading width, motion; `C-h C-l` or `⏎` change one) and `Keys 159` (a row per key of each command, its contexts and modes, `:name` and key; `⏎` takes a new key, `C-x` puts back the design's). A head sits 12 px below the rows above it, with no rule; it isn't selectable and the cursor skips it. Typing filters both groups, and a group with no match goes with its head. Input `3 preferences · 159 keys`, or `1 of 162 settings` with a query | none |
@@ -609,7 +733,7 @@ A search that matches nothing reads `No matching rows.`
 | Server | `␣os`, the sidebar's server line or `Server` row (badge `SERVER`) | `Server` · the URL | key-value grid: this device's name; `protocol 1`; connected since; each stream and its state; then `Devices are listed and revoked on the server: tau device list, tau device revoke <name>.` and `:forget-server`, typed after closing the float | none |
 | Peek | `K` on a list row under a 1000 px stage, or on an open item in the sidebar | the row's title | §5.4 | as §5.4 |
 
-**Badges.** Every float that takes the keys names its own mode, never `NORMAL`: the pickers (Palette, Find, Project, Workflow, Model, thinking, Filter) and the bind and add-extension checklists are `COMMAND` (the pickers have an input that filters as you type); the bind float's text fields are `INSERT`, with no Normal mode (`Esc` moves to the checklist); the answer readback and send-again are `READBACK`, solid coral; Confirm and the not-recorded reply are `READBACK` in the plain badge with a coral edge; the outbox is `OUTBOX`, the Server float `SERVER`, the peek float `PEEK`. which-key takes no keys: it keeps `NORMAL` with the pending key in the bottom bar.
+**Badges.** Every float that takes the keys names its own mode, never `NORMAL`: the pickers (Palette, Find, Project, Workflow, Model, thinking, Filter, and the Metrics pickers) and the bind and add-extension checklists are `COMMAND` (the pickers have an input that filters as you type); the bind float's text fields are `INSERT`, with no Normal mode (`Esc` moves to the checklist); the answer readback and send-again are `READBACK`, solid coral; Confirm and the not-recorded reply are `READBACK` in the plain badge with a coral edge; the outbox is `OUTBOX`, the Server float `SERVER`, the peek float `PEEK`. which-key takes no keys: it keeps `NORMAL` with the pending key in the bottom bar.
 
 ---
 
@@ -638,6 +762,10 @@ A search that matches nothing reads `No matching rows.`
 | Close an open item | `C-h` · `j` to it · `x`; or `:q⏎` in it |
 | Read a conversation's settings | `␣td` |
 | Read without the sidebar | `␣tb` |
+| Chart a metric and pin it | `␣om` · `␣mn` · `tokens` `⏎` · `␣mg` `model` `⏎` · `␣mf` `output` `⏎` · `␣mp` · `C-o` (the board, the cursor on the new pin) |
+| Read a pinned chart | `␣om` · `j` to it · `⏎` · `h` `l` along the time, `j` `k` between strips · `K` for what it can't show |
+| See one project's metrics | in its Project view, `j` to `Metrics` · `⏎` |
+| Unpin a chart, and take it back | `␣om` · `j` to it · `x` · `u` |
 | Go home | `␣oh` |
 
 ---
@@ -664,7 +792,7 @@ A search that matches nothing reads `No matching rows.`
 **What it costs.**
 - **W1:** its stage shows only as event text. That a designer, an implementer and a reviewer serve one piece of work shows only through the events that name them. The designer's replies to your notes (`data.replies` on `w1.design`) are not drawn next to your notes; `K` on the record shows them as JSON.
 - **W2:** a forecast's probability and dates are raw basis text (`Resolve by 1794664800000 (epoch milliseconds)`); calibration exists only as a tool's output; there is no list of open forecasts.
-- **Any workflow:** options are a generic form, errors are JSON paths, choices are bare strings.
+- **Any workflow:** options are a generic form, errors are JSON paths, choices are bare strings. Its metrics show only in the generic Metrics place, where their descriptions, attribute values and strip labels are extension text, drawn as plain lines (§5.10).
 
 **Where a hook would go** (not designed): a renderer per entry kind, used by the transcript's record, the decision's basis and the peek; one panel per project on Home, between Running and Activity, and in the Project view; commands an extension adds under `␣m` and to the palette. The sidebar may become one more slot (an extension's own section under `OPEN`); that is a note, not a design. Whether a hook is client-side code or a declarative hint from the extension module is a core question, through the admission rule. The owner has his own plans for malleable UI; this section only keeps the slots named.
 
