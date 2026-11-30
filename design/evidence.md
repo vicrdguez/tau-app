@@ -104,15 +104,15 @@ The Metrics place (`spec.md` §5.10) was drafted on 2026-11-23 and reviewed on 2
 
 **Measured,** on the prototype: its 55 states render as 57 frames, and every check family that applies passes on each, states 48 to 55 (`../tools/proto/states.md`, rendered to `mockups/metrics-*.png`) included. Their telemetry is the fixture's: the core schemas copied from pi-durable, pi-ai and tau, a `w1` schema, and seven days of synthetic `StoredMetric` rows (`fixture.json` `calls.telemetry` and `calls."metrics …"`). `npm run mutants` catches 79 of 79 seeded faults, and `npm run wire` renders the four wireframes. Every mockup's sidebar gains the Metrics row; outside the sidebar the regenerated mockups differ only by anti-aliasing (2,062 pixels over 51 files, none at 6 % fuzz), except `bind-float.png`, whose checklist now follows the fixture's extension order.
 
+**Measured,** against tau `trunk` at `f4a3b97d6ef6de307f9df66c940930e98b92fe12` with `nix run .#e2e`. The client's `Link` received the `pi-durable`, `pi-ai`, and `tau` metric definitions, including `tau.decision.wait`. After the server flushed, the watched `pi.ai.request.duration` cube held two completed `faux/echo` requests in `bare`. The same query for `unbound` returned `unknown_project`.
+
 **Reasoned only:**
-- The server's telemetry contract (`client.md` §4), read from tau `trunk` at `a371345` (PR #131); no client has called `telemetry` or `metrics`.
 - The size of a `metrics` reply over each range (`open-questions.md` §3).
-- Drawing charts with rune's canvas.
 
 ## 8. Reasoned only
 
 - Everything about rune: wrap with pills, the virtual list at long transcripts, key timestamps against the drawn frame, IME behaviour. The earlier rune spike (E-RUNE-1) measured wrapping and fonts for the Render client, not these screens.
-- Every behaviour of the server, from `docs/core` and `packages/host/src`; no client has run against a real `tau`.
+- Server behaviour the end-to-end tests don't exercise, from tau's docs and source. `nix run .#e2e` and `nix run .#e2e-ui` run the client against a real `tau`.
 - The cost of polling `conversations` (it reads each conversation's `pi.live`) and `faults` (it scans every finished task of the workflow kinds) on a large store.
 - Mapping a Visual selection in rendered Markdown back to exact UTF-16 source ranges.
 - That the since-line's window-focus rule matches how the owner leaves and returns.

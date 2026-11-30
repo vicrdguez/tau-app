@@ -67,6 +67,8 @@ The real-server UI check sets both paths to a fresh temporary directory.
 
 - `nix run .#test` runs the workspace tests. This crate's tests feed the engine and the `Link` from
   `design/fixture.json`; they need no server.
-- `nix run .#e2e` starts a real tau server from the pinned `tau` flake input, with the fake model `faux/echo` and
-  the w2 extension (`tools/e2e/`), and runs `tests/e2e.rs` against it.
+- `nix run .#e2e` runs `tests/e2e.rs` against a pinned tau trunk server with the fake model `faux/echo` and the w2
+  extension (`tools/e2e/`). The test checks the telemetry catalogue and watches for the completed model requests
+  to appear in `pi.ai.request.duration`. It also checks that an unbound project's metrics query returns
+  `unknown_project`.
 - `nix run .#lint` runs rustfmt, clippy with `-D warnings`, and nixfmt.
