@@ -50,7 +50,7 @@
 4. **`project-options-unset`** · `NORMAL`, the stage.
    - Data: `calls."bind scratch"`, `calls."options scratch"`; a `scratch` group in `OPEN` with its project item, current.
    - *Changed by TC-26:* `3 to set` in rose.
-   - Must show: breadcrumb `Projects › scratch`; title `scratch`; `working directory /home/vrod/src/scratch · a path on the server`; Work rows with zeros; Extensions `w1 workflow · 3 to set` (rose); Options · w1: `designer`, `implementer`, `reviewer` `not set` with `required` in rose, `base` `default main` in `fg.muted`; cursor on `designer`.
+   - Must show: breadcrumb `Projects › scratch`; title `scratch`; `working directory /home/vrod/src/scratch · a path on the server`; Work shows `Conversations`, `Open decisions`, and `Faults` with zero counts, then `Metrics` with no count; Extensions `w1 workflow · 3 to set` (rose); Options · w1: `designer`, `implementer`, `reviewer` `not set` with `required` in rose, `base` `default main` in `fg.muted`; cursor on `designer`.
 
 ## The start page
 
@@ -200,7 +200,7 @@
 
 33. **`project`** · `NORMAL`; the `render-core` project item current.
     - Data: `calls.projects`, `calls."options render-core"`.
-    - Must show: breadcrumb `Projects › render-core`; title `render-core`; `working directory /home/vrod/src/render · a path on the server`; Work `Conversations 7 · 1 running · 1 failed`, `Open decisions 1`, `Faults 1`; Extensions `websearch tool · all set`, `w1 workflow · all set`, `An extension can't be removed from a project.`; Options · w1 (`designer Claude Opus 4.5 · anthropic/claude-opus-4-5`, `implementer …`, `reviewer GPT-5.1 · openai/gpt-5.1`, `base default main`); Options · websearch (`provider exa`, `apiKey set · hidden`); cursor on `reviewer`.
+    - Must show: breadcrumb `Projects › render-core`; title `render-core`; `working directory /home/vrod/src/render · a path on the server`; Work `Conversations 7 · 1 running · 1 failed`, `Open decisions 1`, `Faults 1`, and `Metrics` with no count; Extensions `websearch tool · all set`, `w1 workflow · all set`, `An extension can't be removed from a project.`; Options · w1 (`designer Claude Opus 4.5 · anthropic/claude-opus-4-5`, `implementer …`, `reviewer GPT-5.1 · openai/gpt-5.1`, `base default main`); Options · websearch (`provider exa`, `apiKey set · hidden`); cursor on `reviewer`.
 
 34. **`options-error`** · `NORMAL`; as 4 after `:w` with `designer = anthropic/claude-opus-9`.
     - Data: `refusals."bad_options (setOptions designer to an unknown model)"`.
@@ -278,7 +278,7 @@ States 48 to 55 draw the Metrics board, charts, and pickers. The rows and pins c
 
 48. **`metrics-board`** · `NORMAL`, the stage; Metrics current.
     - Data: five pins from `local.metrics.pins` in the fixture (`render-core`: `pi.ai.tokens` by model, kind output, 24 h; `pi.ai.cost`, 7 d; `pi.durable.phase.duration`, phase implement, 24 h. `notes-cli`: `pi.ai.tokens`, 24 h. `forecasts`: `pi.durable.tasks.active`, 24 h). Cursor on the first.
-    - Must show: breadcrumb `Metrics › all projects`; title `Metrics`; three project heads in sage with their chart counts; each pin a 28 px head (metric name in orange mono, its cut, its range in `fg.muted`, its whole-range figure at the right) over a 48 px strip, 12 px between pins; the histogram pin's figure pairs the mean with the max; the upDownCounter pin's bars signed about a zero line; every pin's newest bucket an outline; the cursor pin's band and coral bar. The peek: the pin's summary, one strip per model on one scale, the newest bucket `so far`. No chips in the stage.
+    - Must show: breadcrumb `Metrics › all projects`; title `Metrics`; three project heads in sage with their chart counts; each pin a 28 px head (metric name in orange mono, its cut, its range in `fg.muted`, its whole-range figure at the right) over a 48 px strip, 12 px between pins; the histogram pin's figure pairs the mean with the max and its strip shows the outline `?` under the unknown bucket; the upDownCounter pin's bars signed about a zero line; every pin's newest bucket an outline; the cursor pin's band and coral bar. The peek: the pin's summary, one strip per model on one scale, the newest bucket `so far`. No chips in the stage.
 
 49. **`metrics-board-light`** · state 48 in **Ember Light**.
 
@@ -298,7 +298,7 @@ States 48 to 55 draw the Metrics board, charts, and pickers. The rows and pins c
     - Must show: the mean line over the min-to-max band; the summary with the count, mean, max and min; the newest bucket an outline with a dashed last segment, the readout `16:30 to now · so far …`; the unknown bucket with no mark, a mauve `?` under the baseline and a readout line saying why.
 
 54. **`metrics-metric-picker`** · `COMMAND`, the Metric float (`␣mn`) over 48.
-    - Must show: head `Metric · for a new chart in render-core`; a group head per source with its count (`w1`, `tau`, `pi-ai`, `pi-durable`), as the Settings float groups its rows; each row the name in orange mono, the description cut with `…`, `kind · unit` at the right; nine metrics with no partial row at the foot; the board's cursor neutral.
+    - Must show: head `Metric · for a new chart in render-core`; a group head per source with its count (`w1`, `tau`, `pi-ai`, `pi-durable`), as the Settings float groups its rows; each row the name in orange mono, the description cut with `…`, `kind · unit` at the right; nine metrics with no partial row at the foot; the board's cursor neutral and the histogram's unknown mark visible above the float.
 
 55. **`metrics-keep-picker`** · `COMMAND`, the Keep-only float (`␣mf`) over 52.
     - Must show: head `Keep only · pi.ai.tokens in render-core · last 7 days`, meta `model is the split, so it is not listed`; groups `provider 4` and `kind 5`, each value with its whole-range figure and `current` on the values in use; the cursor on `output`; the chart's column and row bands kept, its coral bar gone, `␣mp update pin` muted.

@@ -587,7 +587,8 @@
     doc += `<div class="cgh first">Work</div><div class="fsec">
       <div class="frow"><span class="fw">Conversations</span><span class="fs">${cs.length}${nr ? ` ${dot} ${nr} running` : ''}${nf ? ` ${dot} ${nf} failed` : ''}</span></div>
       <div class="frow"><span class="fw">Open decisions</span><span class="fs">${nd2}</span></div>
-      <div class="frow"><span class="fw">Faults</span><span class="fs">${nfa}</span></div></div>`;
+      <div class="frow"><span class="fw">Faults</span><span class="fs">${nfa}</span></div>
+      <div class="frow"><span class="fw">Metrics</span></div></div>`;
     doc += `<div class="cgh">Extensions</div><div class="fsec">${P.extensions.map((n) => { const o = opts.find((x) => x.extension === n); const nerr = o ? o.errors.length : 0;
       return `<div class="frow"><span class="fk">${n}</span><span class="fv al">${extInfo(n).workflow ? 'workflow' : 'tool'}</span><span class="fs${nerr ? ' rosew' : ''}">${nerr ? `${nerr} to set` : 'all set'}</span></div>`; }).join('')}</div>
       <div class="fnote">An extension can't be removed from a project.</div>`;
@@ -686,6 +687,7 @@
     return `<div class="grid${cls ? ' ' + cls : ''}">${body}${xh}</div>`;
   }
   const histStats = (bk) => { const ok = bk.filter((x) => x.count && x.sum != null); const c = sum(ok.map((x) => x.count)); return { count: sum(bk.map((x) => x.count)), mean: sum(ok.map((x) => x.sum)) / c, max: Math.max(...ok.map((x) => x.max)), min: Math.min(...ok.map((x) => x.min)) }; };
+  const unknownBuckets = (bk) => bk.flatMap((x, i) => (x.count && x.sum == null ? [i] : []));
   const totals = (buckets) => buckets.map((b) => b.sum);
   const strips = (groups) => [...groups].map(([label, buckets]) => {
     const values = totals(buckets);
@@ -693,7 +695,10 @@
   }).sort((a, b) => b.total - a.total);
   function pinPlot(p) {
     const { kind, unit } = MXs.definition(p.metric), { all } = MXs.rollup(p), n = all.length;
-    if (kind === 'histogram') { const st = histStats(all); return { n, figure: `mean ${span(st.mean)} ${dot} max ${span(st.max)}`, svg: svgHist(all, niceTop(st.max, unit)) }; }
+    if (kind === 'histogram') {
+      const st = histStats(all);
+      return { n, figure: `mean ${span(st.mean)} ${dot} max ${span(st.max)}`, svg: svgHist(all, niceTop(st.max, unit)), unknown: unknownBuckets(all) };
+    }
     const v = totals(all), total = sum(v);
     if (kind === 'upDownCounter') return { n, zero: true, figure: `net ${total > 0 ? '+' : ''}${total}`, svg: svgBars(v, Math.max(...v.map(Math.abs)), { signed: true }) };
     return { n, figure: fmtV(unit, total), svg: svgBars(v, niceTop(Math.max(...v))) };
@@ -702,7 +707,7 @@
   function pinHTML(p, sel) {
     const d = pinPlot(p);
     const cut = [...(p.by ? [`by ${plain(p.by)}`] : []), ...filterWords(p.filters)].join(` ${dot} `);
-    return `<div class="rw pin${sel ? ' sel' : ''}" data-row="pin"><div class="pinh"><span class="mname">${plain(p.metric)}</span>${cut ? `<span class="pw">${cut}</span>` : ''}<span class="pr2">${MXs.R[p.range].words}</span><span class="fig">${d.figure}</span></div>${grid({ rows: [{ svg: d.svg }], n: d.n, h: 40, pt: 2, pb: 6, zero: d.zero })}</div>`;
+    return `<div class="rw pin${sel ? ' sel' : ''}" data-row="pin"><div class="pinh"><span class="mname">${plain(p.metric)}</span>${cut ? `<span class="pw">${cut}</span>` : ''}<span class="pr2">${MXs.R[p.range].words}</span><span class="fig">${d.figure}</span></div>${grid({ rows: [{ svg: d.svg, unknown: d.unknown }], n: d.n, h: 40, pt: 2, pb: 6, zero: d.zero })}</div>`;
   }
   function pinPeek(p) {
     const { all: buckets, groups } = MXs.rollup(p), order = strips(groups), all = totals(buckets), n = all.length;
@@ -753,7 +758,7 @@
         read: `<span class="mrt">${bucketWords('7d', cur)}</span>${dot}<span>${plain(selected.label)}</span>&nbsp;<b>${fmtV('token', selected.values[cur])}</b>${dot}every model <b>${fmtV('token', all[cur])}</b>` };
     } else {
       const chart = MXs.pins.find((p) => p.metric === 'pi.durable.phase.duration');
-      const { all: bk } = MXs.rollup(chart), n = bk.length, cur = n - 1, st = histStats(bk), top = niceTop(st.max, 'ms'), unknown = bk.map((x, i) => (x.count && x.sum == null ? i : -1)).filter((i) => i >= 0);
+      const { all: bk } = MXs.rollup(chart), n = bk.length, cur = n - 1, st = histStats(bk), top = niceTop(st.max, 'ms'), unknown = unknownBuckets(bk);
       const last = bk[cur];
       c = { ...chart, split: 'none', keep: filterWords(chart.filters).join(` ${dot} `), plotWords: 'default: mean per 15 min over min to max', act: seg(pinKey, 'pin'),
         summary: `<b>${st.count} measurements</b> in the last 24 hours where phase is implement, merged over every task and outcome ${dot} mean <b>${span(st.mean)}</b> ${dot} max <b>${span(st.max)}</b> ${dot} min <b>${span(st.min)}</b>`,
