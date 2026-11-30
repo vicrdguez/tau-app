@@ -195,8 +195,8 @@ fn unanswered_refresh_keeps_the_figure_and_labels_its_time() {
 #[test]
 fn narrow_peek_uses_the_board_selection_and_opens_that_pin() {
     let mut a = App::default();
+    super::scenes::board(&mut a);
     a.window = [800., 600.];
-    a.show(crate::app::Stage::Place(crate::frame::Place::Metrics));
     link::settle(&mut a);
     press(&mut a, "K");
     assert_eq!(a.scope().ctx, crate::keys::Ctx::Peek);

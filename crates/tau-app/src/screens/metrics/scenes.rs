@@ -6,7 +6,7 @@ use crate::app::{
 use std::sync::Arc;
 use tau_client::{Fixture, Link, Mono, Now, Wall, clock::ManualClock, telemetry::Range};
 
-fn board(a: &mut App) {
+pub(super) fn board(a: &mut App) {
     let f = Fixture::design();
     let wall = Wall(f.value()["now"].as_i64().unwrap());
     a.link = Link::fixture_on(
