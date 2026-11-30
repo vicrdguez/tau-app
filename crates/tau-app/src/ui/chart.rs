@@ -49,15 +49,28 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
         return chart;
     };
     let unknown = strips.iter().any(|s| s.buckets.contains(&Bucket::Unknown));
+    let figure_column = |minimum| {
+        strips
+            .iter()
+            .map(|s| label_width(t, s.figure))
+            .fold(minimum, f32::max)
+    };
     let (left, right, gap, top, height, foot) = match layout {
-        Layout::Full { .. } => (0.0, 56.0, 16.0, 0.0, 280.0, 0.0),
+        Layout::Full { ticks, .. } => {
+            let right = ticks
+                .into_iter()
+                .map(|tick| label_width(t, tick))
+                .fold(56.0, f32::max);
+            (0.0, right, 16.0, 0.0, 280.0, 0.0)
+        }
         Layout::Split { .. } => {
-            let left = if width - 180.0 - 64.0 - 32.0 < 400.0 {
+            let minimum = 64.0;
+            let left = if width - 180.0 - minimum - 32.0 < 400.0 {
                 120.0
             } else {
                 180.0
             };
-            (left, 64.0, 16.0, 6.0, 34.0, 8.0)
+            (left, figure_column(minimum), 16.0, 6.0, 34.0, 8.0)
         }
         Layout::Pin => {
             if unknown {
@@ -67,10 +80,11 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
             }
         }
         Layout::Peek => {
+            let right = figure_column(44.0);
             if unknown {
-                (140.0, 44.0, 12.0, 3.0, 19.0, 12.0)
+                (140.0, right, 12.0, 3.0, 19.0, 12.0)
             } else {
-                (140.0, 44.0, 12.0, 3.0, 26.0, 5.0)
+                (140.0, right, 12.0, 3.0, 26.0, 5.0)
             }
         }
     };
@@ -204,11 +218,15 @@ fn x_axis(
     for (i, label) in labels.iter().filter(|(i, _)| *i < buckets) {
         let x = *i as f32 * width / buckets as f32;
         let room = width - x;
-        if room > (width * 0.06).max(label.chars().count() as f32 * t.ty.mono_small.size * 0.6) {
+        if room > (width * 0.06).max(label_width(t, label)) {
             axis = axis.child(axis_text(t, label).absolute(left + x, gap));
         }
     }
     axis
+}
+
+fn label_width(t: Theme, label: &str) -> f32 {
+    rune::text::measure(label, &[], t.ty.mono_small, None).0
 }
 
 fn axis_text(t: Theme, s: &str) -> El {
@@ -553,6 +571,109 @@ mod tests {
         assert_eq!(named("Total over all models").len(), 2);
         assert_eq!(named("Nov 8").len(), 2);
         assert!(named("Nov 14").is_empty());
+    }
+
+    #[test]
+    fn full_tick_column_grows_to_fit_its_widest_label() {
+        let short = ["100 k", "50 k", "0"];
+        let long = ["$0.000000025", "$0.0000000125", "0"];
+        let render = |ticks| chart_elements(Layout::Full { ticks, labels: &[] }, ["", ""]);
+        let (short_plot, short_column) = number_column_bounds(&render(short), &short, 16.0);
+        let (long_plot, long_column) = number_column_bounds(&render(long), &long, 16.0);
+        assert_eq!(short_column, 56.0);
+        assert!(long_plot < short_plot);
+        assert_eq!(short_plot - long_plot, long_column - short_column);
+    }
+
+    #[test]
+    fn split_figure_column_grows_to_fit_its_widest_strip_figure() {
+        assert_strip_figure_column(Layout::Split { labels: &[] }, 64.0, 16.0);
+    }
+
+    #[test]
+    fn peek_figure_column_grows_to_fit_its_widest_strip_figure() {
+        assert_strip_figure_column(Layout::Peek, 44.0, 12.0);
+    }
+
+    fn assert_strip_figure_column(layout: Layout<'static>, min_width: f32, gap: f32) {
+        let short = ["100 k", "50 k"];
+        let long = ["100 k", "mean 340 ms · max 920 ms"];
+        let (short_plot, short_column) =
+            number_column_bounds(&chart_elements(layout, short), &short, gap);
+        let (long_plot, long_column) =
+            number_column_bounds(&chart_elements(layout, long), &long, gap);
+        assert_eq!(short_column, min_width);
+        assert!(long_plot < short_plot);
+        assert_eq!(short_plot - long_plot, long_column - short_column);
+    }
+
+    const CHART_WIDTH: f32 = 800.0;
+
+    fn chart_elements(
+        layout: Layout<'static>,
+        figures: [&'static str; 2],
+    ) -> Vec<rune::ElementInfo> {
+        let fonts =
+            rune::text::TextSystem::new(crate::assets::fonts().unwrap(), crate::theme::FAMILIES);
+        let mut rt = rune::Runtime::with_text(
+            (layout, figures),
+            |&(layout, figures), _| {
+                let buckets = [Bucket::Value(0.92)];
+                let strips =
+                    [("model A", figures[0]), ("model B", figures[1])].map(|(label, figure)| {
+                        Strip {
+                            label,
+                            figure,
+                            buckets: &buckets,
+                        }
+                    });
+                let figure = Figure {
+                    mark: Mark::Bars,
+                    strips: &strips,
+                    filling_from: 1,
+                    cursor: None,
+                    description: "Request metrics",
+                };
+                view(
+                    Theme::of(crate::theme::Variant::Ember),
+                    CHART_WIDTH,
+                    &figure,
+                    layout,
+                )
+            },
+            (CHART_WIDTH, 320.0),
+            rune::Env::new(true, 1.0),
+            fonts,
+        );
+        rt.frame(0.0);
+        rt.elements()
+    }
+
+    fn number_column_bounds(
+        elements: &[rune::ElementInfo],
+        labels: &[&str],
+        gap: f32,
+    ) -> (f32, f32) {
+        let mut plots = elements.iter().filter(|e| e.role == "image");
+        let [plot_x, _, plot_w, _] = plots.next().unwrap().rect;
+        assert!(plots.all(|p| p.rect[0] == plot_x && p.rect[2] == plot_w));
+        let plot_right = plot_x + plot_w;
+        for &label in labels {
+            let text = elements
+                .iter()
+                .find(|e| e.text.as_deref() == Some(label))
+                .unwrap();
+            let [x, _, w, _] = text.rect;
+            let [column_x, _, column_w, _] = elements[text.parent.unwrap()].rect;
+            assert_eq!(column_x, plot_right + gap);
+            assert_eq!(column_x + column_w, CHART_WIDTH);
+            assert!(
+                x > plot_right && x >= column_x,
+                "{label:?} starts at {x}, before its column at {column_x}"
+            );
+            assert_eq!(x + w, CHART_WIDTH, "{label:?} is not right-aligned");
+        }
+        (plot_w, CHART_WIDTH - plot_right - gap)
     }
 
     fn plot(width: f32) -> Plot {
