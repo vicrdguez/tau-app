@@ -502,6 +502,29 @@ fn rows_shown(rt: &Runtime<App>) -> usize {
 }
 
 #[test]
+fn the_ungrouped_project_picker_keeps_its_column_positions() {
+    let rt = scene_at("start-project-picker", (800.0, 600.0));
+    let els = rt.elements();
+    let body = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some(FLOAT_BODY))
+        .unwrap();
+    for labels in [
+        ["render-core", "websearch · w1", "/home/vrod/src/render"],
+        ["forecasts", "websearch · w2", "/home/vrod/notes/forecasts"],
+        ["notes-cli", "bare agent only", "/home/vrod/src/notes-cli"],
+    ] {
+        let left = labels.map(|label| {
+            els.iter()
+                .find(|e| e.path.starts_with(&body.path) && e.text.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no {label} in the picker"))
+                .rect[0]
+        });
+        assert_eq!(left, [62.0, 204.0, 376.0], "{}", labels[0]);
+    }
+}
+
+#[test]
 fn the_project_picker_says_how_to_filter_and_what_its_query_kept() {
     let mut rt = scene_at("start-project-picker", (1512.0, 982.0));
     assert_eq!(

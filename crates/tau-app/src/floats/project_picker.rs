@@ -128,6 +128,7 @@ impl ScreenFloat for Picker {
         let total = self.rows.len() + models.len();
         let rows = self.filtered(&models);
         let selected = self.current(&rows).map(|r| &r.value);
+        let grouped = rows.iter().any(|r| r.group.is_some());
         let mut body = col().w_full();
         for (index, r) in rows.iter().enumerate() {
             if let Some(group) = &r.group
@@ -162,16 +163,17 @@ impl ScreenFloat for Picker {
                 )
                 .min_w(if r.literal { 210. } else { 130. }),
             );
-            content = content.child(
-                line(
-                    t,
-                    &r.detail,
-                    t.ty.ui,
-                    if r.error { t.c.text.failed } else { t.c.fg.alt },
-                )
-                .shrink()
-                .min_w(0.0),
+            let detail = line(
+                t,
+                &r.detail,
+                t.ty.ui,
+                if r.error { t.c.text.failed } else { t.c.fg.alt },
             );
+            content = content.child(if grouped {
+                detail.shrink().min_w(0.0)
+            } else {
+                detail.min_w(160.0)
+            });
             if !r.path.is_empty() {
                 content = content.child(
                     line(t, &r.path, t.ty.mono_small, t.c.fg.muted)
