@@ -137,7 +137,7 @@ pub fn default_plot(kind: Kind) -> Plot {
 }
 pub(super) struct PlotInUse {
     pub plot: Plot,
-    is_default: bool,
+    pub is_default: bool,
 }
 pub(super) fn plot_words(used: Option<PlotInUse>, kind: Option<Kind>, range: Range) -> String {
     let Some(PlotInUse {

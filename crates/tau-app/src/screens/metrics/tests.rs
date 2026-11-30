@@ -272,6 +272,33 @@ fn plot_picker_marks_the_fallback_current_for_an_incompatible_saved_plot() {
 }
 
 #[test]
+fn plot_picker_keeps_an_explicit_plot_that_equals_the_default() {
+    let (mut a, _dir) = fixture();
+    press(&mut a, "<Esc><leader>om");
+    let explicit = Plot {
+        stat: Stat::Total,
+        mark: PlotMark::Bars,
+    };
+    a.screens.metrics.saved.pins = vec![Chart {
+        plot: Some(explicit),
+        ..Chart::new("render-core", "pi.ai.tokens")
+    }];
+    press(&mut a, "<CR>");
+    link::settle(&mut a);
+    press(&mut a, "<leader>mt");
+    let mut rt = testing::window(a);
+    let own = "total per 2 h as bars";
+    let default = "default: total per 2 h as bars";
+    assert_eq!(picker_row_words(&rt, own), [own, "current"]);
+    assert_eq!(picker_row_words(&rt, default), [default]);
+    rt.update(|a, _| press(a, "<CR>"));
+    assert_eq!(
+        rt.state.screens.metrics.view.as_ref().unwrap().chart.plot,
+        Some(explicit)
+    );
+}
+
+#[test]
 fn unreadable_pins_survive_a_save_attempt_byte_for_byte() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = testing::launch(dir.path(), "test");

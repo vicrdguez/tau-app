@@ -159,14 +159,14 @@ pub fn show(a: &mut App, id: &str) {
                     "chart.plot" => {
                         let mut menu = Menu::new("Plot", caption(c), "plot", "plots");
                         if let Some(kind) = c.kind(a) {
-                            let current = c.plot_in_use(Some(kind)).unwrap().plot;
-                            for p in std::iter::once(None)
-                                .chain(plots(kind).into_iter().skip(1).map(Some))
+                            let saved = c.plot_in_use(Some(kind)).unwrap();
+                            for p in std::iter::once(None).chain(plots(kind).into_iter().map(Some))
                             {
                                 let mut next = c.clone();
                                 next.plot = p;
                                 let used = next.plot_in_use(Some(kind)).unwrap();
-                                let is_current = used.plot == current;
+                                let is_current =
+                                    used.is_default == saved.is_default && used.plot == saved.plot;
                                 menu.add(
                                     &plot_words(Some(used), Some(kind), c.range),
                                     Take::Edit(next),
