@@ -164,7 +164,7 @@ fn enter_in_the_sidebar_opens_the_row_and_gives_the_stage_the_keys() {
         (a.stage.clone(), a.focus),
         (Stage::Place(Place::Projects), Focus::Stage)
     );
-    keys(&mut a, "<C-h>jl");
+    keys(&mut a, "<C-h>]gl");
     assert_eq!(a.stage, Stage::Item(conv("notes-cli", 4)), "l opens too");
 }
 

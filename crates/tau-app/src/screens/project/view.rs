@@ -190,6 +190,7 @@ pub(super) fn view(t: Theme, a: &App) -> El {
                 .unwrap_or_else(|| "not received".into()),
             Place::Faults,
         ))
+        .child(work_row(t, a, "Metrics", String::new(), Place::Metrics))
         .child(head(t, "Extensions", false));
     let known_options = options(a, p);
     for name in &project.extensions {

@@ -240,6 +240,10 @@ impl App {
     /// Shows `stage` and gives the stage the keys; an item shown is opened.
     pub fn show(&mut self, stage: Stage) {
         local::remember_project(self);
+        if self.screens.metrics.view.is_some() {
+            screens::metrics::remember(self);
+            self.screens.metrics.view = None;
+        }
         if let Stage::Item(item) = &stage {
             self.open.open(item.clone());
             self.last_item = Some(item.clone());
@@ -296,6 +300,7 @@ impl App {
                 Place::Conversations,
                 Place::Timeline,
                 Place::Projects,
+                Place::Metrics,
             ]
             .map(Row::Place),
         );

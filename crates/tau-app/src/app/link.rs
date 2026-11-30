@@ -145,6 +145,9 @@ pub fn follow_stage(app: &mut App) {
     };
     app.link.show(Slot::Stage, item.and_then(conv_ref));
     app.link.watch_decision(item.and_then(decision_ref));
+    if app.stage != Stage::Place(crate::frame::Place::Metrics) {
+        app.link.watch_metrics(Default::default());
+    }
 }
 
 /// Pumps until nothing changes and refreshes `App::server`, as frames would: for scenes and tests.

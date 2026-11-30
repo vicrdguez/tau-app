@@ -80,16 +80,25 @@ impl Link {
 
     /// The design fixture as a server: every call and stream answered from `design/fixture.json`, nothing on disk.
     pub fn fixture(fixture: Fixture) -> Link {
+        Self::fixture_on(fixture, Arc::new(SystemClock))
+    }
+
+    pub fn fixture_on(fixture: Fixture, clock: Arc<dyn Clock>) -> Link {
         let secrets = Secrets::memory();
         let _ = secrets.save(&fixture.url(), &fixture.token());
         let config = LinkConfig {
             dir: None,
             secrets,
-            clock: Arc::new(SystemClock),
+            clock,
         };
         let paired = Some((fixture.url(), Device::new(fixture.device())));
         let transport = FixtureTransport::at(fixture, config.clock.now().wall);
         Link::start(config, Store::none(), paired, Arc::new(transport))
+    }
+
+    /// Wall time on the same clock the link uses for its fetch windows.
+    pub fn wall_now(&self) -> crate::Wall {
+        self.clock.now().wall
     }
 
     /// A link over any transport.

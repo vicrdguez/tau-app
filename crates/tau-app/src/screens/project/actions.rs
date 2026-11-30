@@ -227,6 +227,7 @@ fn targets(a: &App, p: &str) -> Vec<Target> {
         Target::Work(Place::Conversations),
         Target::Work(Place::Home),
         Target::Work(Place::Faults),
+        Target::Work(Place::Metrics),
     ];
     out.extend(fields(a, p).into_iter().map(|f| Target::Field(f.id)));
     out
@@ -319,7 +320,12 @@ pub(super) fn open(a: &mut App, inv: &Invocation, tx: &mut Tx) {
     match a.screens.project.cursor.clone() {
         Some(Target::Field(_)) => edit(a, inv, tx),
         Some(Target::Work(p)) => {
-            a.screens.project.work_project = shown(a).map(str::to_owned);
+            let project = shown(a).map(str::to_owned);
+            if p == Place::Metrics {
+                crate::screens::metrics::filter(a, project)
+            } else {
+                a.screens.project.work_project = project;
+            }
             a.show(Stage::Place(p));
         }
         None => {}

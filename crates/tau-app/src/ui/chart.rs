@@ -43,6 +43,8 @@ pub enum Layout<'a> {
     Peek,
 }
 
+pub const PIN_STRIP_HEIGHT: f32 = 48.0;
+
 /// Draw a figure into `width` points of available space, including the label and number columns.
 pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El {
     let single = matches!(layout, Layout::Full { .. } | Layout::Pin);
@@ -103,11 +105,9 @@ pub fn view(t: Theme, width: f32, figure: &Figure<'_>, layout: Layout<'_>) -> El
             (left, right, 16.0, 6.0, 34.0, 8.0)
         }
         Layout::Pin => {
-            if unknown {
-                (0.0, 0.0, 0.0, 2.0, 34.0, 12.0)
-            } else {
-                (0.0, 0.0, 0.0, 2.0, 40.0, 6.0)
-            }
+            let top = 2.0;
+            let height = if unknown { 34.0 } else { 40.0 };
+            (0.0, 0.0, 0.0, top, height, PIN_STRIP_HEIGHT - top - height)
         }
         Layout::Peek => {
             let (left, right) = strip_columns(140.0, 44.0, 12.0);

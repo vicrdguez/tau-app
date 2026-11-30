@@ -1,0 +1,50 @@
+{
+  "events": [
+    {
+      "t": 0.1,
+      "type": "type",
+      "text": " om",
+      "every": 0.03
+    },
+    {
+      "t": 0.4,
+      "type": "type",
+      "text": "j",
+      "every": 0.03
+    },
+    {
+      "t": 0.5,
+      "type": "key",
+      "name": "Enter"
+    },
+    {
+      "t": 0.7,
+      "type": "type",
+      "text": " mg",
+      "every": 0.03
+    },
+    {
+      "t": 1,
+      "type": "type",
+      "text": "model",
+      "every": 0.03
+    },
+    {
+      "t": 1.4,
+      "type": "key",
+      "name": "Enter"
+    },
+    {
+      "t": 1.7,
+      "type": "type",
+      "text": " mp",
+      "every": 0.03
+    },
+    {
+      "t": 2.1,
+      "type": "key",
+      "name": "o",
+      "ctrl": true
+    }
+  ]
+}

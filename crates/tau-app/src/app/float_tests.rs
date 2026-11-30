@@ -147,6 +147,34 @@ fn floats_reveal_the_home_place_and_decision_cursor() {
 }
 
 #[test]
+fn narrow_metrics_peek_keeps_the_selected_pin_and_coral_bar_above_it() {
+    for (before_peek, after_peek) in [("G", ""), ("Gk", "j")] {
+        let mut rt = scene_at("metrics-board", (800.0, 600.0));
+        press(&mut rt, before_peek);
+        advance(&mut rt);
+        press(&mut rt, "K");
+        advance(&mut rt);
+        if !after_peek.is_empty() {
+            above(&rt, "metrics-pin-3");
+            press(&mut rt, after_peek);
+            advance(&mut rt);
+        }
+        above(&rt, "metrics-pin-4");
+        let els = rt.elements();
+        let pin = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("metrics-pin-4"))
+            .unwrap();
+        let [x, y, _, h] = pin.rect;
+        assert!(els.iter().any(|e| {
+            e.path.starts_with(&pin.path)
+                && e.fill == rt.state.theme().c.state.attn
+                && e.rect == [x, y, 2.0, h]
+        }));
+    }
+}
+
+#[test]
 fn which_key_reveals_the_selected_home_row() {
     let mut rt = scene("home");
     rt.update(|a, _| {
@@ -471,6 +499,29 @@ fn rows_shown(rt: &Runtime<App>) -> usize {
         .unwrap();
     let col = els.iter().position(|e| e.parent == Some(body)).unwrap();
     els.iter().filter(|e| e.parent == Some(col)).count()
+}
+
+#[test]
+fn the_ungrouped_project_picker_keeps_its_column_positions() {
+    let rt = scene_at("start-project-picker", (800.0, 600.0));
+    let els = rt.elements();
+    let body = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some(FLOAT_BODY))
+        .unwrap();
+    for labels in [
+        ["render-core", "websearch · w1", "/home/vrod/src/render"],
+        ["forecasts", "websearch · w2", "/home/vrod/notes/forecasts"],
+        ["notes-cli", "bare agent only", "/home/vrod/src/notes-cli"],
+    ] {
+        let left = labels.map(|label| {
+            els.iter()
+                .find(|e| e.path.starts_with(&body.path) && e.text.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no {label} in the picker"))
+                .rect[0]
+        });
+        assert_eq!(left, [62.0, 204.0, 376.0], "{}", labels[0]);
+    }
 }
 
 #[test]

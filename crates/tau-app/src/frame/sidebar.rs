@@ -173,6 +173,12 @@ pub fn sidebar<S: 'static>(t: Theme, s: &Sidebar, on_row: OnRow<S>) -> El {
             &carbon::FOLDER,
             "Projects",
             None,
+        ))
+        .child(place(
+            Row::Place(Place::Metrics),
+            &carbon::CHART_COLUMN,
+            "Metrics",
+            None,
         ));
 
     let mut column = col()

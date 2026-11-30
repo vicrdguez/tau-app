@@ -111,6 +111,7 @@ carbon! {
     ARROW_DOWN = "arrow--down",
     BOT = "bot",
     CARET_RIGHT = "caret--right",
+    CHART_COLUMN = "chart--column",
     CHAT = "chat",
     CHECKBOX = "checkbox",
     CHECKBOX_CHECKED = "checkbox--checked",

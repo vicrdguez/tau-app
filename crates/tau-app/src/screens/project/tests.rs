@@ -29,6 +29,20 @@ fn field(a: &mut App, extension: &str, key: &str) {
 }
 
 #[test]
+fn metrics_work_row_opens_only_this_projects_pins() {
+    let mut a = ready();
+    keys(&mut a, "gg3j<CR>");
+    assert_eq!(a.stage, Stage::Place(Place::Metrics));
+    assert_eq!(
+        a.screens.places.metrics.project.as_deref(),
+        Some("render-core")
+    );
+    let queries = crate::screens::metrics::wanted(&a);
+    assert_eq!(queries.len(), 3);
+    assert!(queries.iter().all(|q| q.project.as_str() == "render-core"));
+}
+
+#[test]
 fn schema_order_and_secret_display_follow_the_schema() {
     let a = ready();
     let fields = fields(&a, "render-core");

@@ -33,6 +33,10 @@ pub fn stamp(at: Wall, now: Wall) -> String {
     format!("{month} {} {}", date.tm_mday, clock(at))
 }
 
+pub fn utc_offset_min(at: Wall) -> i16 {
+    (local(at).tm_gmtoff / 60) as i16
+}
+
 fn local(at: Wall) -> libc::tm {
     let secs = at.0.div_euclid(1000) as libc::time_t;
     // SAFETY: `tm` is plain data that `localtime_r` fills; `secs` outlives the call.
