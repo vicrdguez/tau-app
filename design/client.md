@@ -232,7 +232,9 @@ A conversation's label is the first line of its first `pi.user` entry. The clien
 - **Buckets merge exactly:** counts and sums add, and min and max take the extreme, so a mean is the merged sum over the merged count, never an average of averages. A null in a row makes that statistic of its bucket unknown and leaves the count as it is. A bucket with no measurements is empty, which is not unknown.
 - **The newest bucket** holds the reply's time and is still filling; it is marked in progress.
 
-**The watch set.** On every frame, the Metrics screen declares the set of queries the stage draws: the board's pins, the peek's and the chart's. Declaring the same set again changes nothing. The client sends a watched query once the link is ready and the window focused, refreshes it on its range's cadence, and asks again at once on focus, on reconnect and when the place shows again. A query left out of the set stops refreshing. So a chart asked before the handshake is sent after it, and a reconnect never leaves it dead.
+**The watch set.** On every frame, the Metrics screen declares the set of queries the stage draws: the board's pins, the peek's and the chart's. Declaring the same set again changes nothing. The client sends a watched query once the link is ready and the window is focused. A query left out of the set stops refreshing.
+
+A successful reply schedules the next refresh on the range's cadence. The client also asks again on focus, on reconnect, and when the place shows again. After a refusal, those events are the only triggers for a new call.
 
 | Range | Refresh while shown and focused |
 |---|---|
@@ -245,7 +247,7 @@ A conversation's label is the first line of its first `pi.user` entry. The clien
 - a refusal, its code and its message (§6);
 - no reply yet, and since when.
 
-**A failed refresh** (no reply, a cut, 20 s) keeps the rows held and records the time. The chart stays drawn and says `as of 16:40`; with nothing held it reads `No reply from the server. Asking again.` (`spec.md` §5.10). The client asks again 30 s later, and on the range's cadence once a reply comes.
+**A failed refresh** (no reply, a cut, 20 s) keeps the rows held and records the time. The chart stays drawn and says `as of 16:40`; with nothing held it reads `No reply from the server. Asking again.` (`spec.md` §5.10). While there is no reply, the client asks again every 30 s.
 
 **The reply's size.** `metrics` has no limit, and the client's calls stop at 20 s and 64 MiB (`crates/tau-client/src/http.rs`). A busy metric over 90 days could pass either, and its size is unmeasured, so ranges stop at 7 days. `open-questions.md` §3.1 says how to measure it, the rule that lets a longer range ship, and what a reply too large looks like.
 
@@ -358,7 +360,7 @@ The tabs and each list tab's filter of the previous design are gone. The rest of
 | `refusals."options_invalid (create w1 in render-core, a model the server no longer has)"` | `w1 can't start: its options are not all set or don't fit`; the Project view at `reviewer`; the text kept |
 | `hostile` | every case in its `cases` list shows as its `expect` says (`failure-catalogue.md` FS1–FS6) |
 | `calls.telemetry` | the Metric picker in `render-core` lists its metrics under a head per source, the workflow extensions first, then `tau`, `pi-ai` and `pi-durable`; each row ends `kind · unit` |
-| `local.metrics` | the board: pins grouped by project in the order pinned; the chart left unpinned leads the Metric picker under `Not pinned 1` |
+| `local.metrics` | the board groups pins by project in the order pinned. The Metric picker has no `Not pinned` group. [FT18](failure-catalogue.md#metrics-ft) covers a chart left unpinned in a unit test. |
 | `calls."metrics <project> <name>"` for a pin | the pin's figure and strip; on its chart, a summary that names every attribute summed over; a bucket whose row holds a null draws the outline `?` and the readout's unknown line |
 | any chart of `scratch` | `scratch opened without telemetry` on the board, and the chart's sentence of §6; never `No measurements` |
 | a chart of a metric with no entry for its project | `No measurements of <metric> in <project> in the last 7 days.` |
