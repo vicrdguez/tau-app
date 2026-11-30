@@ -35,12 +35,13 @@ pub fn figure(value: f64, unit: Option<&str>) -> String {
     format!("{sign}{words}")
 }
 
-/// A scale figure with no trailing decimal zeros. Zero is always `0`.
+/// A scale figure with up to three significant digits and no trailing decimal zeros.
+/// Zero is always `0`.
 pub fn tick(value: f64, unit: Option<&str>) -> String {
     if value == 0.0 {
         return "0".into();
     }
-    if unit == Some("ms") {
+    let (number, duration_unit) = if unit == Some("ms") {
         let (divisor, suffix) = if value.abs() >= MINUTE as f64 {
             (MINUTE as f64, "m")
         } else if value.abs() >= 1000.0 {
@@ -48,9 +49,15 @@ pub fn tick(value: f64, unit: Option<&str>) -> String {
         } else {
             (1.0, "ms")
         };
-        return format!("{} {suffix}", value / divisor);
+        (value / divisor, Some(suffix))
+    } else {
+        (value, None)
+    };
+    let rounded = format!("{number:.2e}").parse::<f64>().expect("decimal");
+    if let Some(suffix) = duration_unit {
+        return format!("{rounded} {suffix}");
     }
-    let words = figure(value, unit);
+    let words = figure(rounded, unit);
     let (number, suffix) = words.split_once(' ').unwrap_or((&words, ""));
     if suffix.is_empty() {
         trim_zeros(number).into()
@@ -65,10 +72,11 @@ pub fn scale_top(largest: f64, unit: Option<&str>) -> f64 {
     if largest == 0.0 || !largest.is_finite() {
         return 1.0;
     }
-    let basis = if unit == Some("ms") && largest >= MINUTE as f64 {
-        MINUTE as f64
-    } else {
-        1.0
+    let minute = MINUTE as f64;
+    let (basis, limit) = match unit {
+        Some("ms") if largest < minute => (1.0, minute),
+        Some("ms") => (minute, f64::INFINITY),
+        _ => (1.0, f64::INFINITY),
     };
     let power = (largest / basis).log10().floor() as i32;
     [1.0, 2.0, 2.5, 5.0, 10.0]
@@ -76,6 +84,7 @@ pub fn scale_top(largest: f64, unit: Option<&str>) -> f64 {
         .map(|step| format!("{step}e{power}").parse::<f64>().expect("decimal") * basis)
         .find(|&top| top >= largest && top.is_finite())
         .unwrap_or(largest)
+        .min(limit)
 }
 
 pub fn range_words(range: Range) -> &'static str {
@@ -285,6 +294,43 @@ mod tests {
             (480_000.0, Some("ms"), 600_000.0),
         ] {
             assert_eq!(scale_top(largest, unit), top);
+        }
+    }
+
+    #[test]
+    fn duration_scales_count_in_minutes_if_the_top_would_pass_a_minute() {
+        for (largest, top, labels) in [
+            (50_000.0, 50_000.0, ["50 s", "25 s", "0"]),
+            (55_000.0, 60_000.0, ["1 m", "30 s", "0"]),
+            (59_000.0, 60_000.0, ["1 m", "30 s", "0"]),
+            (60_000.0, 60_000.0, ["1 m", "30 s", "0"]),
+            (61_000.0, 120_000.0, ["2 m", "1 m", "0"]),
+            (72_000.0, 120_000.0, ["2 m", "1 m", "0"]),
+            (121_000.0, 150_000.0, ["2.5 m", "1.25 m", "0"]),
+        ] {
+            let actual_top = scale_top(largest, Some("ms"));
+            assert_eq!(actual_top, top, "largest {largest} ms");
+            assert_eq!(
+                [actual_top, actual_top / 2.0, 0.0].map(|value| tick(value, Some("ms"))),
+                labels,
+                "largest {largest} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn ticks_round_to_three_significant_digits() {
+        for (value, unit, label) in [
+            (100_000.0, Some("ms"), "1.67 m"),
+            (125_000.0, Some("ms"), "2.08 m"),
+            (-12_345.678, Some("ms"), "-12.3 s"),
+            (1.234_567, Some("ms"), "1.23 ms"),
+            (0.123_456, Some("token"), "0.123"),
+            (12.345_67, Some("By"), "12.3 B"),
+            (123.456, Some("USD"), "$123"),
+            (1_234.567, None, "1,230"),
+        ] {
+            assert_eq!(tick(value, unit), label, "{value} {unit:?}");
         }
     }
 
