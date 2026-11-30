@@ -245,7 +245,7 @@ A conversation's label is the first line of its first `pi.user` entry. The clien
 - a refusal, its code and its message (§6);
 - no reply yet, and since when.
 
-**A failed refresh** (no reply, a cut, 20 s) keeps the rows held and records the time. The chart stays drawn and says `as of 16:40`; with nothing held it reads `No reply from the server. Asking again.` (`spec.md` §5.10). The next refresh comes on the range's cadence.
+**A failed refresh** (no reply, a cut, 20 s) keeps the rows held and records the time. The chart stays drawn and says `as of 16:40`; with nothing held it reads `No reply from the server. Asking again.` (`spec.md` §5.10). The client asks again 30 s later, and on the range's cadence once a reply comes.
 
 **The reply's size.** `metrics` has no limit, and the client's calls stop at 20 s and 64 MiB (`crates/tau-client/src/http.rs`). A busy metric over 90 days could pass either, and its size is unmeasured, so ranges stop at 7 days. `open-questions.md` §3.1 says how to measure it, the rule that lets a longer range ship, and what a reply too large looks like.
 
