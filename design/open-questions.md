@@ -75,7 +75,7 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
 
 **Why.** `metrics` returns one row per 10 seconds for each set of attribute values, with no rollup, limit or paging (`client.md` §5.2). The client's calls stop at 20 s and 64 MiB (`crates/tau-client/src/http.rs`). The client also rolls each reply into buckets on the app's frame, so a reply's rows cost drawing time as well as transfer time. How large a reply gets on a server with real use is unmeasured.
 
-**What a reply too large looks like.** A call that passes 20 s, or a reply that passes 64 MiB, ends with no outcome. The chart reads `No reply from the server. Asking again.` and asks again every 30 s, the same as when the connection drops. A busy enough server could do this at 7 days too.
+**What a reply too large looks like.** A call that passes 20 s, or a reply that passes 64 MiB, ends with no outcome. With nothing held, the chart reads `No reply from the server. Asking again.`; with a chart held, it keeps it and says `as of 16:40`. Either way it asks again every 30 s, the same as when the connection drops. A busy enough server could do this at 7 days too.
 
 **An estimate, not a measurement.** One model request records 4 `pi.ai.tokens` rows, 763 bytes in all (measured on a local tau `trunk` server at `f4a3b97`, with the fake model). Rows are per 10-second interval, so more requests in one interval add no rows, but each model adds its own. One agent on one model, with a request in every interval of 8 hours a day, writes about 2.2 MB of that metric a day: about 15 MB in 7 days, 66 MB in 30 days and 200 MB in 90 days. Several workflows or models at once multiply these.
 
