@@ -79,15 +79,7 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
 
 **An estimate, not a measurement.** One model request records 4 `pi.ai.tokens` rows, 763 bytes in all (measured on a local tau `trunk` server at `f4a3b97`, with the fake model). Rows are per 10-second interval, so more requests in one interval add no rows, but each model adds its own. One agent on one model, with a request in every interval of 8 hours a day, writes about 2.2 MB of that metric a day: about 15 MB in 7 days, 66 MB in 30 days and 200 MB in 90 days. Several workflows or models at once multiply these.
 
-**How to measure.** On a Mac with `curl`, `jq` and Node.js, run `tools/metrics-size.sh https://<server>`. The script reads the paired app's token from the Keychain or `TAU_TOKEN`. It prints rows, bytes and seconds for each project and metric over the five ranges from 1 hour to 90 days. To measure a metric no schema lists, pass its name in `TAU_METRICS`. Each call may take 120 s, so the script can measure replies too large for the app.
-
-Trust the output only if the script exits 0. It checks every reply for a JSON tau envelope and accepts these shapes:
-
-- `telemetry`: a `result` whose `items` are an array of objects with a string `source` and an object `schema`. The schemas must declare at least one metric unless `TAU_METRICS` supplies names.
-- `projects`: a `result` whose `items` are an array of objects with a string `project`.
-- `metrics`: a `result` whose `items` are an array of objects, or a `telemetry_unavailable` refusal. The refusal prints as a row because the project keeps no metrics.
-
-Any other refusal or invalid reply stops the script with exit 1. Its error names the call, the HTTP status and the refusal code if present. Discard any earlier rows from that run. Measure on the server with the most use and record the largest reply per range in `evidence.md`.
+**How to measure.** For each project and each metric its sources declare, call `metrics {project, name, startMin}` with `startMin` at the start of each range from 1 hour to 90 days, on the server with the most use. Record each reply's rows, bytes and seconds, and the largest reply per range in `evidence.md`. Allow each call longer than the app's 20 s, so a reply too large for the app is still measured. A project that refuses with `telemetry_unavailable` keeps no metrics; any other refusal means the measurement is wrong, not small.
 
 **The rule.** A range ships when the largest reply for that range, over every project and every declared metric, stays under 8 MiB and 2 s. That leaves 8 times the room under the reply cap and 10 times under the timeout, because replies grow with use and with each workflow that records metrics. The next two ranges are ready to add:
 
