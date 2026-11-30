@@ -79,7 +79,9 @@ hint_alphabet = "asdfghjkl"
 global = ""
 list = "global"
 sidebar = "list"
+metrics = "list"
 reader = "global"
+chart = "reader"
 conversation = "reader"
 decision = "reader"
 project = "reader"
@@ -739,7 +741,12 @@ fn which_key_lists_a_groups_leaves_from_every_view_greying_those_that_cannot_run
             ("n".into(), true),
             ("w".into(), true),
             ("s".into(), false),
-            ("r".into(), false)
+            ("r".into(), false),
+            ("m".into(), false),
+            ("g".into(), false),
+            ("f".into(), false),
+            ("t".into(), false),
+            ("p".into(), false),
         ]
     );
 }

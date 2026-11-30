@@ -306,6 +306,8 @@ def check(km: Keymap, protocol_text: str | None = None, cheatsheet_text: str | N
         for bctx, bmode, btoks in builtin_sets:
             if k.get("mode") != bmode or not km.overlap(k.get("ctx", ""), bctx) or tuple(toks) in timeout_ok or tuple(btoks) in timeout_ok:
                 continue
+            if toks == btoks and k.get("shadows") == "parent" and bctx in km.chain(k["ctx"])[1:]:
+                continue
             if _is_prefix(toks, btoks) or _is_prefix(btoks, toks):
                 add("KL2", f"{cmd.get('id')} {k['seq']} ({k['ctx']}) collides with the builtin {''.join(btoks)} ({bctx})", cmd.get("id", ""))
 

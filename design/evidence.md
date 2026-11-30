@@ -102,7 +102,7 @@ The Metrics place (`spec.md` §5.10) was drafted on 2026-11-23 and reviewed on 2
 - The min-to-max band in `border.strong`: 1.67 / 1.72 / 1.84 on the stage and 1.43 / 1.45 / 1.56 under the time cursor's column, above `tau.fill_cue_min` (1.15).
 - Rejected by the review: `fg.alt` bars, 7.8:1 against the stage and 1.5:1 from body text, the loudest thing on a board of strips; and a `border.hairline` band, 1.30:1 on the stage and 1.11:1 under the cursor column, below the fill-cue floor.
 
-**Measured,** on the prototype: states 48 to 55 (`../tools/proto/states.md`, rendered to `mockups/metrics-*.png`) pass every check family. Their telemetry is made up.
+**Measured,** on the prototype: its 55 states render as 57 frames, and every check family that applies passes on each, states 48 to 55 (`../tools/proto/states.md`, rendered to `mockups/metrics-*.png`) included. Their telemetry is the fixture's: the core schemas copied from pi-durable, pi-ai and tau, a `w1` schema, and seven days of synthetic `StoredMetric` rows (`fixture.json` `calls.telemetry` and `calls."metrics …"`). `npm run mutants` catches 79 of 79 seeded faults, and `npm run wire` renders the four wireframes. Every mockup's sidebar gains the Metrics row; outside the sidebar the regenerated mockups differ only by anti-aliasing (2,062 pixels over 51 files, none at 6 % fuzz), except `bind-float.png`, whose checklist now follows the fixture's extension order.
 
 **Reasoned only:**
 - The server's telemetry contract (`client.md` §4), read from tau `trunk` at `a371345` (PR #131); no client has called `telemetry` or `metrics`.

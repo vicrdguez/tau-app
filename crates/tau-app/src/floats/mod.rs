@@ -197,6 +197,8 @@ pub fn unavailable(km: Keymap, command: &Command, ctx: Ctx) -> Option<String> {
             Ctx::Conversation => (&["a conversation"], &[]),
             Ctx::Decision => (&["a decision"], &[]),
             Ctx::Project => (&["a project"], &[]),
+            Ctx::Metrics => (&["Metrics"], &[]),
+            Ctx::Chart => (&["a chart"], &[]),
             Ctx::Reader => (&["a conversation", "a decision"], &[]),
             Ctx::Global => (&[], &["anywhere"]),
             Ctx::List => (&[], &["a list"]),

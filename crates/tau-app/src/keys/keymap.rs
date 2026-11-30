@@ -15,7 +15,9 @@ pub enum Ctx {
     Global,
     List,
     Sidebar,
+    Metrics,
     Reader,
+    Chart,
     Conversation,
     Decision,
     Project,
@@ -38,11 +40,13 @@ pub enum Ctx {
 }
 
 impl Ctx {
-    pub const ALL: [Ctx; 23] = [
+    pub const ALL: [Ctx; 25] = [
         Ctx::Global,
         Ctx::List,
         Ctx::Sidebar,
+        Ctx::Metrics,
         Ctx::Reader,
+        Ctx::Chart,
         Ctx::Conversation,
         Ctx::Decision,
         Ctx::Project,
@@ -69,7 +73,9 @@ impl Ctx {
             Ctx::Global => "global",
             Ctx::List => "list",
             Ctx::Sidebar => "sidebar",
+            Ctx::Metrics => "metrics",
             Ctx::Reader => "reader",
+            Ctx::Chart => "chart",
             Ctx::Conversation => "conversation",
             Ctx::Decision => "decision",
             Ctx::Project => "project",

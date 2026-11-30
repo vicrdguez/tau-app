@@ -2,7 +2,7 @@
 
 Renders of the HTML prototype built from `../spec.md` and `../fixture.json`, at 1512 × 982 in Ember dark unless the name says otherwise. They are a model of the layout, not the rune client: **the text wins over any image.** `../evidence.md` says what was checked on them.
 
-**Status:** the calm pass after the calm challenge, rendered by `../../tools/proto/` from the states in `../../tools/proto/states.md`. Every check family passed on all 49 renders; the 800 px state is a sheet of three frames.
+The 55 states in `../../tools/proto/states.md` produce 57 renders because the 800 px sheet holds three frames. Every check family passed on all 57. See `../../tools/proto/README.md` for the build and copy commands.
 
 | File | Shows |
 |---|---|
@@ -53,9 +53,9 @@ Renders of the HTML prototype built from `../spec.md` and `../fixture.json`, at 
 | `home-light.png`, `decision-light.png` | Home and a note being typed in Ember Light |
 | `narrow-800.png` | Home, a conversation and a decision at 800 px, the sidebar hidden by itself |
 
-### Metrics (proposal)
+### Metrics
 
-The Metrics proposal (`../metrics.md`, revised 2026-11-24 after a UI review), rendered from states 48 to 55 in `../../tools/proto/states.md`. Their telemetry is made up, in `../../tools/proto/metrics.js`. Every check family passes on all eight. As everywhere in this folder, the text wins over the images.
+States 48 to 55 use the telemetry and pins in `../fixture.json` and the bindings in `../keymap.toml`. The Metrics row appears in every visible sidebar.
 
 | File | Shows |
 |---|---|
