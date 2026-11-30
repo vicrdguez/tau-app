@@ -66,8 +66,31 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
 - The cost of polling `conversations` (every page, every 10 s, each conversation's `pi.live`) and `faults` on a large store.
 - Mapping Visual selections in rendered Markdown to exact source ranges.
 - Pointer behaviour beyond "a click never confirms".
-- **The size of a `metrics` reply per range.** Call `metrics` for `pi.ai.tokens` and `pi.durable.phase.duration` on a server with real use, over 1 hour, 24 hours, 7 days, 30 days and 90 days, and record rows, bytes and milliseconds per range in `evidence.md`. It decides whether ranges go past 7 days, within the client's 20 s timeout and 64 MiB reply cap, and whether fetching without `attributes` costs too much (`client.md` §5.2).
+- **The size of a `metrics` reply per range,** which keeps charts to the last 7 days (§3.1).
 - Human trials: answering a design with notes unaided; whether `input` instead of "you" confuses; whether the since-line's focus rule matches how the owner leaves; whether `C-h` and `]b` are found without the cheat sheet; whether opening on the start page (D11) hides what needs you.
+
+### 3.1 Charts look back at most 7 days
+
+**What you see.** A chart covers the last hour, the last 24 hours or the last 7 days, always ending now (`spec.md` §5.10). No key moves a chart to an earlier window. The server keeps 90 days, so days 8 to 90 are stored but no chart reaches them.
+
+**Why.** `metrics` returns one row per 10 seconds for each set of attribute values, with no rollup, limit or paging (`client.md` §5.2). The client's calls stop at 20 s and 64 MiB (`crates/tau-client/src/http.rs`). The client also rolls each reply into buckets on the app's frame, so a reply's rows cost drawing time as well as transfer time. How large a reply gets on a server with real use is unmeasured.
+
+**What a reply too large looks like.** A call that passes 20 s, or a reply that passes 64 MiB, ends with no outcome. The chart reads `No reply from the server. Asking again.` and asks again every 30 s, the same as when the connection drops. A busy enough server could do this at 7 days too.
+
+**An estimate, not a measurement.** One model request records 4 `pi.ai.tokens` rows, 763 bytes in all (measured on a local tau `trunk` server at `f4a3b97`, with the fake model). Rows are per 10-second interval, so more requests in one interval add no rows, but each model adds its own. One agent on one model, with a request in every interval of 8 hours a day, writes about 2.2 MB of that metric a day: about 15 MB in 7 days, 66 MB in 30 days and 200 MB in 90 days. Several workflows or models at once multiply these.
+
+**How to measure.** On a Mac where the app is paired with the server, run `tools/metrics-size.sh https://<server>`. It reads the app's token from the Keychain, or `TAU_TOKEN`. It lists the server's metrics and projects, then prints the rows, bytes and seconds of every project, metric and range from 1 hour to 90 days. Each call may take 120 s, so a reply too large for the app is still measured. Run it on the server with the most use, and record the largest reply per range in `evidence.md`.
+
+**The rule.** A range ships when the largest reply for that range, over every project and metric, stays under 8 MiB and 2 s. That leaves 8 times the room under the reply cap and 10 times under the timeout, because replies grow with use and with each workflow that records metrics. The next two ranges are ready to add:
+
+| Range | Words | Bucket | Buckets | Refresh while shown and focused |
+|---|---|---|---|---|
+| `30 d` | `last 30 days` | 6 h | 120 | every 15 min |
+| `90 d` | `last 90 days` | 1 day | 90 | every 15 min |
+
+**If a range fails the rule,** it waits for the step on `metrics` (§4), which makes a long range cheap whatever the use. If 7 days fails too, the client can send a chart's kept values as `attributes` to shrink its reply until the step lands. Each change of the cut then fetches again.
+
+**Measure again** when a new workflow starts recording metrics, or when use grows a lot.
 
 ## 4. Requests to the core
 
@@ -94,6 +117,6 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
   - Metrics without a schema. The server can't list them.
   - Traces. `traces` and `trace` deserve their own view: the error traces of a project, newest first, opening one as a span tree.
   - A `:chart` command line that parses into a chart, with no new state.
-  - Ranges of 30 and 90 days, until the reply's size is measured (§3).
+  - Ranges of 30 and 90 days, until the reply's size is measured (§3.1).
 - Splits: the keys stay reserved (`reference/grammar.md` §12); `C-h` and `C-l` already move between the sidebar and the stage.
 - Reordering open items by hand.

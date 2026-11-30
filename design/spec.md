@@ -38,7 +38,7 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 | Percentiles: a histogram's row keeps only `count`, `sum`, `min` and `max` | shows the mean with the count, the max and the min; never a percentile or a median | a skewed distribution shows only through its max |
 | The level of an upDownCounter: its rows are deltas, with no opening value, and rows older than 90 days are deleted | draws the net change per bucket, never a level | no "3 tasks active now" |
 | A list of the metrics that have data in a project | lists every metric the project's sources declare (`telemetry`), with data or not | a chart can read `No measurements of …` |
-| A rollup, a limit or paging on `metrics`: one row per 10 s per attribute set | asks per metric and range and rolls the reply into buckets itself (`client.md` §5.2); ranges stop at 7 days | 30 and 90 days wait until the reply's size is measured (`open-questions.md` §3) |
+| A rollup, a limit or paging on `metrics`: one row per 10 s per attribute set | asks per metric and range and rolls the reply into buckets itself (`client.md` §5.2); ranges stop at 7 days | 30 and 90 days wait until the reply's size is measured (`open-questions.md` §3.1) |
 | A distinct code for a refused `Host` | reads that one `message`, with a safe fallback (`client.md` §6.1) | fragile if the server rewords it |
 
 ---
@@ -654,7 +654,7 @@ Metrics is a place. It opens with `␣om`, `:metrics` or its sidebar row (§4.1)
 | `24 h` | `last 24 hours` | 15 min | 96 | every 1 min |
 | `7 d` | `last 7 days` | 2 h | 84 | every 5 min |
 
-The page writes a range in its words everywhere: the pin's head, the facts line, the summary and the Range picker. Bucket edges sit on local time, so a 2-hour bucket starts at an even local hour. The newest bucket is still filling: it draws as an outline, and the readout says `so far`. 30 and 90 days wait until the reply's size is measured (`open-questions.md` §3).
+The page writes a range in its words everywhere: the pin's head, the facts line, the summary and the Range picker. Bucket edges sit on local time, so a 2-hour bucket starts at an even local hour. The newest bucket is still filling: it draws as an outline, and the readout says `so far`. 30 and 90 days wait until the reply's size is measured (`open-questions.md` §3.1).
 
 **Editing: one picker per part of the cut.** Every edit goes through the picker float, with group heads (§6). One choice per visit, then the picker closes.
 
