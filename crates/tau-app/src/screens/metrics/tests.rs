@@ -210,11 +210,8 @@ fn chart_facts_name_the_saved_plot_without_a_catalogue() {
     assert_plot_fact(&rt, "total per 2 h as a line");
 }
 
-#[test]
-fn chart_facts_say_default_when_the_saved_plot_does_not_fit_the_kind() {
-    let setup = testing::paired(false);
-    let mut a = App::launch(setup.link);
-    link::settle(&mut a);
+fn open_incompatible_plot_pin() -> (App, tempfile::TempDir) {
+    let (mut a, dir) = fixture();
     press(&mut a, "<Esc><leader>om");
     a.screens.metrics.saved.pins = vec![Chart {
         plot: Some(Plot {
@@ -224,8 +221,54 @@ fn chart_facts_say_default_when_the_saved_plot_does_not_fit_the_kind() {
         ..Chart::new("render-core", "pi.ai.tokens")
     }];
     press(&mut a, "<CR>");
+    link::settle(&mut a);
+    (a, dir)
+}
+
+#[test]
+fn chart_facts_say_default_when_the_saved_plot_does_not_fit_the_kind() {
+    let (a, _dir) = open_incompatible_plot_pin();
+    assert_plot_fact(&testing::window(a), "default: total per 2 h as bars");
+}
+
+fn picker_row_words(rt: &rune::Runtime<App>, label: &str) -> Vec<String> {
+    let els = rt.elements();
+    let body = element(&els, crate::ui::FLOAT_BODY);
+    let row = els
+        .iter()
+        .find(|e| e.path.starts_with(&body.path) && e.text.as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no {label} in the picker"))
+        .parent;
+    els.iter()
+        .filter(|e| e.parent == row)
+        .filter_map(|e| e.text.as_ref().filter(|s| !s.is_empty()).cloned())
+        .collect()
+}
+
+#[test]
+fn keep_picker_previews_the_fallback_plot_for_an_incompatible_saved_plot() {
+    let (mut a, _dir) = open_incompatible_plot_pin();
+    press(&mut a, "<leader>mf");
+    a.float_edit().replace_text("output");
+    let mut rt = testing::window(a);
+    assert_eq!(picker_row_words(&rt, "output"), ["output", "223 k tokens"]);
+    rt.update(|a, _| press(a, "<CR>"));
+    rt.frame(1.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .any(|s| s.starts_with("223 k tokens in the last 7 days where kind is output"))
+    );
+}
+
+#[test]
+fn plot_picker_marks_the_fallback_current_for_an_incompatible_saved_plot() {
+    let (mut a, _dir) = open_incompatible_plot_pin();
+    press(&mut a, "<leader>mt");
     let rt = testing::window(a);
-    assert_plot_fact(&rt, "default: total per 2 h as bars");
+    let default = "default: total per 2 h as bars";
+    assert_eq!(picker_row_words(&rt, default), [default, "current"]);
 }
 
 #[test]

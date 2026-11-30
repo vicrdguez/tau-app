@@ -58,6 +58,21 @@ impl Chart {
             .and_then(|c| c.kind)
             .or_else(|| self.def(app).map(|d| d.kind))
     }
+    pub(super) fn plot_in_use(&self, kind: Option<Kind>) -> Option<PlotInUse> {
+        match self
+            .plot
+            .filter(|p| kind.is_none_or(|k| plots(k).contains(p)))
+        {
+            Some(plot) => Some(PlotInUse {
+                plot,
+                is_default: false,
+            }),
+            None => kind.map(|k| PlotInUse {
+                plot: default_plot(k),
+                is_default: true,
+            }),
+        }
+    }
     pub fn cut(&self) -> Vec<String> {
         self.by
             .iter()
@@ -120,11 +135,17 @@ pub fn plots(kind: Kind) -> Vec<Plot> {
 pub fn default_plot(kind: Kind) -> Plot {
     plots(kind)[0]
 }
-pub fn plot_words(plot: Option<Plot>, kind: Option<Kind>, range: Range) -> String {
-    let p = match (plot, kind) {
-        (Some(p), _) => p,
-        (None, Some(k)) => default_plot(k),
-        (None, None) => return "default".into(),
+pub(super) struct PlotInUse {
+    pub plot: Plot,
+    is_default: bool,
+}
+pub(super) fn plot_words(used: Option<PlotInUse>, kind: Option<Kind>, range: Range) -> String {
+    let Some(PlotInUse {
+        plot: p,
+        is_default,
+    }) = used
+    else {
+        return "default".into();
     };
     let stat = match p.stat {
         Stat::Total if kind == Some(Kind::UpDownCounter) => "net change",
@@ -141,7 +162,7 @@ pub fn plot_words(plot: Option<Plot>, kind: Option<Kind>, range: Range) -> Strin
     };
     format!(
         "{}{stat} {} {mark}",
-        if plot.is_none() { "default: " } else { "" },
+        if is_default { "default: " } else { "" },
         bucket_words(range)
     )
 }
@@ -355,10 +376,7 @@ pub fn read(app: &App, c: &Chart, cursor: Option<ChartCursor>) -> Drawn {
         summary += &format!(" · {note}");
         fig = format!("{note} · {fig}");
     }
-    let plot = c
-        .plot
-        .filter(|p| plots(kind).contains(p))
-        .unwrap_or_else(|| default_plot(kind));
+    let plot = c.plot_in_use(Some(kind)).unwrap().plot;
     let unit = if plot.stat == Stat::Count { None } else { unit };
     let signed = kind == Kind::UpDownCounter;
     let mark = match plot.mark {

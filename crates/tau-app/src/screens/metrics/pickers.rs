@@ -1,5 +1,5 @@
 use super::{
-    chart::{Chart, Plot, plot_words, plots, statistic},
+    chart::{Chart, plot_words, plots, statistic},
     *,
 };
 use crate::{
@@ -159,15 +159,18 @@ pub fn show(a: &mut App, id: &str) {
                     "chart.plot" => {
                         let mut menu = Menu::new("Plot", caption(c), "plot", "plots");
                         if let Some(kind) = c.kind(a) {
+                            let current = c.plot_in_use(Some(kind)).unwrap().plot;
                             for p in std::iter::once(None)
                                 .chain(plots(kind).into_iter().skip(1).map(Some))
                             {
                                 let mut next = c.clone();
                                 next.plot = p;
+                                let used = next.plot_in_use(Some(kind)).unwrap();
+                                let is_current = used.plot == current;
                                 menu.add(
-                                    &plot_words(p, Some(kind), c.range),
+                                    &plot_words(Some(used), Some(kind), c.range),
                                     Take::Edit(next),
-                                    p == c.plot,
+                                    is_current,
                                 );
                             }
                         }
@@ -288,7 +291,7 @@ struct Values {
     any: Option<f64>,
     rows: Vec<(Option<AttrValue>, Option<f64>)>,
 }
-fn values(a: &App, c: &Chart, key: &str) -> Values {
+fn values(a: &App, c: &Chart, key: &str, stat: Stat) -> Values {
     let mut filters = c.filters.clone();
     filters.remove(key);
     let mut values = vec![];
@@ -301,13 +304,6 @@ fn values(a: &App, c: &Chart, key: &str) -> Values {
     let declared = !values.is_empty();
     let mut any = None;
     if let Some(cube) = c.cube(a) {
-        let stat = c.plot.map_or_else(
-            || {
-                cube.kind
-                    .map_or(Stat::Total, |k| chart::default_plot(k).stat)
-            },
-            |Plot { stat, .. }| stat,
-        );
         let cut = series(cube, &filters, Some(key));
         any = statistic(&cut.all, stat);
         for strip in cut.strips {
@@ -332,11 +328,14 @@ fn split(a: &App, c: &Chart) -> Menu {
     let mut next = c.clone();
     next.by = None;
     m.add("no split", Take::Edit(next), c.by.is_none());
+    let stat = c
+        .plot_in_use(c.kind(a))
+        .map_or(Stat::Total, |p| p.plot.stat);
     for key in c.attributes(a) {
         let mut next = c.clone();
         next.filters.remove(&key);
         next.by = Some(key.clone());
-        let n = values(a, c, &key).rows.len();
+        let n = values(a, c, &key, stat).rows.len();
         m.add(&key, Take::Edit(next), c.by.as_ref() == Some(&key))
             .detail = Noun::new("value", "values").count(n);
     }
@@ -347,7 +346,10 @@ fn keep(a: &App, c: &Chart) -> Menu {
     m.meta =
         c.by.as_ref()
             .map(|k| format!("{k} is the split, so it is not listed"));
-    let unit = if c.plot.is_some_and(|p| p.stat == Stat::Count) {
+    let stat = c
+        .plot_in_use(c.kind(a))
+        .map_or(Stat::Total, |p| p.plot.stat);
+    let unit = if stat == Stat::Count {
         None
     } else {
         c.cube(a).and_then(|b| b.unit.as_deref())
@@ -362,7 +364,7 @@ fn keep(a: &App, c: &Chart) -> Menu {
         next.filters.remove(&key);
         let row = m.add(&format!("any {key}"), Take::Edit(next), current.is_none());
         row.group = Some(key.clone());
-        let cut = values(a, c, &key);
+        let cut = values(a, c, &key, stat);
         let note = |current: bool, n: f64| {
             format!(
                 "{}{}",
