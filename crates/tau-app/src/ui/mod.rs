@@ -3,6 +3,7 @@
 
 mod badge;
 mod brand;
+pub mod chart;
 mod keys;
 mod marks;
 mod rows;

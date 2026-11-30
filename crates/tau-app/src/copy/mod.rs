@@ -23,6 +23,7 @@
 
 mod connect;
 mod events;
+pub mod metrics;
 mod outbox;
 mod project;
 mod refusals;
