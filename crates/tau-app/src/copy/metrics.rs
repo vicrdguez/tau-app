@@ -24,12 +24,17 @@ pub fn figure(value: f64, unit: Option<&str>) -> String {
     let a = value.abs();
     let sign = if value < 0.0 { "-" } else { "" };
     let words = match unit {
+        Some("ms") if a < 1.0 => format!("{} ms", fraction(a)),
         Some("ms") if a < 1000.0 => format!("{a:.0} ms"),
+        Some("ms") if a >= 1e6 * DAY as f64 => format!("{} d", scientific(a / DAY as f64)),
         Some("ms") => crate::time::span(Duration::from_millis(a as u64)),
+        Some("USD") if a >= 1e6 => format!("${}", compact(a, false)),
         Some("USD") if a >= 1.0 || a == 0.0 => format!("${a:.2}"),
-        Some("USD") => format!("${}", trim_zeros(&significant(a))),
-        Some("token") => compact(a, ["", " k", " M", " G", " T"], false),
-        Some("By") => compact(a, [" B", " kB", " MB", " GB", " TB"], true),
+        Some("USD") => format!("${}", fraction(a)),
+        Some("By") => compact(a, true),
+        Some("token") => compact(a, false),
+        _ if a >= 1e6 => compact(a, false),
+        _ if a < 1.0 => fraction(a),
         _ => grouped(a),
     };
     format!("{sign}{words}")
@@ -53,11 +58,17 @@ pub fn tick(value: f64, unit: Option<&str>) -> String {
     } else {
         (value, None)
     };
-    let rounded = format!("{number:.2e}").parse::<f64>().expect("decimal");
+    let sci = scientific(number);
+    let rounded = sci.parse::<f64>().expect("decimal");
     if let Some(suffix) = duration_unit {
-        return format!("{rounded} {suffix}");
+        let words = if (1e-12..1e6).contains(&number.abs()) {
+            rounded.to_string()
+        } else {
+            sci
+        };
+        return format!("{words} {suffix}");
     }
-    let words = figure(rounded, unit);
+    let words = figure(if rounded.is_finite() { rounded } else { value }, unit);
     let (number, suffix) = words.split_once(' ').unwrap_or((&words, ""));
     if suffix.is_empty() {
         trim_zeros(number).into()
@@ -195,27 +206,55 @@ fn significant(a: f64) -> String {
     format!("{a:.places$}")
 }
 
+fn scientific(a: f64) -> String {
+    let digits = format!("{a:.2e}");
+    match digits.split_once('e') {
+        Some((mantissa, exponent)) => format!("{}e{exponent}", trim_zeros(mantissa)),
+        None => digits,
+    }
+}
+
+fn fraction(a: f64) -> String {
+    if a > 0.0 && a < 1e-12 {
+        scientific(a)
+    } else {
+        trim_zeros(&significant(a)).into()
+    }
+}
+
 fn trim_zeros(number: &str) -> &str {
-    if number.contains('.') {
+    if number.contains('.') && !number.contains('e') {
         number.trim_end_matches('0').trim_end_matches('.')
     } else {
         number
     }
 }
 
-fn compact(mut a: f64, units: [&str; 5], trim: bool) -> String {
-    let mut i = 0;
-    while a >= 1000.0 && i + 1 < units.len() {
-        a /= 1000.0;
-        i += 1;
-    }
-    let n = if i == 0 {
+fn compact(mut a: f64, bytes: bool) -> String {
+    let mut prefix = "";
+    let n = if a >= 1e33 {
+        scientific(a)
+    } else if a < 1.0 {
+        fraction(a)
+    } else if a < 1000.0 {
         a.to_string()
     } else {
+        for next in ["k", "M", "G", "T", "P", "E", "Z", "Y", "R", "Q"] {
+            a /= 1000.0;
+            prefix = next;
+            if a < 1000.0 {
+                break;
+            }
+        }
         significant(a)
     };
-    let n = if trim { trim_zeros(&n) } else { &n };
-    format!("{n}{}", units[i])
+    if bytes {
+        format!("{} {prefix}B", trim_zeros(&n))
+    } else if prefix.is_empty() {
+        n
+    } else {
+        format!("{n} {prefix}")
+    }
 }
 
 fn grouped(a: f64) -> String {
@@ -243,6 +282,10 @@ mod tests {
     #[test]
     fn amounts_keep_the_unit_and_its_precision() {
         for (value, unit, words) in [
+            (0.23, Some("ms"), "0.23 ms"),
+            (0.00023456, Some("ms"), "0.000235 ms"),
+            (-0.00023, Some("ms"), "-0.00023 ms"),
+            (1.234e21, Some("ms"), "1.43e13 d"),
             (340.0, Some("ms"), "340 ms"),
             (4_200.0, Some("ms"), "4.2 s"),
             (12_900.0, Some("ms"), "12 s"),
@@ -257,6 +300,17 @@ mod tests {
             (1.0, Some("token"), "1 token"),
             (1_200_000.0, Some("By"), "1.2 MB"),
             (1_204.0, None, "1,204"),
+            (999_999.0, None, "999,999"),
+            (1_234_000.0, None, "1.23 M"),
+            (1.234e21, Some("req"), "1.23 Z req"),
+            (1.234e21, Some("USD"), "$1.23 Z"),
+            (1.234e21, Some("By"), "1.23 ZB"),
+            (1e-100, Some("ms"), "1e-100 ms"),
+            (1e-100, Some("USD"), "$1e-100"),
+            (1e-100, Some("token"), "1e-100 tokens"),
+            (1e-100, Some("By"), "1e-100 B"),
+            (1e-100, None, "1e-100"),
+            (1.234e100, None, "1.23e100"),
             (12.0, Some("req"), "12 req"),
             (0.125, Some("ratio"), "0.125 ratio"),
         ] {
@@ -321,6 +375,10 @@ mod tests {
     #[test]
     fn ticks_round_to_three_significant_digits() {
         for (value, unit, label) in [
+            (1e-100, Some("ms"), "1e-100 ms"),
+            (1.234e21, Some("ms"), "2.06e16 m"),
+            (1.234e100, Some("By"), "1.23e100 B"),
+            (1.23e-20, Some("USD"), "$1.23e-20"),
             (100_000.0, Some("ms"), "1.67 m"),
             (125_000.0, Some("ms"), "2.08 m"),
             (-12_345.678, Some("ms"), "-12.3 s"),

@@ -641,9 +641,9 @@ Metrics is a place. It opens with `␣om`, `:metrics` or its sidebar row (§4.1)
 - The kind words (`counter`, `histogram`, `upDownCounter`) appear in the Metric picker and the details panel, never in the facts line, which uses plain plot words (§8).
 
 **Units and scales.** The unit sets how numbers read and never sets the plot.
-- `ms` reads `340 ms` under a second, then as ages read (§8): `4.2 s`, `12 s`, `4 m`.
-- `USD` reads `$14.20`, with three significant digits under a dollar.
-- `token` reads `1.24 M tokens`; `By` reads `1.2 MB`; a metric with no unit reads `1,204`. Any other unit prints as sent.
+- A positive duration under 1 ms reads with three significant digits (`0.23 ms`), never `0 ms`. From 1 ms it reads `340 ms` under a second, then as ages read (§8): `4.2 s`, `12 s`, `4 m`.
+- `USD` reads `$14.20`; from a million dollars it reads `$1.23 M`. `token` reads `1.24 M tokens`; `By` reads `1.2 MB`. With no unit, group the number below a million (`1,204`); from a million, use the same suffixes as tokens (`1.23 M`). Other units follow the same rule and keep their unit word in amounts.
+- Fractions below one use up to three significant digits. A magnitude below 10⁻¹² uses scientific notation rather than a long run of zeros. Above the largest SI prefix (`Q`), use scientific notation in the base unit. Durations from a million days, and duration ticks from a million minutes, use scientific notation in days and minutes respectively.
 - A scale's numbers drop trailing zeros (`5 k`, `50 k`, `10 m`). A scale tops out at the first of 1, 2, 2.5, 5 and 10 times a power of ten at or above the largest value, counted in minutes for `ms` over a minute.
 
 **Ranges stop at 7 days.**
