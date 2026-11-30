@@ -217,7 +217,7 @@ fn missing_metrics_reply_keeps_the_last_cube_and_retries() {
     assert_eq!(at, h.now.wall);
     h.e.refresh_metrics(h.now);
     h.call(CallName::Metrics);
-    h.idle(20.);
+    h.idle(21.);
     let since = h.now.wall;
     h.idle(29.);
     h.no_calls(CallName::Metrics);
@@ -1078,7 +1078,7 @@ fn a_lost_create_is_never_resent() {
     let (mut h, _) = Harness::connected();
     let id = h.e.write(start(), h.now).unwrap();
     h.call(CallName::Create);
-    h.idle(20.0);
+    h.idle(21.0);
     assert!(!h.e.outbox().starting());
     assert_eq!(h.e.outbox().unknown_count(), 1);
     h.idle(600.0);
@@ -1093,7 +1093,7 @@ fn a_good_start_forgets_the_lost_create() {
     let (mut h, _) = Harness::connected();
     let lost = h.e.write(start(), h.now).unwrap();
     h.call(CallName::Create);
-    h.idle(20.0);
+    h.idle(21.0);
     h.e.write(start(), h.now).unwrap();
     let (call, _) = h.call(CallName::Create);
     h.done(call, f(&["calls", "create w1 render-core", "result"]));
@@ -1201,7 +1201,7 @@ fn lost_answer() -> (Harness, Connected, WriteId, DecisionRef) {
     let id = h.e.write(w, h.now).unwrap();
     let (_, body) = h.call(CallName::Answer);
     assert_eq!(&body, req);
-    h.idle(20.0);
+    h.idle(21.0);
     assert_eq!(h.e.outbox().unknown_count(), 1, "? 1");
     assert!(
         h.e.outbox().answer_unsettled(&decision).is_some(),
@@ -1316,7 +1316,7 @@ fn one_answer_at_a_time() {
     };
     h.e.write(answer(&d), h.now).unwrap();
     assert_eq!(h.e.write(answer(&d), h.now), Err(NotSent::AnswerUnsettled));
-    h.idle(20.0);
+    h.idle(21.0);
     assert_eq!(h.e.write(answer(&d), h.now), Err(NotSent::AnswerUnsettled));
     h.e.write(
         answer(&DecisionRef::new("forecasts", "w2:2:rune-release#2")),

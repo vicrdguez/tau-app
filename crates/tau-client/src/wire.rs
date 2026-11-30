@@ -208,7 +208,7 @@ impl<'de> Deserialize<'de> for RefusalCode {
 pub enum Unknown {
     /// `{"unknown": {code, message}}`, such as `storage_failed`.
     Server { code: String, message: String },
-    /// No reply within 20 s.
+    /// The call's deadline passed without a reply.
     Timeout,
     /// The connection was cut, or failed in a way that may follow sending; the text is the system's.
     Transport(String),

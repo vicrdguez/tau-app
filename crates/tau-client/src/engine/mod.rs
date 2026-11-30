@@ -17,8 +17,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-/// A call's reply arrives later than this: its outcome is unknown, and a late reply changes nothing.
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Allow one second for HTTP to close its socket and deliver the outcome before expiring a silent transport.
+pub const CALL_TIMEOUT: Duration = crate::http::CALL_TIMEOUT.saturating_add(Duration::from_secs(1));
 /// No stream connected for this long is offline.
 pub const OFFLINE_AFTER: Duration = Duration::from_secs(60);
 

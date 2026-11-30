@@ -20,7 +20,7 @@ fn input(text: &str) -> Write {
 }
 
 fn timeout(h: &mut Harness) {
-    h.idle(20.0);
+    h.idle(21.0);
 }
 
 fn state(h: &Harness, id: tau_client::WriteId) -> WriteState {

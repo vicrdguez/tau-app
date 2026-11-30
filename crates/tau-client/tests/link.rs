@@ -164,12 +164,12 @@ fn metric_timeout_tells_the_frame_to_redraw() {
     link.watch_metrics([q.clone()].into());
     settle(&mut link);
     link.set_focused(false);
-    clock.advance(Duration::from_secs(20));
+    clock.advance(Duration::from_secs(21));
     let changed = link.pump();
     assert_eq!(
         link.server().metrics[&q],
         tau_client::MetricRead::NoReply {
-            since: Wall(20_000)
+            since: Wall(21_000)
         }
     );
     assert!(

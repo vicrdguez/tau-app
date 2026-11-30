@@ -1,19 +1,20 @@
 //! Calls and streams over HTTP/1.1, plain or TLS. A small client of its own, because a stream must be closable
 //! from another thread at once: the socket it reads is kept so a close can shut it down.
 
+use crate::clock::{Clock, Mono, SystemClock};
 use crate::engine::StreamEvent;
 use crate::sse::SseParser;
 use crate::transport::{Deliver, Reply, StreamHandle, Target, Transport};
 use crate::wire::{Outcome, Request, Token, Unknown, parse_reply};
 use rustls::pki_types::ServerName;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
-/// A call's reply must come within this; the engine applies the same rule to the outcome.
+/// Time to connect, send the call and receive its whole reply.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// The longest reply body read for a call.
 const REPLY_LIMIT: u64 = 64 * 1024 * 1024;
@@ -90,10 +91,30 @@ impl ServerUrl {
 /// The transport of a real server: a thread per call, a thread per stream.
 pub struct HttpTransport;
 
+impl HttpTransport {
+    fn call_with_timeout(
+        &self,
+        target: &Target,
+        request: Request,
+        reply: Reply,
+        timeout: Duration,
+    ) {
+        let deadline = SystemClock.now().mono.after(timeout);
+        let target = target.clone();
+        thread::spawn(move || {
+            reply(call_until(
+                &target.url,
+                target.token.as_ref(),
+                &request,
+                deadline,
+            ))
+        });
+    }
+}
+
 impl Transport for HttpTransport {
     fn call(&self, target: &Target, request: Request, reply: Reply) {
-        let target = target.clone();
-        thread::spawn(move || reply(call(&target.url, target.token.as_ref(), &request)));
+        self.call_with_timeout(target, request, reply, CALL_TIMEOUT);
     }
 
     fn open(&self, target: &Target, request: Request, deliver: Deliver) -> Box<dyn StreamHandle> {
@@ -110,31 +131,37 @@ impl Transport for HttpTransport {
 
 /// One call, blocking: the outcome its reply proves.
 pub fn call(url: &str, token: Option<&Token>, request: &Request) -> Outcome {
-    let unknown = |e: io::Error| Outcome::Unknown(Unknown::Transport(e.to_string()));
+    call_until(
+        url,
+        token,
+        request,
+        SystemClock.now().mono.after(CALL_TIMEOUT),
+    )
+}
+
+fn call_until(url: &str, token: Option<&Token>, request: &Request, deadline: Mono) -> Outcome {
     let unreachable = |e: String| Outcome::Unknown(Unknown::Unreachable(e));
     let url = match ServerUrl::parse(url) {
         Ok(url) => url,
         Err(e) => return unreachable(e),
     };
-    let tcp = match connect(&url, Some(CALL_TIMEOUT)) {
+    let tcp = match connect(&url, Some(deadline)) {
         Ok(tcp) => tcp,
         Err(e) => return unreachable(e.to_string()),
     };
-    let reply =
-        post(tcp, &url, request, token, Some(CALL_TIMEOUT)).and_then(|(mut response, _)| {
-            let mut body = Vec::new();
-            response
-                .body
-                .by_ref()
-                .take(REPLY_LIMIT)
-                .read_to_end(&mut body)?;
-            Ok((response, body))
-        });
+    let reply = post(tcp, &url, request, token, Some(deadline)).and_then(|(response, _)| {
+        let protocol = response.header("tau-protocol").map(str::to_owned);
+        let mut body = Vec::new();
+        response.body.take(REPLY_LIMIT).read_to_end(&mut body)?;
+        remaining(deadline)?;
+        Ok((response.status, protocol, body))
+    });
     match reply {
-        Ok((response, body)) => {
-            parse_reply(response.status, response.header("tau-protocol"), &body)
-        }
-        Err(e) => unknown(e),
+        Ok((status, protocol, body)) => parse_reply(status, protocol.as_deref(), &body),
+        Err(e) => Outcome::Unknown(match e.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Unknown::Timeout,
+            _ => Unknown::Transport(e.to_string()),
+        }),
     }
 }
 
@@ -243,16 +270,60 @@ impl Response {
 trait Conn: Read + Write + Send {}
 impl<T: Read + Write + Send> Conn for T {}
 
-/// Sends one `POST /v1/<call>` and reads the reply's head. Returns a clone of the socket so another thread can shut
-/// the connection down. `timeout` bounds connecting and every read and write; `None` reads until the server or a
-/// close ends the stream.
+fn remaining(deadline: Mono) -> io::Result<Duration> {
+    let left = deadline.since(SystemClock.now().mono);
+    if left.is_zero() {
+        Err(io::ErrorKind::TimedOut.into())
+    } else {
+        Ok(left)
+    }
+}
+
+struct CallSocket {
+    tcp: TcpStream,
+    deadline: Mono,
+}
+
+impl Read for CallSocket {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.tcp.set_read_timeout(Some(remaining(self.deadline)?))?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for CallSocket {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tcp
+            .set_write_timeout(Some(remaining(self.deadline)?))?;
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
+}
+
 /// A TCP connection to the server's host: nothing has been sent when this fails.
-fn connect(url: &ServerUrl, timeout: Option<Duration>) -> io::Result<TcpStream> {
+fn connect(url: &ServerUrl, deadline: Option<Mono>) -> io::Result<TcpStream> {
     let host = url.host.trim_start_matches('[').trim_end_matches(']');
-    let addrs: Vec<_> = (host, url.port).to_socket_addrs()?.collect();
+    let addrs = if let Some(deadline) = deadline
+        && host.parse::<IpAddr>().is_err()
+    {
+        // System DNS has no timeout. A late lookup may finish, but cannot open a socket.
+        let address = (host.to_owned(), url.port);
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(address.to_socket_addrs());
+        });
+        rx.recv_timeout(remaining(deadline)?)
+            .map_err(|_| io::ErrorKind::TimedOut)??
+    } else {
+        (host, url.port).to_socket_addrs()?
+    };
     let mut last = io::Error::new(io::ErrorKind::NotFound, format!("{host} has no address"));
     for addr in addrs {
-        match TcpStream::connect_timeout(&addr, timeout.unwrap_or(CALL_TIMEOUT)) {
+        let timeout = deadline.map(remaining).transpose()?.unwrap_or(CALL_TIMEOUT);
+        match TcpStream::connect_timeout(&addr, timeout) {
             Ok(s) => return Ok(s),
             Err(e) => last = e,
         }
@@ -265,21 +336,23 @@ fn post(
     url: &ServerUrl,
     request: &Request,
     token: Option<&Token>,
-    timeout: Option<Duration>,
+    deadline: Option<Mono>,
 ) -> io::Result<(Response, TcpStream)> {
     let host = url.host.trim_start_matches('[').trim_end_matches(']');
     tcp.set_nodelay(true)?;
-    tcp.set_read_timeout(timeout)?;
-    tcp.set_write_timeout(Some(timeout.unwrap_or(CALL_TIMEOUT)))?;
     let socket = tcp.try_clone()?;
-    let mut conn: Box<dyn Conn> = if url.tls {
+    let mut conn: Box<dyn Conn> = if let Some(deadline) = deadline {
+        Box::new(CallSocket { tcp, deadline })
+    } else {
+        tcp.set_write_timeout(Some(CALL_TIMEOUT))?;
+        Box::new(tcp)
+    };
+    if url.tls {
         let name = ServerName::try_from(host.to_owned())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let tls = rustls::ClientConnection::new(tls_config()?, name).map_err(io::Error::other)?;
-        Box::new(rustls::StreamOwned::new(tls, tcp))
-    } else {
-        Box::new(tcp)
-    };
+        conn = Box::new(rustls::StreamOwned::new(tls, conn));
+    }
     let body = serde_json::to_vec(&request.body)?;
     let mut head = format!(
         "POST {}/v1/{} HTTP/1.1\r\nHost: {}\r\nUser-Agent: tau-desktop\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -436,3 +509,6 @@ fn tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
         .clone()
         .map_err(io::Error::other)
 }
+
+#[cfg(test)]
+mod tests;
