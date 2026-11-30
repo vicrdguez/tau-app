@@ -968,7 +968,11 @@
   }
   function layout(s, ctx) {
     const flo = document.querySelector('.float.on');
-    if (flo) { const st = document.querySelector('.stage').getBoundingClientRect(); document.querySelector('.sbody').style.bottom = `${st.bottom - flo.getBoundingClientRect().top}px`; }
+    if (flo) {
+      const st = document.querySelector('.stage').getBoundingClientRect();
+      document.querySelector('.sbody').style.bottom = `${st.bottom - flo.getBoundingClientRect().top}px`;
+      flo.querySelector('.fb .prow.sel')?.scrollIntoView({ block: 'nearest', container: 'nearest' });
+    }
     const sin = document.querySelector('.sin');
     dropSlots();
     // the since-line drops whole parts from its end, never cutting a word (TC-15)

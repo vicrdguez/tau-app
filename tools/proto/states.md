@@ -298,10 +298,10 @@ States 48 to 55 draw the Metrics board, charts, and pickers. The rows and pins c
     - Must show: the mean line over the min-to-max band; the summary with the count, mean, max and min; the newest bucket an outline with a dashed last segment, the readout `16:30 to now · so far …`; the unknown bucket with no mark, a mauve `?` under the baseline and a readout line saying why.
 
 54. **`metrics-metric-picker`** · `COMMAND`, the Metric float (`␣mn`) over 48.
-    - Must show: head `Metric · for a new chart in render-core`; a group head per source with its count (`w1`, `tau`, `pi-ai`, `pi-durable`), as the Settings float groups its rows; each row the name in orange mono, the description cut with `…`, `kind · unit` at the right; nine metrics with no partial row at the foot; the board's cursor neutral and the histogram's unknown mark visible above the float.
+    - Must show: head `Metric · for a new chart in render-core`; the board's cursor neutral and the histogram's unknown mark visible above the float. The body has a group head per source with its count (`w1`, `tau`, `pi-ai`, `pi-durable`). Each row shows the name in orange mono, the description cut with `…`, and `kind · unit` at the right. Cap the float at 40% of the window. Keep the head and foot fixed and scroll the body only as far as needed to show the whole selected row.
 
 55. **`metrics-keep-picker`** · `COMMAND`, the Keep-only float (`␣mf`) over 52.
-    - Must show: head `Keep only · pi.ai.tokens in render-core · last 7 days`, meta `model is the split, so it is not listed`; groups `provider 4` and `kind 5`, each value with its whole-range figure and `current` on the values in use; the cursor on `output`; the chart's column and row bands kept, its coral bar gone, `␣mp update pin` muted.
+    - Must show: head `Keep only · pi.ai.tokens in render-core · last 7 days`, meta `model is the split, so it is not listed`; the chart's column and row bands kept, its coral bar gone, `␣mp update pin` muted. The body has groups `provider 4` and `kind 5`, with each value's whole-range figure and `current` on the values in use. Use the same 40% cap and scroll the body to show the whole `output` row under the cursor.
 ---
 
 ## From the previous mockups

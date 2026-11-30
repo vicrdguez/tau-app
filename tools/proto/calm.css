@@ -126,14 +126,14 @@ svg.i.olive{color:var(--olive)}
 .status .srvb svg.i{width:12px;height:12px;color:var(--steel-mark);vertical-align:0}
 
 /* ───── the float shell ───── */
-.float{position:absolute;left:12px;right:12px;bottom:10px;background:var(--raised);border:1px solid var(--hl);border-top:2px solid var(--coral);border-radius:var(--r-surface);box-shadow:var(--shadow);z-index:5;padding:12px 0 10px}
-.fh{display:flex;align-items:center;gap:10px;padding:0 24px 8px;min-height:28px}
+.float{position:absolute;left:12px;right:12px;bottom:10px;background:var(--raised);border:1px solid var(--hl);border-top:2px solid var(--coral);border-radius:var(--r-surface);box-shadow:var(--shadow);z-index:5;padding:12px 0 10px;display:flex;flex-direction:column;max-height:40vh}
+.fh{display:flex;flex:none;align-items:center;gap:10px;padding:0 24px 8px;min-height:28px}
 .fh .tt{display:flex;align-items:center;gap:8px;font:600 14px/20px "Etoile";color:var(--fg)}
 .fh .tt .id{font-size:12.5px;font-weight:400}
 .fh .sub{font:400 12px/16px "Etoile";color:var(--muted)}
 .fh .meta{margin-left:auto;font:400 12px/16px "Etoile";color:var(--muted)}
-.fb{padding:2px 0}
-.ff2{display:flex;align-items:center;gap:16px;margin:8px 24px 0;padding-top:9px;border-top:1px solid var(--hl);min-height:34px}
+.fb{padding:2px 0;overflow-y:auto}
+.ff2{display:flex;flex:none;align-items:center;gap:16px;margin:8px 24px 0;padding-top:9px;border-top:1px solid var(--hl);min-height:34px}
 .ff2 .fin{display:flex;align-items:center;gap:10px;flex:1;font:400 14px/20px "Iosevka";color:var(--fg)}
 .ff2 .bc{display:inline-block;width:8px;height:18px;background:var(--coral)}
 .ff2 .cnt{font:400 12px/16px "Etoile";color:var(--muted)}
