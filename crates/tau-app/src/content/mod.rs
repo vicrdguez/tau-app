@@ -10,3 +10,4 @@ mod style;
 pub use line::{Run, invisible, line, runs};
 pub use links::{link_at, links};
 pub use markdown::{Markdown, Paint, Tint, markdown};
+pub(crate) use outline::png_id;

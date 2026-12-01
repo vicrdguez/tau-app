@@ -102,6 +102,7 @@ fn reading_layout_saved_notes_wrap_inside_the_margin() {
             vec![Draft {
                 text: token(),
                 range,
+                images: vec![],
                 widened: false,
             }],
         );

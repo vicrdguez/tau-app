@@ -3,6 +3,7 @@
 use rune::{El, col, el, icon, row, text};
 use tau_client::DecisionRef;
 
+use super::super::notes::{Draft, NoteImage};
 use super::super::reader::record;
 use super::super::{doc, standing};
 use super::{Kind, Phase, Readback, plural};
@@ -293,7 +294,7 @@ pub(super) fn view(t: Theme, app: &App, f: &Readback) -> El {
                 .pl(t.l.float.readback_right_padding_left)
                 .pr(t.l.float.padding_x);
             if f.notes_open {
-                for n in notes {
+                for (i, n) in notes.iter().enumerate() {
                     let quote = n
                         .range
                         .as_ref()
@@ -306,12 +307,32 @@ pub(super) fn view(t: Theme, app: &App, f: &Readback) -> El {
                     right = right.child(rb_row(
                         t,
                         "note",
-                        whole(t, &format!("{} · {quote}", n.text)),
+                        col()
+                            .w_full()
+                            .child(whole(t, &format!("{} · {quote}", n.text)))
+                            .children(super::super::images::note_images(
+                                t,
+                                app,
+                                &f.decision,
+                                n,
+                                &format!("readback-image-{i}"),
+                                false,
+                            )),
                     ));
                 }
             } else {
                 right = right
                     .child(rb_row(t, "notes", notes_value))
+                    .children(notes.iter().enumerate().flat_map(|(i, n)| {
+                        super::super::images::note_images(
+                            t,
+                            app,
+                            &f.decision,
+                            n,
+                            &format!("readback-image-{i}"),
+                            false,
+                        )
+                    }))
                     .child(rb_row(
                         t,
                         "basis",
@@ -376,22 +397,26 @@ pub(super) fn view(t: Theme, app: &App, f: &Readback) -> El {
                     ));
                 }
             }
-            let (choice, notes) = match &f.kind {
-                Kind::AgainUnknown(id) => {
-                    let b = app
-                        .link
-                        .outbox()
-                        .get(*id)
-                        .map(|e| e.body.clone())
-                        .unwrap_or_default();
-                    let n = b["annotations"].as_array().map_or(0, Vec::len);
-                    (b["choice"].as_str().unwrap_or("").to_string(), n)
+            let mut notes: Vec<Draft> =
+                rec.annotations.iter().map(Draft::from_annotation).collect();
+            let mut choice = rec.choice.clone().unwrap_or_default();
+            if let Kind::AgainUnknown(id) = f.kind
+                && let Some(entry) = app.link.outbox().get(id)
+            {
+                choice = entry.body["choice"].as_str().unwrap_or_default().to_owned();
+                let annotations: Vec<tau_client::wire::Annotation> =
+                    serde_json::from_value(entry.body["annotations"].clone()).unwrap_or_default();
+                notes = annotations.iter().map(Draft::from_annotation).collect();
+                for image in notes.iter_mut().flat_map(|n| &mut n.images) {
+                    if let Some(s) = entry
+                        .attachments
+                        .iter()
+                        .find(|s| s.reference() == image.reference())
+                    {
+                        *image = NoteImage::Captured(s.clone());
+                    }
                 }
-                _ => (
-                    rec.choice.clone().unwrap_or_default(),
-                    rec.annotations.len(),
-                ),
-            };
+            }
             body = body.child(kv_row(
                 t,
                 "sends",
@@ -399,11 +424,30 @@ pub(super) fn view(t: Theme, app: &App, f: &Readback) -> El {
                     t,
                     &format!(
                         "the same answer: {choice}, {}, basis entry {}",
-                        plural(notes, "note", "notes"),
+                        plural(notes.len(), "note", "notes"),
                         rec.basis
                     ),
                 ),
             ));
+            for (i, n) in notes.iter().enumerate() {
+                if n.images.is_empty() {
+                    continue;
+                }
+                body = body.child(kv_row(
+                    t,
+                    "note",
+                    col().w_full().child(whole(t, &n.text)).children(
+                        super::super::images::note_images(
+                            t,
+                            app,
+                            &f.decision,
+                            n,
+                            &format!("readback-image-{i}"),
+                            false,
+                        ),
+                    ),
+                ));
+            }
             if let Some(th) = &rec.then {
                 let words = match &f.kind {
                     Kind::AgainAfterFault(_) => format!("starts in #{}", rec.conversation),

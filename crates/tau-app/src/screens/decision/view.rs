@@ -94,14 +94,14 @@ fn full(t: Theme, app: &App, d: &DecisionRef, v: &DecisionView) -> El {
 
     let answered = matches!(st, Standing::Answered { .. });
     // The notes the margin shows: the answer's once answered, else this device's drafts.
-    let shown_notes: Vec<Draft> = if answered {
+    let shown_notes: std::borrow::Cow<'_, [Draft]> = if answered {
         v.decision
             .annotations
             .iter()
             .map(Draft::from_annotation)
             .collect()
     } else {
-        s.notes.of(d).to_vec()
+        s.notes.of(d).into()
     };
     let bytes = |r: &Range<u64>| -> Option<Range<usize>> {
         Some(byte_of(&v.text, r.start as usize)?..byte_of(&v.text, r.end as usize)?)
@@ -180,8 +180,13 @@ fn full(t: Theme, app: &App, d: &DecisionRef, v: &DecisionView) -> El {
     for (at, block, tint, note) in &passages {
         let typed_here = editing_range.as_ref().is_some_and(|r| r.start == *at);
         let body = match (editing.filter(|_| typed_here), note) {
-            (Some(e), _) => Some((margin::editing(t, app.scope(), e, keys_on_page(app)), 11.0)),
-            (None, Some(n)) => Some((margin::note(t, &sent_words(), !answered, &n.text), 0.0)),
+            (Some(e), _) => Some((margin::editing(t, app, e, keys_on_page(app)), 11.0)),
+            (None, Some(n)) => Some((
+                margin::note(t, &sent_words(), !answered, &n.text).children(
+                    super::images::note_images(t, app, d, n, "note-image", false),
+                ),
+                0.0,
+            )),
             (None, None) => None,
         };
         if let Some((body, lift)) = body {
@@ -241,14 +246,25 @@ fn full(t: Theme, app: &App, d: &DecisionRef, v: &DecisionView) -> El {
     match editing.filter(|e| e.anchor == Anchor::Whole) {
         Some(e) => {
             top = top.child(
-                margin::editing(t, app.scope(), e, keys_on_page(app))
+                margin::editing(t, app, e, keys_on_page(app))
                     .mt(14.0)
                     .mx(-15.0),
             )
         }
         None => {
             if let Some(n) = whole_note {
-                top = top.child(margin::whole(t, &n.text).mt(14.0));
+                top = top.child(
+                    margin::whole(t, &n.text)
+                        .children(super::images::note_images(
+                            t,
+                            app,
+                            d,
+                            n,
+                            "note-image",
+                            false,
+                        ))
+                        .mt(14.0),
+                );
             }
         }
     }
@@ -313,7 +329,7 @@ fn full(t: Theme, app: &App, d: &DecisionRef, v: &DecisionView) -> El {
             markdown(t, src)
                 .tint(tints[k].clone())
                 .paint(paints)
-                .build()
+                .figures(&|id, alt| super::images::figure(t, app, &d.project, id, alt))
         };
         let mut block = col().w_full().key(format!("b{k}")).mt(gap_before(
             &doc,
@@ -508,6 +524,23 @@ fn earlier(t: Theme, app: &App, d: &DecisionRef) -> Vec<El> {
                 }
             }));
             if is_open && let Some(v) = rec {
+                let previous = crate::open::Item::Decision {
+                    project: d.project.to_string(),
+                    id: id.to_string(),
+                };
+                let label = format!("Open revision #{i}");
+                out = out.child(
+                    text(label.clone())
+                        .key(format!("open-revision-{i}"))
+                        .role("button")
+                        .label(label)
+                        .focusable(true)
+                        .font(t.ty.ui_small)
+                        .color(t.c.fg.alt)
+                        .on_press(move |a: &mut App| {
+                            a.show(crate::app::Stage::Item(previous.clone()))
+                        }),
+                );
                 for a in &v.decision.annotations {
                     let quote = a
                         .range
@@ -532,7 +565,15 @@ fn earlier(t: Theme, app: &App, d: &DecisionRef) -> Vec<El> {
                                     .color(t.c.fg.default)
                                     .wrap()
                                     .mt(2.0),
-                            ),
+                            )
+                            .children(super::images::note_images(
+                                t,
+                                app,
+                                &r,
+                                &Draft::from_annotation(a),
+                                "earlier-image",
+                                false,
+                            )),
                     );
                 }
             }

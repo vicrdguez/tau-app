@@ -22,7 +22,7 @@ fn show(text: &str, nodes: &[Node]) -> String {
         .map(|n| match n {
             Node::Heading(level, cut) => format!("h{level} {:?}", cut.text(text)),
             Node::Prose(cut) => format!("p {:?}", cut.text(text)),
-            Node::Image { alt, host } => format!("img {alt:?} {host:?}"),
+            Node::Image { alt, host, .. } => format!("img {alt:?} {host:?}"),
             Node::Code { lang, code } => format!("code {lang:?} {:?}", code.text(text)),
             Node::List { start, items } => {
                 let items = items

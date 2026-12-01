@@ -82,6 +82,7 @@ impl Editing {
 pub struct State {
     pub pages: HashMap<DecisionRef, Page>,
     pub notes: Notes,
+    pub(super) thumbnails: super::images::Thumbnails,
     pub editing: Option<Editing>,
     /// Answers this view sent, with how their echo reads.
     pub sent: HashMap<WriteId, (DecisionRef, AnswerAction)>,

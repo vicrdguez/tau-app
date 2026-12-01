@@ -228,6 +228,7 @@ fn offline_band_counts_all_note_drafts_and_unsettled_inputs() {
                 vec![Draft {
                     text: "keep me".into(),
                     range: None,
+                    images: vec![],
                     widened: false,
                 }],
             );

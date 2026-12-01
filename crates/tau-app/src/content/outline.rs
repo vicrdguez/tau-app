@@ -25,12 +25,10 @@ pub(super) enum Node {
     Image {
         alt: String,
         host: String,
+        attachment: Option<String>,
     },
     /// Every code block, fenced or indented, `diff` and `mermaid` included.
-    Code {
-        lang: Option<String>,
-        code: Cut,
-    },
+    Code { lang: Option<String>, code: Cut },
     List {
         start: Option<u64>,
         items: Vec<Item>,
@@ -199,11 +197,19 @@ fn paragraph(
         match e {
             Event::Start(Tag::Image { dest_url, .. }) if depth == 0 => {
                 prose(text, cut, from..r.start, out);
-                image = Some((String::new(), host(dest_url)));
+                image = Some((String::new(), dest_url.to_string()));
             }
             Event::End(TagEnd::Image) if depth == 1 => {
-                if let Some((alt, host)) = image.take() {
-                    out.push(Node::Image { alt, host });
+                if let Some((alt, url)) = image.take() {
+                    let attachment = url
+                        .strip_prefix("attachment:")
+                        .filter(|id| png_id(id))
+                        .map(str::to_owned);
+                    out.push(Node::Image {
+                        alt,
+                        host: host(&url),
+                        attachment,
+                    });
                 }
                 from = r.end;
             }
@@ -234,6 +240,15 @@ fn trim(text: &str, r: Range<usize>) -> Range<usize> {
     let s = &text[r.clone()];
     let start = r.start + s.len() - s.trim_start().len();
     start..r.start + s.trim_end().len()
+}
+
+pub(crate) fn png_id(id: &str) -> bool {
+    id.strip_suffix(".png").is_some_and(|hash| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 /// An image source's host (`example.org:8080`), or nothing for a relative one.

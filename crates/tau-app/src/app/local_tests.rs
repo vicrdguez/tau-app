@@ -47,6 +47,7 @@ fn restart_restores_device_state_without_restoring_the_stage() {
         vec![Draft {
             text: "keep this note".into(),
             range: None,
+            images: vec![],
             widened: false,
         }],
         a.link.store(),

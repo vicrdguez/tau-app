@@ -21,9 +21,12 @@ pub(super) struct Mark {
     pub key: Option<String>,
 }
 
+pub(super) type Figure<'a> = dyn Fn(&str, &str) -> El + 'a;
+
 pub(super) struct Render<'a> {
     pub t: Theme,
     pub src: &'a str,
+    pub figure: Option<&'a Figure<'a>>,
     pub marks: Vec<Mark>,
     pub peek: bool,
     pub streaming: bool,
@@ -117,7 +120,14 @@ impl Render<'_> {
                     .border_layout()
             }
             Node::Prose(cut) => self.prose(cut, &f, 0, flow),
-            Node::Image { alt, host } => self.image(&f, alt, host),
+            Node::Image {
+                alt,
+                host,
+                attachment,
+            } => match (attachment, self.figure) {
+                (Some(id), Some(draw)) => draw(id, alt),
+                _ => self.image(&f, alt, host),
+            },
             Node::Code { lang, code } => self.code(&f, lang.as_deref(), code, flow),
             Node::List { start, items } => self.list(&f, *start, items, flow),
             Node::Quote { alert, body } => self.quote(&f, *alert, body, flow),
