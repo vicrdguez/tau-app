@@ -54,6 +54,12 @@ The app shows what needs you (open decisions), what broke (failed runs and fault
 
 The app talks to a [tau](https://github.com/vicrdguez/tau) server over HTTP and server-sent events. tau's own docs define the protocol. Where this repository and tau disagree, tau wins.
 
+## Paste a screenshot into a new chat
+
+Choose a project and a bare agent whose model accepts images. Paste one screenshot into the new conversation composer. Add a caption if you want one. Use **Remove** to discard the screenshot, or press `⌘⏎` to start the chat. Other paired clients can see the image in the transcript without access to the source file.
+
+The desktop keeps the unsent draft on this device. On send, the host keeps the PNG with the project's history, outside the working repository. The entire request must fit in 1 MiB, including the caption and base64 encoding. Older hosts without image support still accept text chats. Workflow documents and decision notes do not yet accept attachments. See the [snapshot design](design/attachments.md) for retention and the planned review flows.
+
 ## Build and run
 
 Nix with flakes enabled is required. The flake pins dependencies and reads the Rust version from `rust-toolchain.toml`.

@@ -282,9 +282,16 @@ fn load(a: &mut App) {
     s.submitted_image = s.saved.submitted_image.clone();
     if let Some(submitted) = &s.submitted_image {
         match a.link.outbox().get(submitted.input).map(|e| &e.state) {
-            None | Some(WriteState::Done { .. }) => {
+            Some(WriteState::Done { .. }) => {
                 clear_draft(s);
                 persist(a);
+            }
+            None => {
+                s.failure = Some(format!(
+                    "No receipt for this screenshot. Check {} #{} before starting another chat.",
+                    submitted.conv.project, submitted.conv.id.0
+                ));
+                s.submitted_image = None;
             }
             Some(WriteState::Refused(r)) => s.failure = Some(image_refused(&r.message)),
             Some(_) => s.failure = Some(IMAGE_UNKNOWN.into()),

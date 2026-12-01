@@ -572,6 +572,40 @@ fn screenshot_preview_is_kept_on_relaunch_and_can_be_removed_without_changing_te
 }
 
 #[test]
+fn a_missing_outbox_record_does_not_acknowledge_a_saved_image_draft() {
+    let setup = testing::paired(false);
+    setup
+        .link
+        .store()
+        .save(
+            "start.json",
+            &Saved {
+                text: "Keep this review".into(),
+                image: Some(PngSnapshot::try_from(RED_BASE64.to_owned()).unwrap()),
+                submitted_image: Some(SubmittedImage {
+                    input: WriteId(42),
+                    conv: ConvRef::new("notes-cli", 7),
+                }),
+                ..Saved::default()
+            },
+        )
+        .unwrap();
+    let rt = window(App::launch(setup.link));
+    assert!(shows(&rt, "start-image-preview"));
+    assert_eq!(rt.state.screens.start.editor.text(), "Keep this review");
+    assert!(
+        rt.state
+            .screens
+            .start
+            .failure
+            .as_deref()
+            .unwrap()
+            .contains("#7")
+    );
+    assert!(rt.state.link.outbox().entries().is_empty());
+}
+
+#[test]
 fn workflow_and_unadvertised_image_capability_block_start_without_dropping_the_draft() {
     let mut rt = window(ready());
     rt.paste("not a text-only start");
