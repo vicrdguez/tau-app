@@ -1,4 +1,4 @@
-use super::{Blocker, StartWith, blocker};
+use super::{Blocker, StartWith, ThinkingLevel, blocker};
 use crate::{
     app::{App, Focus},
     assets::carbon,
@@ -200,6 +200,15 @@ pub(super) fn view(t: Theme, a: &App) -> El {
                     workflow = workflow
                         .child(text("bare agent ·").font(t.ty.ui_small).color(t.c.fg.alt))
                         .child(line(t, model, t.ty.mono_small, t.c.fg.default));
+                    if m.thinking != ThinkingLevel::Off {
+                        let thinking = format!("thinking {}", m.thinking.word());
+                        name.push_str(&format!(", {thinking}"));
+                        workflow = workflow.child(
+                            text(format!("· {thinking}"))
+                                .font(t.ty.ui_small)
+                                .color(t.c.fg.alt),
+                        );
+                    }
                 }
                 _ => {
                     let words = if block == Blocker::Loading {

@@ -725,6 +725,32 @@ pub(crate) fn project_picker(a: &mut App, purpose: ProjectPurpose) {
         }),
     ))));
 }
+/// The seven thinking levels, after a model is chosen on the start page or in a model option (`spec.md` §6).
+pub(crate) fn thinking_picker(
+    a: &mut App,
+    owner: ScreenId,
+    subtitle: String,
+    current: ThinkingLevel,
+    choose: impl FnOnce(&mut App, ThinkingLevel) + 'static,
+) {
+    let rows = ThinkingLevel::ALL
+        .into_iter()
+        .map(|l| Choice::new(l.word(), l.word(), ""))
+        .collect();
+    a.open_float(Float::Screen(Box::new(Picker::new(
+        owner,
+        "Thinking",
+        subtitle,
+        crate::floats::Noun::new("level", "levels"),
+        rows,
+        Some(current.word().into()),
+        Box::new(move |a, word| {
+            if let Some(level) = ThinkingLevel::ALL.into_iter().find(|l| l.word() == word) {
+                choose(a, level);
+            }
+        }),
+    ))));
+}
 fn workflow_picker(a: &mut App) {
     if a.screens.start.frozen() {
         return;
@@ -765,22 +791,34 @@ fn workflow_picker(a: &mut App) {
     }
     let selected = a.screens.start.with.as_ref().map(|w| match w {
         StartWith::Workflow(w) => format!("w:{w}"),
-        StartWith::Model(m) => format!("m:{m}"),
+        StartWith::Model(m) => format!("m:{}", m.model),
     });
+    let subtitle = format!("for the new conversation in {p}");
     let picker = Picker::new(
         ScreenId::Start,
         "Workflow",
-        format!("for the new conversation in {p}"),
+        subtitle.clone(),
         crate::floats::Noun::new("choice", "choices"),
         rows,
         selected,
-        Box::new(|a, v| {
-            a.screens.start.with = Some(if let Some(w) = v.strip_prefix("w:") {
-                StartWith::Workflow(w.into())
-            } else {
-                StartWith::Model(v[2..].into())
-            });
+        Box::new(move |a, v| {
             a.screens.start.failure = None;
+            if let Some(w) = v.strip_prefix("w:") {
+                a.screens.start.with = Some(StartWith::Workflow(w.into()));
+                return;
+            }
+            let thinking = match &a.screens.start.with {
+                Some(StartWith::Model(m)) => m.thinking,
+                _ => ThinkingLevel::Off,
+            };
+            let bare = move |a: &mut App, thinking| {
+                a.screens.start.with = Some(StartWith::Model(ModelChoice {
+                    model: v[2..].into(),
+                    thinking,
+                }));
+            };
+            bare(a, thinking);
+            thinking_picker(a, ScreenId::Start, subtitle, thinking, bare);
         }),
     )
     .with_model_rows(|a| {
