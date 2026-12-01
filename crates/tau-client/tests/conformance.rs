@@ -1175,11 +1175,107 @@ fn a_bare_start_names_its_model() {
         text: "hi".into(),
     };
     h.e.write(w, h.now).unwrap();
-    let (_, body) = h.call(CallName::Create);
+    let (call, body) = h.call(CallName::Create);
     assert_eq!(
         body,
         f(&["calls", "create bare notes-cli", "request"]).clone()
     );
+    h.done(call, f(&["calls", "create bare notes-cli", "result"]));
+    h.no_calls(CallName::SetModel);
+    let (_, body) = h.call(CallName::Input);
+    assert_eq!(body["text"], "hi");
+}
+
+fn bare_start(thinking: &str) -> Write {
+    Write::Start {
+        project: Project::from("notes-cli"),
+        with: StartWith::Model(
+            format!("anthropic/claude-sonnet-4-5:{thinking}")
+                .as_str()
+                .into(),
+        ),
+        text: "hi".into(),
+    }
+}
+
+/// A bare start with a level, its `create` done: the `setModel` call, not yet answered.
+fn thinking_start(h: &mut Harness) -> tau_client::engine::CallId {
+    let create = h.e.write(bare_start("high"), h.now).unwrap();
+    let (call, body) = h.call(CallName::Create);
+    assert_eq!(
+        body,
+        f(&["calls", "create bare notes-cli", "request"]).clone(),
+        "create names the model alone"
+    );
+    h.done(call, f(&["calls", "create bare notes-cli", "result"]));
+    assert!(h.e.take_events().iter().any(|e| matches!(
+        e,
+        LinkEvent::Started { with, create: c, .. }
+            if *c == create && *with == StartWith::Model("anthropic/claude-sonnet-4-5:high".into())
+    )));
+    let (call, body) = h.call(CallName::SetModel);
+    assert_eq!(
+        body,
+        json!({"project": "notes-cli", "conversation": 6, "model": "anthropic/claude-sonnet-4-5", "thinkingLevel": "high"})
+    );
+    call
+}
+
+#[test]
+fn a_bare_start_with_a_level_sets_it_before_the_input() {
+    let (mut h, _) = Harness::connected();
+    let set = thinking_start(&mut h);
+    h.no_calls(CallName::Input);
+    h.done(set, &json!({}));
+    let (_, body) = h.call(CallName::Input);
+    assert_eq!(
+        (&body["project"], &body["conversation"], &body["text"]),
+        (&json!("notes-cli"), &json!(6), &json!("hi"))
+    );
+}
+
+#[test]
+fn the_input_still_goes_when_the_level_is_refused_or_lost() {
+    let refused = outcome(
+        &json!({"refused": {"code": "unknown_model", "message": "This server has no model anthropic/claude-sonnet-4-5."}}),
+    );
+    let lost = tau_client::wire::Outcome::Unknown(Unknown::Transport("connection reset".into()));
+    for reply in [refused, lost] {
+        let (mut h, _) = Harness::connected();
+        let set = thinking_start(&mut h);
+        h.reply(set, reply.clone());
+        let (_, body) = h.call(CallName::Input);
+        assert_eq!(body["text"], "hi", "{reply:?}");
+    }
+}
+
+#[test]
+fn a_held_input_waits_for_the_level_across_a_reconnect() {
+    let (mut h, c) = Harness::connected();
+    let set = thinking_start(&mut h);
+    let reconnect = |h: &mut Harness| {
+        h.secs(1.0);
+        let inbox = h
+            .opens()
+            .into_iter()
+            .find(|(_, r)| r.call == CallName::Inbox)
+            .expect("inbox reopened")
+            .0;
+        h.frame(inbox, &fixture()["streams"]["inbox"]["first"]);
+        inbox
+    };
+    h.opens();
+    h.cut(c.inbox);
+    for id in c.timelines.values() {
+        h.cut(*id);
+    }
+    let inbox = reconnect(&mut h);
+    h.no_calls(CallName::Input);
+    h.cut(inbox);
+    h.done(set, &json!({}));
+    h.no_calls(CallName::Input);
+    reconnect(&mut h);
+    h.call(CallName::Input);
 }
 
 fn image_start(text: &str) -> Write {

@@ -195,7 +195,7 @@ pub(super) fn view(t: Theme, a: &App) -> El {
                         .child(text("workflow").font(t.ty.ui_small).color(t.c.fg.alt));
                 }
                 Some(StartWith::Model(m)) if block != Blocker::NoModels => {
-                    let model = m.rsplit('/').next().unwrap_or(m);
+                    let model = m.model.rsplit('/').next().unwrap_or(&m.model);
                     name.push_str(&format!("bare agent, {model}"));
                     workflow = workflow
                         .child(text("bare agent ·").font(t.ty.ui_small).color(t.c.fg.alt))

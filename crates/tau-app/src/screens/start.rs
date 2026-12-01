@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use tau_client::outbox::{StartWith, WriteCall, WriteState};
-use tau_client::wire::{CallName, RefusalCode};
+use tau_client::wire::{CallName, ModelChoice, RefusalCode, ThinkingLevel};
 use tau_client::{ConvRef, LinkEvent, PngSnapshot, Write, WriteId};
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -507,11 +507,12 @@ fn default_with(a: &App, p: &str) -> Option<StartWith> {
     if workflows.len() == 1 {
         Some(StartWith::Workflow(workflows[0].name.clone()))
     } else {
-        server
-            .models
-            .value()?
-            .first()
-            .map(|m| StartWith::Model(m.model.clone()))
+        server.models.value()?.first().map(|m| {
+            StartWith::Model(ModelChoice {
+                model: m.model.clone(),
+                thinking: ThinkingLevel::Off,
+            })
+        })
     }
 }
 pub(crate) fn set_project(a: &mut App, p: String) {
@@ -543,7 +544,9 @@ pub(crate) fn blocker(a: &App) -> Blocker {
             }
             Some(StartWith::Model(model))
                 if let Some(models) = a.link.server().models.value()
-                    && !models.iter().any(|m| m.model == *model && m.image_input) =>
+                    && !models
+                        .iter()
+                        .any(|m| m.model == model.model && m.image_input) =>
             {
                 return Blocker::ImageUnsupported(
                     "This server does not advertise image input for the selected model.",

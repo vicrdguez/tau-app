@@ -3,7 +3,9 @@
 use crate::clock::{Mono, Wall};
 use crate::ids::{ConvRef, ConversationId, DecisionId, DecisionRef, EntryId, Project, WriteId};
 use crate::image::{PNG_MIME_TYPE, PngSnapshot};
-use crate::wire::{Annotation, DecisionRecord, InputMode, Refusal, ThinkingLevel, Unknown};
+use crate::wire::{
+    Annotation, DecisionRecord, InputMode, ModelChoice, Refusal, ThinkingLevel, Unknown,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -47,7 +49,8 @@ pub enum Write {
         choice: String,
         annotations: Vec<Annotation>,
     },
-    /// The start page's `⌘⏎`: `create`, then, only on its result, `input` (`client.md` §2.4).
+    /// The start page's `⌘⏎`: `create`, then, only on its result, `setModel` when the bare agent thinks, and
+    /// `input` (`client.md` §2.4).
     Start {
         project: Project,
         with: StartWith,
@@ -56,7 +59,7 @@ pub enum Write {
     /// Start a bare conversation with a PNG and optional caption.
     StartImage {
         project: Project,
-        model: String,
+        model: ModelChoice,
         text: String,
         image: PngSnapshot,
     },
@@ -67,8 +70,8 @@ pub enum Write {
 #[serde(rename_all = "camelCase")]
 pub enum StartWith {
     Workflow(String),
-    /// The bare agent on this model.
-    Model(String),
+    /// The bare agent on this model, at this thinking level.
+    Model(ModelChoice),
 }
 
 /// Why a write was not taken. Nothing was sent and nothing entered the outbox.
