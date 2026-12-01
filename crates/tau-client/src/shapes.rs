@@ -4,6 +4,7 @@
 
 use crate::ids::{ConversationId, EntryId, TaskId};
 use crate::wire::{ExtensionInfo, OptionsItem};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 
 /// One entry, parsed once: entries never change.
@@ -52,7 +53,11 @@ pub enum EntryBody {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     Text(String),
-    Image { mime_type: String },
+    Image {
+        mime_type: String,
+        /// Absent when the server sent no decodable image data.
+        bytes: Option<Vec<u8>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -277,6 +282,10 @@ fn contents(message: &Value) -> Vec<Content> {
                 "text" => Some(Content::Text(text_of(b, "text"))),
                 "image" => Some(Content::Image {
                     mime_type: text_of(b, "mimeType"),
+                    bytes: b["data"]
+                        .as_str()
+                        .and_then(|data| STANDARD.decode(data).ok())
+                        .filter(|bytes| !bytes.is_empty()),
                 }),
                 _ => None,
             })

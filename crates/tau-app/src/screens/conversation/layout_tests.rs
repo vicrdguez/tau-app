@@ -26,6 +26,50 @@ use tau_client::{EntryId, Fixture, Link};
 use crate::app::{App, Stage, scenes, testing};
 use crate::open::Item as OpenItem;
 
+#[test]
+fn a_fresh_device_draws_the_screenshot_received_in_the_transcript() {
+    let mut fixture = Fixture::design().value().clone();
+    let user = &mut fixture["streams"]["open notes-cli #4"]["first"]["ops"][0][1]["entries"][0];
+    let id = user["id"].as_u64().unwrap();
+    user["model"][0]["content"] = serde_json::json!([
+        {"type":"text","text":"A screenshot from another device"},
+        {"type":"image","mimeType":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGP4z8AARww4OQD1MQv1NXv7ggAAAABJRU5ErkJggg=="},
+        {"type":"image","mimeType":"image/png","data":"bad"}
+    ]);
+    let mut a = App::default();
+    a.link = Link::fixture(Fixture::parse(&fixture.to_string()).unwrap());
+    scenes::on_fixture(
+        &mut a,
+        Stage::Item(OpenItem::Conversation {
+            project: "notes-cli".into(),
+            id: 4,
+        }),
+    );
+    let mut rt = testing::window(a);
+    let key = format!("conv-image-{id}-1");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        rt.frame(0.02);
+        if let Some(image) = testing::spoken(&rt)
+            .into_iter()
+            .find(|e| e.key == key && e.role == "image")
+        {
+            assert_eq!(image.name, "Screenshot, 4 × 3 pixels");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the received screenshot never decoded"
+        );
+        std::thread::yield_now();
+    }
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Screenshot unavailable"))
+    );
+}
+
 /// The speaker marks' gutter, left of the box edge.
 const GUTTER: f32 = 24.0;
 /// How far every box reaches past the text column on each side.

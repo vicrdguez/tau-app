@@ -108,6 +108,7 @@ in
           pkgs.gnugrep
           pkgs.gnused
           pkgs.python3
+          pkgs.imagemagick
         ]
       }:$PATH
       cargo build -p tau-app --quiet
@@ -126,6 +127,7 @@ in
       eval "$server_env"
       code=$(HOME="$state" "$TAU_BIN" device pair ui | sed -n 's/^Pairing code: //p')
       export TAU_CLIENT_DIR="$state/client" TAU_TOKEN_DIR="$state/tokens"
+      export TAU_BIN
       python tools/e2e/ui.py "$PWD/target/debug/tau-app" "$TAU_URL" "$code" "$state"
     '';
     dev = ''exec cargo run -p tau-app -- "$@"'';

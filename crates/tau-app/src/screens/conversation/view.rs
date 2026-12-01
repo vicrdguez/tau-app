@@ -20,7 +20,7 @@ use crate::assets::carbon;
 use crate::content::{line, markdown};
 use crate::copy;
 use crate::editor::EditMode;
-use crate::screens::NOTHING_RECEIVED;
+use crate::screens::{NOTHING_RECEIVED, screenshot};
 use crate::theme::{Motion, Theme};
 use crate::time;
 use crate::ui::{Mark, Part as Fact, Scope, chip, facts, glyphs, mark};
@@ -54,6 +54,8 @@ const COUNT: f32 = 44.0;
 /// What every part of the transcript needs to draw.
 struct Draw<'a> {
     t: Theme,
+    app: &'a App,
+    shown: &'a Shown<'a>,
     /// Where the keys are, for whether a printed key is lit.
     scope: Scope,
     cursor: Option<&'a Stop>,
@@ -118,6 +120,8 @@ pub fn page(t: Theme, app: &App) -> El {
         .unwrap_or_default();
     let cx = Draw {
         t,
+        app,
+        shown: &s,
         scope: app.scope(),
         cursor: cursor.as_ref(),
         keys: keys && !composing,
@@ -567,14 +571,26 @@ fn input(cx: &Draw, head: EntryId, at: Option<i64>, body: &[Body]) -> El {
                 );
                 prev = Some(&tx.source);
             }
-            Body::Image(mime) => {
-                c = c.child(
-                    text(format!("image · {mime}"))
-                        .font(t.ty.ui_small)
-                        .color(t.c.fg.muted)
-                        .mx(INSIDE)
-                        .mt(AFTER_BLOCK),
-                )
+            Body::Image(part) => {
+                let image =
+                    cx.app
+                        .screens
+                        .conversation
+                        .thumbnail(&cx.app.images, cx.shown, head, *part);
+                let thumb = image.as_ref().map_or_else(
+                    || screenshot::unavailable(t),
+                    |image| {
+                        screenshot::thumbnail(
+                            t,
+                            image,
+                            &format!("conv-image-{head}-{part}"),
+                            240.0,
+                            160.0,
+                        )
+                    },
+                );
+                c = c.child(thumb.mx(INSIDE).mt(AFTER_BLOCK));
+                prev = None;
             }
         }
     }
@@ -1041,6 +1057,15 @@ fn composer(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El 
                 .color(t.c.fg.default)
                 .on_edit(composer_edit)
                 .on_input_key(input::on_field_key)
+                .on_input_paste(|app: &mut App, content, _| {
+                    if content.image().is_none() {
+                        return false;
+                    }
+                    app.say(
+                        "Screenshots can only be attached when starting a new bare conversation.",
+                    );
+                    content.text().is_empty()
+                })
                 .label("Composer")
                 .key("composer")
                 .w_full()

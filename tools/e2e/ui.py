@@ -1,6 +1,8 @@
-"""Drive the real app through Rune input scripts, then assert its rendered tree."""
+"""Drive the desktop against a temporary server and check its rendered text and pixels."""
 
+import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -20,15 +22,24 @@ def typing(t, text):
     return {"t": t, "type": "type", "text": text, "every": 0.001}
 
 
-def run(name, events, at, expected):
+def check_picture(name):
+    pixels = subprocess.check_output([
+        "magick", str(out / f"e2e-ui-{name}.png"), "-depth", "8", "rgb:-",
+    ])
+    for color in (b"\xff\x00\xff", b"\x00\xff\x00"):
+        if color * 8 not in pixels:
+            raise SystemExit(f"{name}: capture does not contain both halves of the pasted image")
+
+
+def run(name, events, at, expected, *, picture=False, env=None):
     script = state / f"{name}.json"
-    script.write_text(json.dumps(events))
+    script.write_text(json.dumps([{"t": 0, "focus": True}, *events]))
     tree = out / f"e2e-ui-{name}.json"
     subprocess.run(
         [binary, "--live", "--realtime", "--script", str(script),
          "--snap", str(out / f"e2e-ui-{name}.png"), "--tree", str(tree),
          "--at", str(at), "--size", "1512x982", "--scale", "1"],
-        check=True, timeout=at + 45,
+        check=True, timeout=at + 45, env=env,
     )
     data = json.loads(tree.read_text())
     texts = []
@@ -47,6 +58,8 @@ def run(name, events, at, expected):
     for text in expected:
         if not any(text in actual for actual in texts):
             raise SystemExit(f"{name}: tree does not show {text!r}; inspect {tree}")
+    if picture:
+        check_picture(name)
     print(f"e2e-ui {name}: passed", flush=True)
 
 
@@ -67,3 +80,26 @@ run("conversation", [
     key(4, "w", alt=True), typing(4.2, "Faux echo"), key(4.4, "Enter"),
     typing(4.6, message), key(4.8, "Enter", cmd=True),
 ], 10, [f"echo: {message}", "agent", "ui-proof"])
+
+png = state / "clipboard.png"
+subprocess.run(["magick", "-size", "96x48", "xc:#ff00ff", "-fill", "#00ff00",
+                "-draw", "rectangle 48,0 95,47", f"PNG24:{png}"], check=True)
+digest = hashlib.sha256(png.read_bytes()).hexdigest()[:16]
+
+run("image-draft", [typing(1, "Compare these colors"), {"t": 1.5, "paste": {"png": str(png)}}],
+    3, ["Compare these colors"], picture=True)
+png.unlink()
+reply = f"image digest {digest}"
+run("image-sent", [key(1, "Enter", cmd=True)], 6, [reply, "agent"], picture=True)
+
+pair = subprocess.check_output([os.environ["TAU_BIN"], "device", "pair", "reader"],
+                               env={**os.environ, "HOME": str(state)}, text=True)
+reader_code = next(line.removeprefix("Pairing code: ") for line in pair.splitlines()
+                   if line.startswith("Pairing code: "))
+reader = {**os.environ, "TAU_CLIENT_DIR": str(state / "reader"),
+          "TAU_TOKEN_DIR": str(state / "reader-tokens")}
+run("image-reopened", [
+    key(0.2, "a", cmd=True), typing(0.3, url), key(0.4, "Tab"),
+    typing(0.5, reader_code), key(0.6, "Enter"),
+    key(3, "Escape"), typing(3.2, " oc"), key(4.2, "Enter"),
+], 7, [reply, "agent"], env=reader, picture=True)

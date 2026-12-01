@@ -11,6 +11,7 @@
 //   "some text"                              -> a text answer
 //   {"tool": "record_forecast", "arguments": {...}}  -> a tool call (stopReason toolUse)
 // An empty or missing file falls back to echo.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -35,16 +36,19 @@ const nextStep = () => {
 	return steps[0];
 };
 
-const lastUserText = (context) => {
-	const user = [...context.messages].reverse().find((m) => m.role === "user");
-	if (user === undefined) return "";
-	return typeof user.content === "string"
-		? user.content
-		: user.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+const echo = (context) => {
+	const content = context.messages.findLast((m) => m.role === "user")?.content ?? "";
+	if (typeof content === "string") return `echo: ${content}`;
+	const image = content.find((block) => block.type === "image");
+	if (image) {
+		const digest = createHash("sha256").update(Buffer.from(image.data, "base64")).digest("hex");
+		return `image digest ${digest.slice(0, 16)}`;
+	}
+	return `echo: ${content.filter((c) => c.type === "text").map((c) => c.text).join("")}`;
 };
 const answer = (context) => {
 	const step = nextStep();
-	if (step === undefined) return fauxAssistantMessage(`echo: ${lastUserText(context)}`);
+	if (step === undefined) return fauxAssistantMessage(echo(context));
 	if (typeof step === "string") return fauxAssistantMessage(step);
 	return fauxAssistantMessage([fauxToolCall(step.tool, step.arguments ?? {})], {
 		stopReason: "toolUse",

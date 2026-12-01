@@ -27,7 +27,9 @@ pub(super) const BLOCK: &str = "start-block";
 
 pub(super) fn view(t: Theme, a: &App) -> El {
     let s = &a.screens.start;
-    let active = a.focus == Focus::Stage && a.floats.is_empty() && s.pending.is_none();
+    let stage_keys = a.focus == Focus::Stage && a.floats.is_empty();
+    let active = stage_keys && !s.frozen();
+    let retry = super::retryable_image(a);
     let insert = active && super::editor_mode(&s.editor) == crate::keys::Mode::Insert;
     let block = blocker(a);
     let mut edit = s.editor.edit.clone();
@@ -39,6 +41,7 @@ pub(super) fn view(t: Theme, a: &App) -> El {
         .placeholder("What do you want to work on?", t.c.fg.muted)
         .on_edit(|a: &mut App| &mut a.screens.start.editor.edit)
         .on_input_key(crate::app::input::on_field_key)
+        .on_input_paste(super::paste)
         .label("What do you want to work on?")
         .key("start-composer")
         .w_full()
@@ -53,15 +56,29 @@ pub(super) fn view(t: Theme, a: &App) -> El {
             mode: crate::keys::Mode::Readback,
         }
     };
-    let footer = if s.pending.is_some() {
-        text("starting…").font(t.ty.ui_small).color(t.c.fg.alt)
+    let footer = if s.frozen() && !retry {
+        let words = if s.pending.is_some() {
+            "starting…"
+        } else {
+            "sending screenshot…"
+        };
+        text(words).font(t.ty.ui_small).color(t.c.fg.alt)
     } else if !a.floats.is_empty() {
         rune::el().h(16.0)
     } else {
-        let word = match block {
-            Blocker::Options(_) => "set its options",
-            Blocker::NoProjects => "bind a project",
-            _ => "start",
+        let word = if retry {
+            "retry screenshot"
+        } else {
+            match block {
+                Blocker::Options(_) => "set its options",
+                Blocker::NoProjects => "bind a project",
+                _ => "start",
+            }
+        };
+        let scope = if retry && stage_keys {
+            a.scope()
+        } else {
+            scope
         };
         let hint = row()
             .center_y()
@@ -78,7 +95,7 @@ pub(super) fn view(t: Theme, a: &App) -> El {
         }
         r
     };
-    let composer = col()
+    let mut composer = col()
         .w_full()
         .min_h(112.0)
         .px(15.0)
@@ -95,8 +112,39 @@ pub(super) fn view(t: Theme, a: &App) -> El {
             },
         )
         .radius(t.l.radius.surface)
-        .child(input)
-        .child(row().child(rune::spacer()).child(footer));
+        .child(input);
+    if let Some(draft) = &s.image {
+        let image = draft.preview(&a.images);
+        let preview =
+            super::super::screenshot::thumbnail(t, image, "start-image-preview", 144.0, 96.0);
+        let remove = ui::control(
+            text("Remove")
+                .font(t.ty.ui_small)
+                .color(if super::removable_image(a) {
+                    t.c.fg.default
+                } else {
+                    t.c.fg.muted
+                })
+                .px(8.0)
+                .h(24.0),
+            "Remove screenshot".into(),
+            super::removable_image(a),
+            super::remove_image,
+        )
+        .key("start-image-remove");
+        composer = composer.child(row().gap(8.0).center_y().child(preview).child(remove));
+        if let Blocker::ImageUnsupported(words) = block
+            && s.submitted_image.is_none()
+        {
+            composer = composer.child(
+                text(words)
+                    .wrap()
+                    .font(t.ty.ui_small)
+                    .color(t.c.text.failed),
+            );
+        }
+    }
+    let composer = composer.child(row().child(rune::spacer()).child(footer));
     let part = || row().center_y().gap(8.0);
     let project = |name: &str, body: El| {
         control(

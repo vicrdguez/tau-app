@@ -342,6 +342,8 @@ pub struct ExtensionInfo {
 pub struct ModelInfo {
     pub model: String,
     pub name: String,
+    #[serde(rename = "imageInput", default)]
+    pub image_input: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

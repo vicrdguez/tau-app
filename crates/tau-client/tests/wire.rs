@@ -1,8 +1,38 @@
 mod common;
 
-use common::fixture;
+use common::{PNG_BASE64, PNG_BYTES, fixture};
 use serde_json::json;
-use tau_client::wire::{Outcome, Paired, ProjectView, RefusalCode, Token, Unknown, parse_reply};
+use tau_client::PngSnapshot;
+use tau_client::wire::{
+    ModelInfo, Outcome, Paired, ProjectView, RefusalCode, Token, Unknown, parse_reply,
+};
+
+#[test]
+fn png_snapshot_owns_the_pixels_and_uses_padded_standard_base64() {
+    let mut clipboard = PNG_BYTES.to_vec();
+    let image = PngSnapshot::from_bytes(&clipboard).unwrap();
+    clipboard.fill(0);
+    assert_eq!(image.bytes(), PNG_BYTES);
+    let serialized = serde_json::to_value(&image).unwrap();
+    assert_eq!(serialized, PNG_BASE64);
+    let restored: PngSnapshot = serde_json::from_value(serialized).unwrap();
+    assert_eq!(restored.bytes(), PNG_BYTES);
+    assert!(PngSnapshot::from_bytes(b"not a PNG").is_none());
+    for invalid in ["!", "AAAA"] {
+        assert!(serde_json::from_value::<PngSnapshot>(json!(invalid)).is_err());
+    }
+}
+
+#[test]
+fn only_advertised_models_support_image_input() {
+    let legacy: ModelInfo = serde_json::from_value(json!({"model":"text", "name":"Text"})).unwrap();
+    let vision: ModelInfo =
+        serde_json::from_value(json!({"model":"vision", "name":"Vision", "imageInput":true}))
+            .unwrap();
+    assert!(!legacy.image_input);
+    assert!(vision.image_input);
+    assert_eq!(serde_json::to_value(&vision).unwrap()["imageInput"], true);
+}
 
 fn body(v: &serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(v).unwrap()

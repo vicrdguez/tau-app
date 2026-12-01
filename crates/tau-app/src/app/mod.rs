@@ -79,6 +79,7 @@ pub struct App {
     /// The link to the server. Screens may read its model (`server()`, `outbox()`); the frame
     /// and `ui` never see it.
     pub link: Link,
+    pub(crate) images: rune::ImageCache,
     /// Pump the link in `poll`. Tests and scenes freeze it at the state they set up.
     pub live: bool,
     /// What the frame shows of the server, refreshed from the link in `poll`.
@@ -132,6 +133,7 @@ impl App {
             messages: Vec::new(),
             history: Vec::new(),
             link,
+            images: rune::ImageCache::new(std::sync::Arc::new(|| {})),
             live: true,
             server: ServerView::default(),
             hidden: Hidden::default(),

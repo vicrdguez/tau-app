@@ -6,6 +6,7 @@ pub mod engine;
 pub mod fixture;
 pub mod http;
 pub mod ids;
+mod image;
 pub mod link;
 pub mod model;
 pub mod ops;
@@ -25,6 +26,7 @@ pub use ids::{
     ConvRef, ConversationId, DecisionId, DecisionRef, Device, EntryId, Project, Subject, TaskId,
     WriteId,
 };
+pub use image::PngSnapshot;
 pub use link::{Link, LinkConfig};
 pub use model::{Known, Label, MetricRead, Server};
 pub use outbox::{NotSent, Outbox, OutboxEntry, StartWith, Write, WriteCall, WriteState};

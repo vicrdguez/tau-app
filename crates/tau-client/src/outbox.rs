@@ -2,6 +2,7 @@
 
 use crate::clock::{Mono, Wall};
 use crate::ids::{ConvRef, ConversationId, DecisionId, DecisionRef, EntryId, Project, WriteId};
+use crate::image::{PNG_MIME_TYPE, PngSnapshot};
 use crate::wire::{Annotation, DecisionRecord, InputMode, Refusal, ThinkingLevel, Unknown};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -52,6 +53,13 @@ pub enum Write {
         with: StartWith,
         text: String,
     },
+    /// Start a bare conversation with a PNG and optional caption.
+    StartImage {
+        project: Project,
+        model: String,
+        text: String,
+        image: PngSnapshot,
+    },
 }
 
 /// What a new conversation starts with.
@@ -70,6 +78,8 @@ pub enum NotSent {
     Empty,
     /// Over 1 MiB: `Over 1 MiB · nothing was sent`.
     TooLarge,
+    /// The selected model did not advertise image input on this server.
+    ImageUnsupported,
     /// No stream is connected; only an input waits for the server.
     Offline,
     /// A `create` from the start page is in flight: one press makes at most one `create`.
@@ -166,6 +176,9 @@ pub struct OutboxEntry {
     pub restored: bool,
     /// Made by the start page (`create` and its `input`).
     pub from_start: bool,
+    /// Stored separately so the image input never goes in the `create` request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_image_input: Option<Value>,
     #[serde(skip)]
     pub(crate) created_mono: Option<Mono>,
 }
@@ -243,9 +256,22 @@ impl OutboxEntry {
         })
     }
 
-    /// The text of an `input`.
+    fn input_body(&self) -> &Value {
+        self.pending_image_input.as_ref().unwrap_or(&self.body)
+    }
+
+    /// The input's text, including the caption retained while creating an image chat.
     pub fn text(&self) -> Option<&str> {
-        self.body.get("text").and_then(Value::as_str)
+        self.input_body().get("text").and_then(Value::as_str)
+    }
+
+    /// The input's image, including the draft retained on an unsuccessful image create.
+    pub fn image(&self) -> Option<PngSnapshot> {
+        let image = self.input_body().get("image")?;
+        if image.get("mimeType")?.as_str()? != PNG_MIME_TYPE {
+            return None;
+        }
+        PngSnapshot::try_from(image.get("data")?.as_str()?.to_owned()).ok()
     }
 
     pub fn mode(&self) -> InputMode {
@@ -271,6 +297,12 @@ impl OutboxEntry {
 
     /// `␣rt` may send it again now.
     pub fn can_retry(&self) -> bool {
+        if self.call == WriteCall::Input
+            && self.from_start
+            && matches!(self.state, WriteState::Refused(_))
+        {
+            return self.body.get("image").is_some();
+        }
         let unsettled = matches!(
             self.state,
             WriteState::Waiting { .. } | WriteState::Unknown { .. }

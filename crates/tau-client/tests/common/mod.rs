@@ -20,6 +20,9 @@ pub fn fixture() -> &'static Value {
     })
 }
 
+pub const PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQ0bD5DwACRAF4aig0hQAAAABJRU5ErkJggg==";
+pub const PNG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0dIDAT\x78\x9c\x63\x10\xd1\xb0\xf9\x0f\x00\x02\x44\x01\x78\x6a\x28\x34\x85\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+
 pub const URL: &str = "https://tau.tail4e2f.ts.net";
 pub const PROJECTS: [&str; 3] = ["forecasts", "notes-cli", "render-core"];
 

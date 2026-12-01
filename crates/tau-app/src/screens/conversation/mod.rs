@@ -345,6 +345,7 @@ pub fn caption(state: &ConversationState, model: &str) -> (&'static str, String)
 fn not_sent(e: &NotSent) -> String {
     match e {
         NotSent::TooLarge => "Over 1 MiB · nothing was sent",
+        NotSent::ImageUnsupported => "the model does not support screenshots · nothing was sent",
         NotSent::Offline => "offline · nothing was sent",
         NotSent::Refused => "the server refused this device · writes wait until it accepts one",
         NotSent::Revoked => "this device was revoked · nothing was sent",
