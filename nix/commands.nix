@@ -14,6 +14,7 @@ let
     {
       packages = [
         toolchain
+        pkgs.git
         pkgs.nixfmt
       ];
       inherit buildInputs;
