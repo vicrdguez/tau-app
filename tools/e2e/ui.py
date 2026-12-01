@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from attachment_journeys import followup
+from attachment_journeys import folder, followup, review
 
 binary, url, code, state = sys.argv[1:]
 state = Path(state)
@@ -107,3 +107,5 @@ run("image-reopened", [
 ], 7, [reply, "agent"], env=reader, picture=True)
 
 followup(url, state, run, key, typing)
+folder(url, state, run, key, typing)
+review(url, state, run, key, typing, reader)

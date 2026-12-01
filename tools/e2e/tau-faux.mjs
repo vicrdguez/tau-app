@@ -50,6 +50,12 @@ const answer = (context) => {
 	const step = nextStep();
 	if (step === undefined) return fauxAssistantMessage(echo(context));
 	if (typeof step === "string") return fauxAssistantMessage(step);
+	if (step.expectImage) {
+		const content = context.messages.findLast((m) => m.role === "user")?.content;
+		const matches = Array.isArray(content) && content.some((block) => block.type === "image"
+			&& createHash("sha256").update(Buffer.from(block.data, "base64")).digest("hex") === step.expectImage);
+		if (!matches) return fauxAssistantMessage("The test model did not receive the expected review image.");
+	}
 	return fauxAssistantMessage([fauxToolCall(step.tool, step.arguments ?? {})], {
 		stopReason: "toolUse",
 	});
