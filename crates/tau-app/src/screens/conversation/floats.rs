@@ -40,16 +40,6 @@ pub struct Row {
     pub current: bool,
 }
 
-const LEVELS: [(ThinkingLevel, &str); 7] = [
-    (ThinkingLevel::Off, "off"),
-    (ThinkingLevel::Minimal, "minimal"),
-    (ThinkingLevel::Low, "low"),
-    (ThinkingLevel::Medium, "medium"),
-    (ThinkingLevel::High, "high"),
-    (ThinkingLevel::Xhigh, "xhigh"),
-    (ThinkingLevel::Max, "max"),
-];
-
 impl Picker {
     pub fn open(app: &mut App, pick: Pick) {
         let Some(s) = shown(app) else { return };
@@ -118,13 +108,13 @@ impl Picker {
                     current: model.as_deref() == Some(m.model.as_str()),
                 })
                 .collect(),
-            Pick::Thinking => LEVELS
-                .iter()
-                .map(|(_, word)| Row {
-                    label: word.to_string(),
-                    value: word.to_string(),
+            Pick::Thinking => ThinkingLevel::ALL
+                .into_iter()
+                .map(|l| Row {
+                    label: l.word().into(),
+                    value: l.word().into(),
                     detail: None,
-                    current: level.as_deref() == Some(word),
+                    current: level.as_deref() == Some(l.word()),
                 })
                 .collect(),
         }
@@ -247,10 +237,9 @@ pub fn picker_keys(app: &mut App, inv: &Invocation, _: &mut Tx) {
             Write::SetModel {
                 conv,
                 model,
-                thinking: LEVELS
-                    .iter()
-                    .find(|(_, w)| *w == row.value)
-                    .map(|(l, _)| *l),
+                thinking: ThinkingLevel::ALL
+                    .into_iter()
+                    .find(|l| l.word() == row.value),
             }
         }
     };

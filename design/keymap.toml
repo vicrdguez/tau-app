@@ -628,8 +628,8 @@ desc = "start the conversation"
 tier = "write"
 kind = "command"
 ctx = ["start"]
-wire = ["create", "input"]
-note = "Sends create for the drawn project and workflow (or model), then input with the text; the page becomes that conversation. Empty or white-space text: nothing. Over 1 MiB: nothing is sent. Off, with the text read-only, from the press until create replies or times out; auto-repeat never fires it. A workflow whose options have errors opens them instead and keeps the text. A lost create reply is never resent (client.md §2.4)."
+wire = ["create", "setModel", "input"]
+note = "Sends create for the drawn project and workflow (or model), then, for a bare agent thinking above off, setModel with its level, then input with the text once setModel has any reply; the page becomes that conversation. Empty or white-space text: nothing. Over 1 MiB: nothing is sent. Off, with the text read-only, from the press until create replies or times out; auto-repeat never fires it. A workflow whose options have errors opens them instead and keeps the text. A lost create reply is never resent (client.md §2.4)."
 keys = [{ mode = "n", ctx = "start", seq = "<D-CR>", tui_alt = "<CR>" },
         { mode = "i", ctx = "start", seq = "<D-CR>", tui_alt = "<C-CR>" }]
 
@@ -651,7 +651,7 @@ desc = "start page: workflow or model"
 tier = "local"
 kind = "command"
 ctx = ["start"]
-note = "One flat list: the project's workflows, then one bare-agent row per model. In Normal and in Insert, like start.project. Off while create is in flight."
+note = "One flat list: the project's workflows, then one bare-agent row per model. A model row keeps the bare agent's thinking level (else off) and opens the thinking picker; Esc there keeps the model. In Normal and in Insert, like start.project. Off while create is in flight."
 keys = [{ mode = "n", ctx = "start", seq = "<M-w>", tui = "kitty", tui_alt = "<leader>pw" },
         { mode = "i", ctx = "start", seq = "<M-w>", tui = "kitty", tui_alt = "<leader>pw" }]
 
@@ -955,7 +955,7 @@ desc = "edit option field"
 tier = "local"
 kind = "command"
 ctx = ["project"]
-note = "model: the model picker; enum: the choice picker; string and number: an inline editor; secret: a masked editor, never prefilled; boolean: toggles."
+note = "model: the model picker, then the thinking picker; the model is drafted at the value's level at once, and a level drafts model:level; enum: the choice picker; string and number: an inline editor; secret: a masked editor, never prefilled; boolean: toggles."
 keys = [{ mode = "n", ctx = "project", seq = "i" }]
 
 [[command]]

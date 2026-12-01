@@ -565,6 +565,78 @@ pub enum ThinkingLevel {
     Max,
 }
 
+impl ThinkingLevel {
+    pub const ALL: [ThinkingLevel; 7] = [
+        ThinkingLevel::Off,
+        ThinkingLevel::Minimal,
+        ThinkingLevel::Low,
+        ThinkingLevel::Medium,
+        ThinkingLevel::High,
+        ThinkingLevel::Xhigh,
+        ThinkingLevel::Max,
+    ];
+
+    /// The wire word.
+    pub fn word(self) -> &'static str {
+        match self {
+            ThinkingLevel::Off => "off",
+            ThinkingLevel::Minimal => "minimal",
+            ThinkingLevel::Low => "low",
+            ThinkingLevel::Medium => "medium",
+            ThinkingLevel::High => "high",
+            ThinkingLevel::Xhigh => "xhigh",
+            ThinkingLevel::Max => "max",
+        }
+    }
+}
+
+/// A model and its thinking level, as an option of `format: "model"` holds them: `provider/modelId`, or
+/// `provider/modelId:level` (`model-choice.ts`). The text after the last colon is the level when it is one of
+/// the seven words; otherwise the whole text is the model and it thinks `off`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub struct ModelChoice {
+    pub model: String,
+    pub thinking: ThinkingLevel,
+}
+
+impl From<&str> for ModelChoice {
+    fn from(text: &str) -> Self {
+        let level = text.rsplit_once(':').and_then(|(model, word)| {
+            ThinkingLevel::ALL
+                .into_iter()
+                .find(|l| l.word() == word)
+                .map(|l| (model, l))
+        });
+        let (model, thinking) = level.unwrap_or((text, ThinkingLevel::Off));
+        ModelChoice {
+            model: model.to_owned(),
+            thinking,
+        }
+    }
+}
+
+impl From<String> for ModelChoice {
+    fn from(text: String) -> Self {
+        ModelChoice::from(text.as_str())
+    }
+}
+
+impl From<ModelChoice> for String {
+    fn from(choice: ModelChoice) -> Self {
+        choice.to_string()
+    }
+}
+
+impl fmt::Display for ModelChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.thinking {
+            ThinkingLevel::Off => f.write_str(&self.model),
+            level => write!(f, "{}:{}", self.model, level.word()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Order {

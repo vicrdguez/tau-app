@@ -85,6 +85,70 @@ fn model_field_refresh_makes_the_new_model_available_without_saving_options() {
     assert!(a.link.outbox().entries().is_empty());
 }
 
+fn designer() -> FieldKey {
+    FieldKey {
+        key: "designer".into(),
+        ..base_id()
+    }
+}
+
+fn picker(a: &mut App) -> Option<(String, Option<String>)> {
+    crate::screens::top_float::<crate::floats::project_picker::Picker>(a)
+        .map(|p| (p.title.clone(), p.selected.clone()))
+}
+
+#[test]
+fn a_model_field_drafts_the_model_then_its_thinking_level() {
+    let mut a = ready();
+    field(&mut a, "w1", "designer");
+    run(&mut a, "field.edit");
+    a.float_edit().replace_text("son");
+    keys(&mut a, "<CR>");
+    assert_eq!(
+        a.screens.project.drafts.get(&designer()),
+        Some(&json!("anthropic/claude-sonnet-4-5"))
+    );
+    assert_eq!(
+        picker(&mut a),
+        Some(("Thinking".into(), Some("off".into())))
+    );
+    a.float_edit().replace_text("high");
+    keys(&mut a, "<CR>");
+    assert_eq!(
+        a.screens.project.drafts.get(&designer()),
+        Some(&json!("anthropic/claude-sonnet-4-5:high"))
+    );
+    assert!(a.floats.is_empty());
+    assert!(a.link.outbox().entries().is_empty());
+}
+
+#[test]
+fn a_model_value_with_a_level_keeps_it_through_a_new_model_and_esc() {
+    let mut a = ready();
+    a.screens
+        .project
+        .drafts
+        .insert(designer(), json!("anthropic/claude-opus-4-5:high"));
+    field(&mut a, "w1", "designer");
+    run(&mut a, "field.edit");
+    assert_eq!(
+        picker(&mut a),
+        Some(("Model".into(), Some("anthropic/claude-opus-4-5".into())))
+    );
+    a.float_edit().replace_text("haiku");
+    keys(&mut a, "<CR>");
+    assert_eq!(
+        picker(&mut a),
+        Some(("Thinking".into(), Some("high".into())))
+    );
+    keys(&mut a, "<Esc>");
+    assert!(a.floats.is_empty());
+    assert_eq!(
+        a.screens.project.drafts.get(&designer()),
+        Some(&json!("anthropic/claude-haiku-4-5:high"))
+    );
+}
+
 #[test]
 fn edits_and_resets_are_drafts_and_save_groups_by_extension() {
     let mut a = ready();
@@ -488,6 +552,23 @@ fn drawn(rt: &rune::Runtime<App>, words: &str) -> usize {
         .into_iter()
         .filter(|e| e.text.as_deref() == Some(words))
         .count()
+}
+
+#[test]
+fn a_model_row_names_its_model_and_how_it_thinks() {
+    let (mut rt, _) = project_window();
+    rt.update(|a, _| {
+        a.screens
+            .project
+            .drafts
+            .insert(designer(), json!("anthropic/claude-opus-4-5:high"));
+    });
+    frames(&mut rt);
+    assert!(
+        texts_in(&rt, "option-w1-designer")
+            .contains(&"Claude Opus 4.5 · thinking high".to_string())
+    );
+    assert!(texts_in(&rt, "option-w1-reviewer").contains(&"GPT-5.1 · thinking off".to_string()));
 }
 
 #[test]
