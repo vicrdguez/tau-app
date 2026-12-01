@@ -271,11 +271,11 @@ A page in the stage, not a float. The app opens on it (D11). Breadcrumb `New con
 **Layout.** Only three things, centred in the stage:
 - the wordmark (`tau-wordmark-on-dark-coral.svg`, `-on-light-coral` in Ember Light), 44 px tall, 36 px above the composer;
 - **the composer**, the container style, 640 px wide and at least 112 px tall, growing to 12 lines and then scrolling; its top edge at 0.325 of the stage's height below the header (296 px at 982). A float takes none of that height: the composer moves only when a float would cover it or the start line (at 800 × 600 the palette does), and then rides the float's edge (§4). Placeholder `What do you want to work on?` in `fg.muted`. In Insert its edge is coral and `⌘⏎ start` sits inside at the bottom right (`hint`); a press on that hint does what `⌘⏎` does, in each of its wordings;
-- **the start line**, 12 px under the composer (`ui.small`): a `folder` icon, the project (sage) and its hint `M-p`, `·`, then the workflow, `w1` (`mono`, `fg`) and `workflow` (`fg.alt`), and its hint `M-w`: `render-core M-p · w1 workflow M-w`. For the bare agent the line names the model: `notes-cli M-p · bare agent · claude-sonnet-4-5 M-w`. The two hints are lit in Insert and in Normal: both keys work in both modes (**Keys**, below). The project part (icon, name, hint) and the workflow part (its words and hint) are each one control: a press runs `start.project` or `start.workflow` as its key does, only while that key is lit, and the text and its caret stay as they were through the picker.
+- **the start line**, 12 px under the composer (`ui.small`): a `folder` icon, the project (sage) and its hint `M-p`, `·`, then the workflow, `w1` (`mono`, `fg`) and `workflow` (`fg.alt`), and its hint `M-w`: `render-core M-p · w1 workflow M-w`. For the bare agent the line names the model, and its thinking level unless it is `off`: `notes-cli M-p · bare agent · claude-sonnet-4-5 · thinking high M-w`. The two hints are lit in Insert and in Normal: both keys work in both modes (**Keys**, below). The project part (icon, name, hint) and the workflow part (its words and hint) are each one control: a press runs `start.project` or `start.workflow` as its key does, only while that key is lit, and the text and its caret stay as they were through the picker.
 
 **What it starts.** A start page with no draft takes:
 - **the project:** the one the current view names (a Project view, a conversation, a decision, or the sidebar item under the cursor when the sidebar has the keys), else the last project used on this device, else the only project. `␣pa` and `␣po` take their project by the same rule. With none of these, the line reads `choose a project M-p`, and `⌘⏎` opens the project picker and keeps the text.
-- **the workflow:** the last one used in that project on this device; else the project's only workflow; else the bare agent, with the model last used for a bare agent in that project, else the first that `models` lists. With no models at all, the line reads `bare agent · no models on the server`, and `⌘⏎` echoes it.
+- **the workflow:** the last one used in that project on this device; else the project's only workflow; else the bare agent, with the model and thinking level last used for a bare agent in that project, else the first that `models` lists, thinking `off`. With no models at all, the line reads `bare agent · no models on the server`, and `⌘⏎` echoes it.
 
 The page keeps its project, workflow and text as one draft on this device until a conversation starts from it; `␣cn` returns to that draft. Opening it from any view that names a project sets that project and keeps the text.
 
@@ -286,13 +286,14 @@ The page keeps its project, workflow and text as one draft on this device until 
 
 **Sending.** `⌘⏎` sends what the drawn line names (keys act on the drawn frame):
 1. Empty or white-space text: nothing happens. Text over 1 MiB: echo `Over 1 MiB · nothing was sent`; nothing is sent.
-2. `create {project, workflow}`, or `create {project, model}` for the bare agent. From the press until `create` replies or times out, the composer's hint reads `starting…`, the text is read-only, and `⌘⏎`, `M-p` and `M-w` are off, with the start line's two controls; auto-repeat never fires `⌘⏎`.
+2. `create {project, workflow}`, or `create {project, model}` for the bare agent, with no thinking level. From the press until `create` replies or times out, the composer's hint reads `starting…`, the text is read-only, and `⌘⏎`, `M-p` and `M-w` are off, with the start line's two controls; auto-repeat never fires `⌘⏎`.
 3. On its `result`, the page becomes that conversation in place: the breadcrumb reads `render-core › #9`, your text moves to the top as the unsent row `sending…`, the composer drops to the column's foot, empty, and `#9` joins the sidebar under its project, current. The mode is Normal, the cursor is on the unsent row, and follow is on. Until the label is known, the title is the first line of the text being sent.
-4. `input {project, conversation, text, requestId}`, with the outbox's rules (`client.md` §2).
+4. For a bare agent thinking above `off`: `setModel {project, conversation, model, thinkingLevel}`. The `input` waits for its reply, done, refused or lost: calls run apart, and the first turn must not start at `off`.
+5. `input {project, conversation, text, requestId}`, with the outbox's rules (`client.md` §2).
 
 If the stage no longer shows the start page when the `result` comes, `#9` joins the sidebar, the `input` is sent, and the stage stays where it is.
 
-The draft clears when `create` succeeds. This device then remembers the project as the last used and the workflow (or the bare agent and its model) as that project's last, and forgets any earlier `create` entry of the start page left in the outbox without a reply.
+The draft clears when `create` succeeds. This device then remembers the project as the last used and the workflow (or the bare agent, its model and thinking level) as that project's last, and forgets any earlier `create` entry of the start page left in the outbox without a reply.
 
 **Failures** (`client.md` §2.4):
 - `create` with no reply: never resent. The page stays, the text stays in the composer, editable again, and a line under the start line reads `? No reply · a conversation may have been created; it would show as empty conversation in render-core`. The outbox holds the entry (`? 1`), with no `␣rt`. `⌘⏎` again tries once more, `create` then `input`; if the first `create` had landed, there are now two conversations.
@@ -301,7 +302,7 @@ The draft clears when `create` succeeds. This device then remembers the project 
 - `input` refused: the text returns to the conversation's composer as a draft, with the refusal's copy above it; the conversation stays, empty, and its title reads `empty conversation`.
 - Offline: `⌘⏎` echoes `offline · start when connected`; nothing is queued, because `create` isn't.
 
-**Calls:** `projects`, `extensions` and `models` when the page opens; `options {project}` when its project is set or changes; then `create`, `input`.
+**Calls:** `projects`, `extensions` and `models` when the page opens; `options {project}` when its project is set or changes; then `create`, `setModel` when the bare agent thinks, `input`.
 
 **Keys:** Insert on open. `⏎` is a new line; `⌘⏎` starts; `M-p` opens the project picker; `M-w` opens the workflow list (Option-p and Option-w can't type `π` and `∑` here). In both modes they are the commands `start.project` (`:project`) and `start.workflow` (`:workflow`). `Esc` or `jk` leaves Insert; in Normal the composer's hint reads `⌘⏎ start · i writes`, and `i a o` return to Insert.
 
@@ -576,7 +577,7 @@ A search that matches nothing reads `No matching rows.`
 
 | Schema | Row shows | `⏎` or `i` |
 |---|---|---|
-| `format: "model"` | `anthropic/claude-opus-4-5` (`mono`) and its name (`Claude Opus 4.5`, `fg.alt`) | model picker (`models`) |
+| `format: "model"` | the value (`mono`), `anthropic/claude-opus-4-5` or with a level `anthropic/claude-opus-4-5:high`, then its name and level (`Claude Opus 4.5 · thinking high`, `fg.alt`; `thinking off` with no level) | model picker (`models`), cursor on the value's model; choosing drafts the model at the value's level and opens the thinking picker there. A level drafts `model:level` (`off` drafts the model alone); `Esc` keeps the model |
 | `format: "secret"` | `set · hidden` (value `true`) or `not set` | a masked editor, never prefilled; saving sends the new value once |
 | `enum` | the value | choice picker |
 | `type: "string"` | the value, or `default main` in `fg.muted` | inline editor |
@@ -715,8 +716,8 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | `:` line | `:` | `Command line` | completions as rows; input with `:`; history on Up/Down | the command's |
 | Find | `␣.`, the sidebar's `Find` | `Find` · `projects, conversations, decisions, events` | rows: the kind's icon as the sidebar draws it (`folder`, `chat`, outline diamond, `time`; 14 px, `fg.muted`), the label (`ui`, cut with `…`), then the project in sage in a 160 px slot at the right, so the projects line up; a project's row is its `folder` and its name in sage. Prefixes `p: c: d: e:` in the input; input `36 results` | held data |
 | Project | `M-p` or `:project` on the start page; `␣pa`, `␣po` when no view names a project and none was used on this device | `Project` · `for the new conversation` (or `to add extensions`, `to set options`) | rows: `folder`, name (sage), its extensions (`w1 · websearch`, or `bare agent only`), workdir (`mono.small` `fg.muted`), `last used` at the right; cursor on the current one; input `3 projects`; hints `⏎ choose · Esc back` | `projects` |
-| Workflow | `M-w` or `:workflow` on the start page | `Workflow` · `for the new conversation in render-core` | one flat list: the project's workflows, each `w1 · workflow`, with no icon, and in rose `needs options: designer, implementer, reviewer` or `options don't fit: reviewer` when its options have errors; then one row per model, `bare agent · Claude Sonnet 4.5`. Typing filters both, so `son ⏎` picks a bare agent on Sonnet. An extension the server lacks is never listed | `extensions`, `options`, `models` |
-| Model, thinking | `␣cm`, `␣ct`, a model field | `Model` · `for #5`; meta `w1 may set the model again when it next sends work here` when the selection names a workflow | rows: `models` with the current one marked `current`; the seven thinking levels | `models`, `setModel` |
+| Workflow | `M-w` or `:workflow` on the start page | `Workflow` · `for the new conversation in render-core` | one flat list: the project's workflows, each `w1 · workflow`, with no icon, and in rose `needs options: designer, implementer, reviewer` or `options don't fit: reviewer` when its options have errors; then one row per model, `bare agent · Claude Sonnet 4.5`. Typing filters both, so `son ⏎` picks a bare agent on Sonnet, at the level the bare agent had (else `off`), and opens the thinking picker; `Esc` there keeps it. An extension the server lacks is never listed | `extensions`, `options`, `models` |
+| Model, thinking | `␣cm`, `␣ct`, a model field; the thinking picker also follows a model chosen in a model field or a bare-agent row of Workflow | `Model` · `for #5` (`for w1 · designer` in a field); `Thinking` · `for #5`, `for w1 · designer` or `for the new conversation in notes-cli`; meta `w1 may set the model again when it next sends work here` when the selection names a workflow | rows: `models` with the current one marked `current`; the seven thinking levels, cursor on the current one | `models`; `setModel` from `␣cm`, `␣ct` |
 | Filter | `␣pf` in a place | `Filter` · the place | rows: `all projects` and each one; in Conversations, a second group of states (`failed`, `running`, `idle`) | none |
 | Metric | `␣mn` (a new chart), `␣mm` (change the chart's metric) | `Metric` · `for a new chart in render-core`, or the chart | the chart left unpinned, if any, under `Not pinned 1`; then the project's metrics under a head per source, the workflow extensions first, then `tau`, `pi-ai` and `pi-durable`: the name (orange mono), the description cut with `…`, and `kind · unit` at the right (`counter · tokens`) | held `telemetry` |
 | Project, on a chart | `␣pf` in a chart | `Project` · the chart | each project; `current` on the chart's | none |
@@ -742,11 +743,11 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | Flow | Keys |
 |---|---|
 | First run | launch · `Tab` (URL prefilled) · type the code · `⏎` (over plain HTTP to another machine: then `y` in the Confirm float) |
-| Bind a W1 project and set its options | `␣pb` · name `Tab` path `Tab` · `C-j` to w1 · `␣` (ticks it) · `⏎` · `y` → Project view: `j` to designer, `⏎`, `opus`, `⏎`; the same for implementer and reviewer; `:w⏎` |
+| Bind a W1 project and set its options | `␣pb` · name `Tab` path `Tab` · `C-j` to w1 · `␣` (ticks it) · `⏎` · `y` → Project view: `j` to designer, `⏎`, `opus`, `⏎`, `⏎` (or a level `⏎`); the same for implementer and reviewer; `:w⏎` |
 | Bind a bare-agent project | `␣pb` · name `Tab` path `Tab` · `⏎` (no extension ticked) · `y` |
 | Start work where you last started | launch, or `␣cn` · type · `⌘⏎` |
 | Start in another project | `␣cn` · `M-p` · `notes` · `⏎` · type · `⌘⏎` |
-| Start a bare agent on another model | `␣cn` · `M-w` · `son` · `⏎` · type · `⌘⏎` |
+| Start a bare agent on another model | `␣cn` · `M-w` · `son` · `⏎` · `⏎` (the level it had) or `high` `⏎` · type · `⌘⏎` |
 | Start in a W1 project whose options aren't set | `␣cn` (the line names the missing options) · type · `⌘⏎` → Project view at designer · set the three · `:w⏎` · `␣cn` (the text is kept) · `⌘⏎` |
 | Come back and answer a W1 design with notes | Home (cursor on the oldest decision) `⏎` · read with `C-d` · `␣mn` type `Esc Esc` · `V` over two lines `␣mn` type `Esc Esc` · `␣mw` type `Esc Esc` · `␣ad` `2`, read the float, `y` |
 | Resolve a forecast | `]q` to it · `⏎` · `␣ad` `2`, read, `y` |
