@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::ids::ConversationId;
+use crate::image::PNG_MIME_TYPE;
 use crate::model::Known;
 use crate::outbox::{AUTO_RESEND_WINDOW, DONE_LINGERS, NotSent, RESEND_DELAYS, Settlement, Write};
 use crate::wire::{
@@ -55,16 +56,37 @@ impl Engine {
                 if probe.to_string().len() > BODY_LIMIT {
                     return Err(NotSent::TooLarge);
                 }
-                if self.outbox.starting() {
-                    return Err(NotSent::Starting);
-                }
-                let body = match &with {
-                    StartWith::Workflow(w) => json!({ "project": project, "workflow": w }),
-                    StartWith::Model(m) => json!({ "project": project, "model": m }),
-                };
-                self.check_writes()?;
-                let id = self.add(WriteCall::Create, body, true, now);
+                let id = self.begin_start(project, with, now)?;
                 self.starts.insert(id, text);
+                self.send(id, now);
+                return Ok(id);
+            }
+            Write::StartImage {
+                project,
+                model,
+                text,
+                image,
+            } => {
+                let supported =
+                    self.server.models.value().is_some_and(|models| {
+                        models.iter().any(|m| m.model == model && m.image_input)
+                    });
+                if !supported {
+                    return Err(NotSent::ImageUnsupported);
+                }
+                let mut input = input_body(
+                    &project,
+                    ConversationId(u64::MAX),
+                    &text,
+                    &self.request_id(now),
+                    InputMode::Send,
+                );
+                input["image"] = json!({"mimeType": PNG_MIME_TYPE, "data": image});
+                if input.to_string().len() > BODY_LIMIT {
+                    return Err(NotSent::TooLarge);
+                }
+                let id = self.begin_start(project, StartWith::Model(model), now)?;
+                self.entry_mut(id).expect("added").pending_image_input = Some(input);
                 self.send(id, now);
                 return Ok(id);
             }
@@ -136,6 +158,23 @@ impl Engine {
         Ok(id)
     }
 
+    fn begin_start(
+        &mut self,
+        project: Project,
+        with: StartWith,
+        now: Now,
+    ) -> Result<WriteId, NotSent> {
+        if self.outbox.starting() {
+            return Err(NotSent::Starting);
+        }
+        self.check_writes()?;
+        let body = match with {
+            StartWith::Workflow(w) => json!({ "project": project, "workflow": w }),
+            StartWith::Model(m) => json!({ "project": project, "model": m }),
+        };
+        Ok(self.add(WriteCall::Create, body, true, now))
+    }
+
     /// Writes other than a queued input need the link up and this device accepted.
     fn check_writes(&self) -> Result<(), NotSent> {
         if self.band.is_some() {
@@ -188,6 +227,7 @@ impl Engine {
             tries: 0,
             restored: false,
             from_start,
+            pending_image_input: None,
             created_mono: Some(now.mono),
         });
         self.effects.push(Effect::SaveOutbox);
@@ -237,6 +277,15 @@ impl Engine {
     pub(super) fn on_write_reply(&mut self, id: WriteId, outcome: Outcome, now: Now) {
         let Some(entry) = self.outbox.get(id).cloned() else {
             return;
+        };
+        let outcome = match outcome {
+            Outcome::Done(result)
+                if entry.pending_image_input.is_some()
+                    && result["conversation"].as_u64().is_none() =>
+            {
+                Outcome::Unknown(Unknown::Unreadable { status: 200 })
+            }
+            outcome => outcome,
         };
         match outcome {
             Outcome::Done(result) => {
@@ -381,7 +430,7 @@ impl Engine {
         );
     }
 
-    /// `create` gave a conversation: send the start page's text to it, and forget the start page's lost creates.
+    /// `create` gave a conversation: send the first input and forget lost text-only creates.
     fn started(&mut self, create: &OutboxEntry, result: &Value, now: Now) {
         let text = self.starts.remove(&create.id).unwrap_or_default();
         let (Some(project), Some(n)) = (create.project(), result["conversation"].as_u64()) else {
@@ -396,7 +445,11 @@ impl Engine {
             .entries
             .iter()
             .filter(|e| {
-                e.call == WriteCall::Create && e.from_start && e.id != create.id && e.is_unknown()
+                e.call == WriteCall::Create
+                    && e.from_start
+                    && e.id != create.id
+                    && e.is_unknown()
+                    && e.pending_image_input.is_none()
             })
             .map(|e| e.id)
             .collect();
@@ -407,8 +460,19 @@ impl Engine {
             (Some(w), _) => StartWith::Workflow(w.as_str().unwrap_or_default().to_owned()),
             (_, m) => StartWith::Model(m.and_then(Value::as_str).unwrap_or_default().to_owned()),
         };
-        let request = self.request_id(now);
-        let body = input_body(&project, conv.id, &text, &request, InputMode::Send);
+        let body = match self
+            .entry_mut(create.id)
+            .and_then(|e| e.pending_image_input.take())
+        {
+            Some(mut body) => {
+                body["conversation"] = n.into();
+                body
+            }
+            None => {
+                let request = self.request_id(now);
+                input_body(&project, conv.id, &text, &request, InputMode::Send)
+            }
+        };
         let input = self.add(WriteCall::Input, body, true, now);
         if self.writes_on() {
             self.send(input, now);

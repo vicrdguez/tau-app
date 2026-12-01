@@ -1,6 +1,6 @@
 mod common;
 
-use common::fixture;
+use common::{PNG_BASE64, PNG_BYTES, fixture};
 use serde_json::{Value, json};
 use tau_client::ids::{DecisionId, Subject};
 use tau_client::shapes::*;
@@ -42,17 +42,34 @@ fn user_content_string_or_blocks() {
     );
     assert_eq!(e.by_task, None);
     let blocks = json!({"id": 3, "conversationId": 2, "kind": "pi.user", "model": [{"role": "user", "timestamp": 1,
-        "content": [{"type": "image", "data": "AAAA", "mimeType": "image/png"}, {"type": "text", "text": "What is this?\nA screenshot."}]}]});
+    "content": [
+        {"type": "image", "data": PNG_BASE64, "mimeType": "image/png"},
+        {"type": "image", "mimeType": "image/jpeg"},
+        {"type": "image", "data": "not base64!", "mimeType": "image/png"},
+        {"type": "text", "text": "What is this?\nA screenshot."}
+    ]}]});
     let e = Entry::parse(blocks).unwrap();
     assert_eq!(e.user_text(), Some("What is this?\nA screenshot."));
     let EntryBody::User { content, .. } = &e.body else {
         panic!()
     };
     assert_eq!(
-        content[0],
-        Content::Image {
-            mime_type: "image/png".into()
-        }
+        content,
+        &[
+            Content::Image {
+                mime_type: "image/png".into(),
+                bytes: Some(PNG_BYTES.to_vec())
+            },
+            Content::Image {
+                mime_type: "image/jpeg".into(),
+                bytes: None
+            },
+            Content::Image {
+                mime_type: "image/png".into(),
+                bytes: None
+            },
+            Content::Text("What is this?\nA screenshot.".into()),
+        ]
     );
 }
 

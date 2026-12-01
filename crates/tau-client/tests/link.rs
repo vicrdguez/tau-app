@@ -1,4 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
+use common::{PNG_BASE64, PNG_BYTES};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tau_client::clock::{Clock, ManualClock, Mono, Now, Wall};
@@ -332,6 +335,132 @@ fn writes_through_the_fixture() {
         started.map(|c| c.project),
         Some(Project::from("render-core"))
     );
+}
+
+#[test]
+fn refused_first_image_input_survives_link_restart() {
+    use std::sync::Mutex;
+    use tau_client::transport::{Deliver, Reply, StreamHandle};
+    use tau_client::{LinkEvent, PngSnapshot};
+
+    struct RefuseFirstImage {
+        fixture: FixtureTransport,
+        writes: Mutex<Vec<Request>>,
+    }
+
+    impl Transport for RefuseFirstImage {
+        fn call(&self, t: &Target, request: Request, reply: Reply) {
+            if matches!(request.call, CallName::Create | CallName::Input) {
+                let mut writes = self.writes.lock().unwrap();
+                let refuse = request.call == CallName::Input && writes.len() == 1;
+                writes.push(request.clone());
+                if refuse {
+                    reply(common::outcome(
+                        &json!({"refused":{"code":"busy", "message":"Try again."}}),
+                    ));
+                    return;
+                }
+            }
+            self.fixture.call(t, request, reply);
+        }
+
+        fn open(&self, t: &Target, request: Request, deliver: Deliver) -> Box<dyn StreamHandle> {
+            self.fixture.open(t, request, deliver)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::design().value().clone();
+    fixture["calls"]["models"]["result"]["items"] = json!([
+        {"model":"vision", "name":"Vision", "imageInput":true}
+    ]);
+    let fixture = Fixture::parse(&fixture.to_string()).unwrap();
+    let url = fixture.url();
+    let transport = Arc::new(RefuseFirstImage {
+        fixture: FixtureTransport::new(fixture),
+        writes: Mutex::new(Vec::new()),
+    });
+    let config = LinkConfig {
+        dir: Some(dir.path().to_path_buf()),
+        secrets: Secrets::memory(),
+        clock: Arc::new(ManualClock::new(Now::default())),
+    };
+    let open = || Link::with_transport(config.clone(), transport.clone());
+    let mut link = open();
+    link.pair(&url, "1234");
+    settle(&mut link);
+    link.write(Write::StartImage {
+        project: "notes-cli".into(),
+        model: "vision".into(),
+        text: "Look here.".into(),
+        image: PngSnapshot::from_bytes(PNG_BYTES).unwrap(),
+    })
+    .unwrap();
+    settle(&mut link);
+    let input = link
+        .take_events()
+        .into_iter()
+        .find_map(|event| match event {
+            LinkEvent::Started { input, .. } => Some(input),
+            _ => None,
+        })
+        .unwrap();
+    assert!(matches!(
+        link.outbox().get(input).unwrap().state,
+        WriteState::Refused(_)
+    ));
+    drop(link);
+
+    let mut link = open();
+    settle(&mut link);
+    assert_eq!(
+        transport.writes.lock().unwrap().len(),
+        2,
+        "no automatic resend on restore"
+    );
+    let refused = link.outbox().get(input).unwrap();
+    assert!(refused.can_retry());
+    assert_eq!(refused.text(), Some("Look here."));
+    assert_eq!(refused.image().unwrap().bytes(), PNG_BYTES);
+    link.retry(input).unwrap();
+    settle(&mut link);
+    assert!(matches!(
+        link.outbox().get(input).unwrap().state,
+        WriteState::Done { .. }
+    ));
+    let writes = transport.writes.lock().unwrap();
+    assert_eq!(writes.len(), 3);
+    assert_eq!(writes[2], writes[1]);
+    assert_eq!(
+        writes[2].body["image"],
+        json!({"mimeType":"image/png", "data":PNG_BASE64})
+    );
+}
+
+#[test]
+fn a_fresh_link_replays_image_pixels_in_a_transcript() {
+    use tau_client::EntryId;
+    use tau_client::shapes::{Content, EntryBody};
+
+    let mut fixture = Fixture::design().value().clone();
+    fixture["streams"]["open notes-cli #6"] = json!({"first":{"ops":[["r", {
+        "conversation": {"id":6},
+        "entries": [{"id":3, "conversationId":6, "kind":"pi.user", "model":[
+            {"role":"user", "content":[{"type":"image", "mimeType":"image/png", "data":PNG_BASE64}]}
+        ]}],
+        "docs": {}
+    }]]}});
+    let mut link = Link::fixture(Fixture::parse(&fixture.to_string()).unwrap());
+    let conv = ConvRef::new("notes-cli", 6);
+    link.show(Slot::Stage, Some(conv.clone()));
+    settle(&mut link);
+    assert!(link.outbox().entries().is_empty());
+    let transcript = &link.server().transcripts[&conv];
+    assert!(matches!(
+        &transcript.entries[&EntryId(3)].body,
+        EntryBody::User { content, .. }
+            if content == &[Content::Image { mime_type: "image/png".into(), bytes: Some(PNG_BYTES.to_vec()) }]
+    ));
 }
 
 #[test]

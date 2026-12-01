@@ -4,7 +4,6 @@ mod common;
 
 use common::*;
 use serde_json::{Value, json};
-use tau_client::TranscriptKey;
 use tau_client::engine::{LinkEvent, LinkPhase, Setup, Slot, StreamEvent};
 use tau_client::ids::{ConvRef, DecisionId, DecisionRef, EntryId, Project, WriteId};
 use tau_client::model::{Gap, Known, Label, Liveness, Older};
@@ -15,6 +14,7 @@ use tau_client::shapes::{ConversationState, EntryBody, label};
 use tau_client::sse::EndReason;
 use tau_client::streams::StreamKey;
 use tau_client::wire::{CallName, InputMode, RefusalCode, RunState, Unknown};
+use tau_client::{PngSnapshot, TranscriptKey};
 
 use tau_client::MetricRead;
 use tau_client::telemetry::{Kind, MetricQuery, Range};
@@ -1180,6 +1180,201 @@ fn a_bare_start_names_its_model() {
         body,
         f(&["calls", "create bare notes-cli", "request"]).clone()
     );
+}
+
+fn image_start(text: &str) -> Write {
+    Write::StartImage {
+        project: Project::from("notes-cli"),
+        model: "vision".into(),
+        text: text.into(),
+        image: PngSnapshot::from_bytes(PNG_BYTES).unwrap(),
+    }
+}
+
+fn advertise_image_input(h: &mut Harness, capability: Option<bool>) {
+    let mut model = json!({"name": "Vision", "model": "vision"});
+    if let Some(enabled) = capability {
+        model["imageInput"] = enabled.into();
+    }
+    h.e.refresh_catalogue(h.now);
+    let (call, _) = h.call(CallName::Models);
+    h.done(
+        call,
+        &json!({"items":[model, {"name":"Text", "model":"text"}]}),
+    );
+}
+
+#[test]
+fn image_start_requires_the_selected_models_advertised_capability() {
+    let (mut h, _) = Harness::connected();
+    assert_eq!(
+        h.e.write(image_start(""), h.now),
+        Err(NotSent::ImageUnsupported)
+    );
+    for cap in [None, Some(false)] {
+        advertise_image_input(&mut h, cap);
+        assert_eq!(
+            h.e.write(image_start(""), h.now),
+            Err(NotSent::ImageUnsupported)
+        );
+    }
+    advertise_image_input(&mut h, Some(true));
+    let Write::StartImage {
+        project,
+        text,
+        image,
+        ..
+    } = image_start("")
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        h.e.write(
+            Write::StartImage {
+                project,
+                model: "text".into(),
+                text,
+                image
+            },
+            h.now
+        ),
+        Err(NotSent::ImageUnsupported)
+    );
+    h.no_calls(CallName::Create);
+    h.no_calls(CallName::Input);
+    assert!(h.e.outbox().entries().is_empty());
+}
+
+#[test]
+fn image_start_bounds_the_entire_serialized_input_before_create() {
+    let (mut h, _) = Harness::connected();
+    advertise_image_input(&mut h, Some(true));
+    let max = 1024 * 1024;
+    let minimal = json!({
+        "project": "notes-cli", "conversation": u64::MAX, "text": "",
+        "requestId": "r-00000000000000000000000000",
+        "image": {"mimeType": "image/png", "data": PNG_BASE64},
+    });
+    let remaining = max - minimal.to_string().len();
+    let text = "\n".repeat(remaining / 2) + &"x".repeat(remaining % 2);
+    assert_eq!(
+        h.e.write(image_start(&(text.clone() + "x")), h.now),
+        Err(NotSent::TooLarge)
+    );
+    h.no_calls(CallName::Create);
+    h.no_calls(CallName::Input);
+    assert!(h.e.outbox().entries().is_empty());
+
+    h.e.write(image_start(&text), h.now).unwrap();
+    let (create, _) = h.call(CallName::Create);
+    h.done(create, &json!({"conversation": u64::MAX}));
+    let (_, body) = h.call(CallName::Input);
+    assert_eq!(body.to_string().len(), max);
+}
+
+#[test]
+fn image_only_start_retries_the_same_input_after_uncertainty_and_refusal() {
+    let (mut h, _) = Harness::connected();
+    advertise_image_input(&mut h, Some(true));
+    let create_id = h.e.write(image_start(""), h.now).unwrap();
+    assert_eq!(h.e.write(image_start(""), h.now), Err(NotSent::Starting));
+    let (create, body) = h.call(CallName::Create);
+    assert_eq!(body, json!({"project":"notes-cli", "model":"vision"}));
+    h.no_calls(CallName::Input);
+
+    h.done(create, &json!({"conversation":6}));
+    let input =
+        h.e.take_events()
+            .into_iter()
+            .find_map(|event| match event {
+                LinkEvent::Started {
+                    conv,
+                    with,
+                    create,
+                    input,
+                } => {
+                    assert_eq!(conv, ConvRef::new("notes-cli", 6));
+                    assert_eq!(with, StartWith::Model("vision".into()));
+                    assert_eq!(create, create_id);
+                    Some(input)
+                }
+                _ => None,
+            })
+            .expect("started");
+    let (call, body) = h.call(CallName::Input);
+    let request_id = body["requestId"].as_str().unwrap();
+    assert!(request_id.starts_with("r-"));
+    assert_eq!(
+        body,
+        json!({
+            "project":"notes-cli", "conversation":6, "text":"", "requestId":request_id,
+            "image":{"mimeType":"image/png","data":PNG_BASE64}
+        })
+    );
+    h.reply(call, tau_client::wire::Outcome::Unknown(Unknown::Timeout));
+    h.secs(1.);
+    let (retry, repeated) = h.call(CallName::Input);
+    assert_eq!(body, repeated);
+    h.reply(
+        retry,
+        outcome(&json!({"refused":{"code":"busy", "message":"Try again."}})),
+    );
+    assert!(h.e.take_events().iter().any(|event| matches!(
+        event, LinkEvent::Write { id, call: WriteCall::Input, state: WriteState::Refused(r) }
+            if *id == input && r.code == RefusalCode::Busy
+    )));
+    let refused = h.e.outbox().get(input).unwrap();
+    assert!(refused.can_retry());
+    assert_eq!(refused.image().unwrap().bytes(), PNG_BYTES);
+    h.secs(2.);
+    h.no_calls(CallName::Input);
+
+    h.e.retry(input, h.now).unwrap();
+    let (retry, repeated) = h.call(CallName::Input);
+    assert_eq!(body, repeated);
+    h.done(
+        retry,
+        &json!({"submission":{"id": 1, "type": "input", "status": "queued"}}),
+    );
+    assert_eq!(h.e.retry(input, h.now), Err(NotSent::NoRetry));
+    h.no_calls(CallName::Input);
+    h.no_calls(CallName::Create);
+}
+
+#[test]
+fn image_create_failure_keeps_the_draft_without_sending_input_or_recreating() {
+    use tau_client::wire::Outcome;
+    let (mut h, _) = Harness::connected();
+    advertise_image_input(&mut h, Some(true));
+    let mut drafts = Vec::new();
+    for response in [
+        outcome(&json!({"refused":{"code":"busy", "message":"Try again."}})),
+        Outcome::Unknown(Unknown::Timeout),
+        Outcome::Done(json!({"conversation":"not a conversation id"})),
+    ] {
+        let id = h.e.write(image_start("caption"), h.now).unwrap();
+        let (call, _) = h.call(CallName::Create);
+        h.reply(call, response);
+        h.no_calls(CallName::Input);
+        assert_eq!(h.e.retry(id, h.now), Err(NotSent::NoRetry));
+        drafts.push(id);
+    }
+
+    h.e.write(start(), h.now).unwrap();
+    let (create, _) = h.call(CallName::Create);
+    h.done(create, &json!({"conversation":9}));
+    h.call(CallName::Input);
+    h.no_calls(CallName::Create);
+    let persisted = h.e.outbox().persisted();
+    for id in drafts {
+        let draft = persisted.iter().find(|e| e.id == id).expect("recoverable");
+        assert!(matches!(
+            draft.state,
+            WriteState::Refused(_) | WriteState::Unknown { .. }
+        ));
+        assert_eq!(draft.text(), Some("caption"));
+        assert_eq!(draft.image().unwrap().bytes(), PNG_BYTES);
+    }
 }
 
 // ---------------------------------------------------------------- answers
