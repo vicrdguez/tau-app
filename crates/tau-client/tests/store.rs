@@ -179,6 +179,28 @@ fn metrics_reads_distinguish_missing_wrong_shape_and_another_server() {
     assert_eq!(store.try_load("metrics.json").unwrap(), Some(saved));
 }
 
+#[cfg(unix)]
+#[test]
+fn saving_a_snapshot_replaces_even_an_old_readable_draft_with_a_private_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::at(dir.path().into());
+    store.use_server("one");
+    let server = dir.path().join("servers/one");
+    std::fs::create_dir_all(&server).unwrap();
+    for name in ["start.json", "outbox.json"] {
+        let path = server.join(name);
+        std::fs::write(&path, b"[]").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        store.save(name, &"snapshot").unwrap();
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+}
+
 #[test]
 fn state_lives_under_the_root() {
     let dir = tempfile::tempdir().unwrap();
