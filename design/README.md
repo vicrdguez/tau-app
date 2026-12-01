@@ -22,6 +22,7 @@ Before building, reconcile the citations with the current core once its docs set
 | File | What it holds |
 |---|---|
 | `spec.md` | the frame (sidebar, stage header, bottom bar, peek, details panel, floats), the start page and every screen with the calls and streams behind it, Metrics and its charts included, the float shell, the main flows as keystrokes, the copy rules. **Start here.** |
+| [`attachments.md`](attachments.md) | Proposal for file snapshots in chats and reviews, including storage, retention, and delivery checks. |
 | `client.md` | connection truth: call outcomes, the outbox and resends, starting a conversation (`create` then `input`), streams (gap rule, 45-second rule, backoff, `end` reasons), polling, the telemetry calls and how charts refresh, every refusal code in plain words, pairing, device-local state, and conformance checks against the fixture |
 | `keymap.toml` | every key: one declarative table, lint-clean |
 | `tools/` | `keymap_answer_rule.py`, the package's own keymap rule (KL4g), and `keymap-mutants.toml`, the seeded faults each lint rule must catch |
