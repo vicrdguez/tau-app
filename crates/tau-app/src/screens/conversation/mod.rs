@@ -21,6 +21,7 @@
 //! toggle the fold under the reader cursor, never while composing. An opened tool row shows its
 //! full input above the output when its summary omits fields or lines.
 
+mod attachments;
 mod details;
 mod floats;
 mod nav;
@@ -42,6 +43,7 @@ use tau_client::{
     EntryId, LinkEvent, NotSent, TaskId, TranscriptKey, Write, WriteCall, WriteState,
 };
 
+use self::attachments::apply_files;
 use self::floats::{Pick, Picker, RecordData, picker_keys};
 use self::state::{Reveal, current_stop, following, shown};
 use self::transcript::{Item, Outcome, Part, Stop, foldables, stops};
@@ -150,7 +152,9 @@ impl Screen for Conversation {
             }),
             ("composer.followup", |a, _, _| send(a, InputMode::FollowUp)),
             ("editor.newline", |a, _, _| {
-                if let Some(c) = shown_conv(a) {
+                if let Some(c) = shown_conv(a)
+                    && a.screens.conversation.conv_mut(&c).submission.is_none()
+                {
                     a.screens.conversation.conv_mut(&c).composer.newline();
                 }
             }),
@@ -225,6 +229,12 @@ impl Screen for Conversation {
         let now = app.now;
         let c = app.screens.conversation.conv_mut(&conv);
         if c.composing {
+            if c.submission.is_some() {
+                if keys == [Key::plain(Code::Esc)] {
+                    c.composing = false;
+                }
+                return true;
+            }
             let ed = &mut c.composer;
             if ed.mode() == EditMode::Insert {
                 return keys.iter().all(|k| ed.insert(*k, now) == Reply::Handled);
@@ -242,13 +252,35 @@ impl Screen for Conversation {
         Room::Shrink
     }
 
+    fn on_focus(&self, app: &mut App, focused: bool) {
+        if !focused
+            && app
+                .screens
+                .conversation
+                .convs
+                .values()
+                .any(|c| !c.files.is_empty())
+        {
+            attachments::save(app);
+        }
+    }
+
     fn shown(&self, app: &mut App) {
+        attachments::load(app);
         if let Some(c) = shown_conv(app) {
             app.screens.conversation.conv_mut(&c).composing = false;
         }
     }
 
     fn on_event(&self, app: &mut App, event: &LinkEvent) {
+        if let LinkEvent::Write {
+            id,
+            call: WriteCall::Input,
+            state: WriteState::Done { .. },
+        } = event
+        {
+            attachments::acknowledge(app, *id);
+        }
         // A refused input comes back to its composer as a draft (`spec.md` §5.2).
         if let LinkEvent::Write {
             id,
@@ -256,6 +288,8 @@ impl Screen for Conversation {
             state: WriteState::Refused(_),
         } = event
             && let Some(entry) = app.link.outbox().get(*id)
+            && entry.attachments.is_empty()
+            && entry.body.get("image").is_none()
             && let (Some(conv), Some(text)) = (entry.conversation(), entry.text())
         {
             let text = text.to_string();
@@ -344,6 +378,7 @@ pub fn caption(state: &ConversationState, model: &str) -> (&'static str, String)
 /// Why a write the view asked for was not taken, in the copy's words.
 fn not_sent(e: &NotSent) -> String {
     match e {
+        NotSent::Attachments(message) => return message.clone(),
         NotSent::TooLarge => "Over 1 MiB · nothing was sent",
         NotSent::ImageUnsupported => "the model does not support screenshots · nothing was sent",
         NotSent::Offline => "offline · nothing was sent",
@@ -384,25 +419,64 @@ fn compose(app: &mut App) {
 /// nothing. The outbox keeps it until the server answers (`client.md` §2).
 fn send(app: &mut App, mode: InputMode) {
     let Some(conv) = shown_conv(app) else { return };
-    let text = app
-        .screens
-        .conversation
-        .conv_mut(&conv)
-        .composer
-        .text()
-        .to_string();
-    if text.trim().is_empty() {
+    if !app.screens.conversation.attachments_loaded {
+        app.say("Could not read attachment drafts. Nothing was sent.");
         return;
     }
-    match app.link.write(Write::Input {
-        conv: conv.clone(),
-        text,
-        mode,
-    }) {
-        Ok(_) => {
-            let ed = &mut app.screens.conversation.conv_mut(&conv).composer;
-            ed.edit.replace_text("");
+    if app.attach_files.active() {
+        app.say("Attach the selected files or cancel before sending.");
+        return;
+    }
+    let c = app.screens.conversation.conv_mut(&conv);
+    if let Some(id) = c.submission {
+        match app.link.outbox().get(id) {
+            Some(entry) if entry.can_retry() && entry.conversation().as_ref() == Some(&conv) => {
+                if let Err(e) = app.link.retry(id) {
+                    app.say(not_sent(&e));
+                }
+            }
+            None => app.say(
+                "No receipt for these attachments. Check this conversation before removing them.",
+            ),
+            _ => {}
         }
+        return;
+    }
+    let text = c.composer.text().to_string();
+    let attached = !c.files.is_empty();
+    let write = if attached {
+        if let Some(reason) = attachments::blocker(app) {
+            app.say(reason);
+            return;
+        }
+        let attachments = app.screens.conversation.conv_mut(&conv).files.snapshots();
+        Write::InputAttachments {
+            conv: conv.clone(),
+            text,
+            mode,
+            attachments,
+        }
+    } else if text.trim().is_empty() {
+        return;
+    } else {
+        Write::Input {
+            conv: conv.clone(),
+            text,
+            mode,
+        }
+    };
+    match app.link.write(write) {
+        Ok(id) if attached => {
+            app.screens.conversation.conv_mut(&conv).submission = Some(id);
+            attachments::save(app);
+        }
+        Ok(_) => app
+            .screens
+            .conversation
+            .conv_mut(&conv)
+            .composer
+            .edit
+            .replace_text(""),
         Err(NotSent::Empty) => {}
         Err(e) => app.say(not_sent(&e)),
     }

@@ -582,7 +582,7 @@ fn a_missing_outbox_record_does_not_acknowledge_a_saved_image_draft() {
             &Saved {
                 text: "Keep this review".into(),
                 image: Some(PngSnapshot::try_from(RED_BASE64.to_owned()).unwrap()),
-                submitted_image: Some(SubmittedImage {
+                submitted: Some(SubmittedInput {
                     input: WriteId(42),
                     conv: ConvRef::new("notes-cli", 7),
                 }),
@@ -695,6 +695,47 @@ fn refusal_keeps_the_original_screenshot_and_acknowledgement_clears_it() {
             .iter()
             .all(|entry| !matches!(entry.state, WriteState::Sending))
     );
+}
+
+#[test]
+fn files_survive_relaunch_and_an_old_host_never_starts_with_only_the_caption() {
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    frame(&mut a);
+    set_project(&mut a, "notes-cli".into());
+    a.screens.start.editor.edit.replace_text("See both");
+    apply_files(
+        &mut a,
+        ["readme", "src/code"]
+            .map(|name| AttachmentSnapshot::from_bytes(name.into(), &[0xff]).unwrap())
+            .to_vec(),
+    );
+    run(&mut a, "start.send");
+    assert!(a.link.outbox().entries().is_empty());
+
+    let mut rt = window(testing::launch(setup.dir.path(), &testing::fixture().url()));
+    click(&mut rt, "start-attachment-remove-0");
+    assert_eq!(rt.state.screens.start.editor.text(), "See both");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("src/code"))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("readme") && !e.exiting)
+    );
+}
+
+#[test]
+fn exceeding_the_count_limit_keeps_the_previous_selection_intact() {
+    let mut a = ready();
+    let file = AttachmentSnapshot::from_bytes("note".into(), b"note").unwrap();
+    apply_files(&mut a, vec![file.clone(); 127]);
+    apply_files(&mut a, vec![file; 2]);
+    assert_eq!(a.screens.start.files.snapshots().len(), 127);
+    assert!(a.echo.as_deref().unwrap().contains("128"));
 }
 
 #[test]

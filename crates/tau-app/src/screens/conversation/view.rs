@@ -1028,6 +1028,7 @@ fn content_bar(t: Theme, src: &str) -> El {
 fn composer(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El {
     let conv = app.screens.conversation.conv(&s.conv);
     let ed = conv.map(|c| &c.composer);
+    let submission = conv.and_then(|c| c.submission);
     let insert = composing && ed.is_some_and(|e| e.mode() == EditMode::Insert);
     let (word, rest) = caption(&s.state, model);
     let cap = row()
@@ -1048,7 +1049,7 @@ fn composer(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El 
         );
     let draft = ed.map(|e| e.text()).unwrap_or_default();
     let body = match ed {
-        Some(e) if composing => {
+        Some(e) if composing && submission.is_none() => {
             let mut edit = e.edit.clone();
             edit.focused = true;
             text_input(&edit, t.ty.prose)
@@ -1057,15 +1058,7 @@ fn composer(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El 
                 .color(t.c.fg.default)
                 .on_edit(composer_edit)
                 .on_input_key(input::on_field_key)
-                .on_input_paste(|app: &mut App, content, _| {
-                    if content.image().is_none() {
-                        return false;
-                    }
-                    app.say(
-                        "Screenshots can only be attached when starting a new bare conversation.",
-                    );
-                    content.text().is_empty()
-                })
+                .on_input_paste(super::attachments::paste)
                 .label("Composer")
                 .key("composer")
                 .w_full()
@@ -1103,7 +1096,49 @@ fn composer(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El 
                 .min_h(24.0)
                 .child(body.instant_changes()),
         );
-    if composing {
+    if let Some(conv) = conv.filter(|c| !c.files.is_empty()) {
+        c = c.child(conv.files.view(
+            t,
+            app,
+            "composer",
+            composing && super::attachments::removable(app, submission),
+            super::attachments::remove,
+        ));
+        if submission.is_none()
+            && let Some(words) = super::attachments::blocker(app)
+        {
+            c = c.child(text(words).font(t.ty.ui_small).color(t.c.text.failed));
+        }
+    }
+    if let Some(id) = submission {
+        let entry = app.link.outbox().get(id);
+        let words = match entry.map(|e| &e.state) {
+            Some(tau_client::WriteState::Refused(r)) => format!("Not sent: {}", r.message),
+            None => "No receipt. Check this conversation before removing attachments.".into(),
+            Some(tau_client::WriteState::Unknown { .. }) => "Delivery not confirmed.".into(),
+            _ => "Sending attachments…".into(),
+        };
+        let mut status = row()
+            .gap(6.0)
+            .child(text(words).font(t.ty.ui_small).color(t.c.fg.alt));
+        if entry.is_some_and(|e| e.can_retry()) {
+            status = status.child(
+                crate::ui::control(
+                    text("Retry").font(t.ty.ui_small).color(t.c.fg.default),
+                    "Retry attachments".into(),
+                    app.floats.is_empty() && app.focus == Focus::Stage,
+                    |a: &mut App, _| super::send(a, InputMode::Send),
+                )
+                .key("composer-send"),
+            );
+        }
+        c = c.child(status);
+    } else if composing {
+        c = c.child(crate::screens::attach_files::button(
+            t,
+            app,
+            super::apply_files,
+        ));
         c = c.child(
             hints(
                 t,
@@ -1139,6 +1174,16 @@ fn hints(t: Theme, scope: Scope, insert: bool, running: bool) -> El {
     };
     let word = |w: &str| text(w.to_string()).font(t.ty.ui_small).color(t.c.fg.muted);
     let group = |parts: Vec<El>| row().center_y().gap(6.0).children(parts);
+    let send = |seq: &'static str, label: &str, id: &'static str| {
+        let typed = t.keymap.chip(seq, scope.mode, scope.ctx);
+        crate::ui::control(
+            group(vec![key(seq, false), word(label)]),
+            crate::ui::with_keys(label, &[&typed]),
+            typed.lit,
+            move |a: &mut App, tx| commands::press_key(a, seq, tx),
+        )
+        .key(id)
+    };
     let mut groups = Vec::new();
     if insert {
         // Esc and jk are the editor's own Insert keys, so they are lit wherever it has the keys.
@@ -1147,15 +1192,16 @@ fn hints(t: Theme, scope: Scope, insert: bool, running: bool) -> El {
             key("jk", true),
             word("leave Insert"),
         ]));
-        groups.push(group(vec![
-            key("<D-CR>", false),
-            word(if running { "steer" } else { "send" }),
-        ]));
+        groups.push(send(
+            "<D-CR>",
+            if running { "steer" } else { "send" },
+            "composer-send",
+        ));
         if running {
-            groups.push(group(vec![key("<M-CR>", false), word("follow-up")]));
+            groups.push(send("<M-CR>", "follow-up", "composer-followup"));
         }
     } else {
-        groups.push(group(vec![key("<D-CR>", false), word("send")]));
+        groups.push(send("<D-CR>", "send", "composer-send"));
         groups.push(group(vec![
             key("<Esc>", false),
             word("back to the conversation"),

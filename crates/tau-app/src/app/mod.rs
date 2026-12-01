@@ -80,6 +80,7 @@ pub struct App {
     /// and `ui` never see it.
     pub link: Link,
     pub(crate) images: rune::ImageCache,
+    pub(crate) attach_files: crate::screens::attach_files::State,
     /// Pump the link in `poll`. Tests and scenes freeze it at the state they set up.
     pub live: bool,
     /// What the frame shows of the server, refreshed from the link in `poll`.
@@ -134,6 +135,7 @@ impl App {
             history: Vec::new(),
             link,
             images: rune::ImageCache::new(std::sync::Arc::new(|| {})),
+            attach_files: Default::default(),
             live: true,
             server: ServerView::default(),
             hidden: Hidden::default(),
@@ -241,6 +243,7 @@ impl App {
 
     /// Shows `stage` and gives the stage the keys; an item shown is opened.
     pub fn show(&mut self, stage: Stage) {
+        self.attach_files = Default::default();
         local::remember_project(self);
         if self.screens.metrics.view.is_some() {
             screens::metrics::remember(self);
@@ -414,6 +417,7 @@ pub fn poll(app: &mut App, now: f64, tx: &mut Tx) -> bool {
         input::float_moves(app.theme(), tx);
     }
     let mut changed = rises | bottom::poll(app, tx);
+    changed |= crate::screens::attach_files::poll(app, tx);
     changed |= link::pump(app, tx);
     for id in screens::ALL {
         changed |= screens::get(id).poll(app, now, tx);

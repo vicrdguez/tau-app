@@ -92,6 +92,7 @@ pub fn save(app: &mut App) {
 }
 
 pub fn forget(app: &mut App) {
+    app.attach_files = Default::default();
     app.link.forget_server();
     app.open = Default::default();
     app.last_item = None;
