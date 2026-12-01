@@ -42,6 +42,10 @@ pub struct Setup {
 /// Something that happened outside the engine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
+    FetchedAttachment {
+        call: CallId,
+        result: Result<Vec<u8>, String>,
+    },
     Reply {
         call: CallId,
         outcome: Outcome,
@@ -211,6 +215,7 @@ pub enum PairFailure {
     NoReply(Unknown),
 }
 
+mod attachments;
 mod fetch;
 mod link;
 mod metrics;
@@ -265,6 +270,8 @@ enum Purpose {
         cursor: Option<String>,
     },
     Write(WriteId),
+    Upload(WriteId, usize),
+    Attachment(Project, String),
 }
 
 #[derive(Clone, Debug)]
@@ -297,6 +304,8 @@ struct Poll {
 pub struct Engine {
     server: Server,
     outbox: Outbox,
+    attachment_calls: Option<bool>,
+    attachments: BTreeMap<Project, BTreeMap<String, Result<Vec<u8>, String>>>,
     effects: Vec<Effect>,
     events: Vec<LinkEvent>,
 
@@ -358,6 +367,8 @@ impl Engine {
             events: Vec::new(),
             conn: Conn::NotPaired,
             band: None,
+            attachment_calls: None,
+            attachments: BTreeMap::new(),
             received_anything: false,
             down_since: Some(now),
             seq: 0,
@@ -392,6 +403,17 @@ impl Engine {
         &self.outbox
     }
 
+    pub(crate) fn is_attachment_write(&self, call: CallId) -> bool {
+        match self.calls.get(&call).map(|flight| &flight.purpose) {
+            Some(Purpose::Upload(..)) => true,
+            Some(Purpose::Write(id)) => self
+                .outbox
+                .get(*id)
+                .is_some_and(|e| !e.attachments.is_empty()),
+            _ => false,
+        }
+    }
+
     pub fn take_effects(&mut self) -> Vec<Effect> {
         std::mem::take(&mut self.effects)
     }
@@ -406,6 +428,19 @@ impl Engine {
             Input::Reply { call, outcome } => {
                 if let Some(flight) = self.calls.remove(&call) {
                     self.on_reply(flight.purpose, outcome, now);
+                }
+            }
+            Input::FetchedAttachment { call, result } => {
+                if let Some(InFlight {
+                    purpose: Purpose::Attachment(project, id),
+                    ..
+                }) = self.calls.remove(&call)
+                {
+                    self.lift_band(now);
+                    self.attachments
+                        .entry(project)
+                        .or_default()
+                        .insert(id, result);
                 }
             }
             Input::Stream { id, event } => self.on_stream(id, event, now),
@@ -506,6 +541,9 @@ impl Engine {
             if let WriteState::Unknown {
                 next: Next::At(due),
                 ..
+            }
+            | WriteState::Waiting {
+                next: Next::At(due),
             } = e.state
             {
                 at.push(due);
@@ -652,6 +690,7 @@ impl Engine {
             Purpose::Pair { url } => self.on_paired(url, outcome, now),
             Purpose::Handshake => self.on_handshake(outcome, now),
             Purpose::Write(id) => self.on_write_reply(id, outcome, now),
+            Purpose::Upload(id, index) => self.uploaded(id, index, outcome, now),
             other => self.on_fetched(other, outcome, now),
         }
     }

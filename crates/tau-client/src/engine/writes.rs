@@ -14,18 +14,34 @@ use serde_json::json;
 
 impl Engine {
     /// Puts a write in the outbox with its exact body, and sends it when the link allows.
-    pub fn write(&mut self, write: Write, now: Now) -> Result<WriteId, NotSent> {
+    pub fn write(&mut self, mut write: Write, now: Now) -> Result<WriteId, NotSent> {
         match &self.conn {
             Conn::NotPaired | Conn::Pairing => return Err(NotSent::NotPaired),
             Conn::OtherProtocol(_) => return Err(NotSent::OtherProtocol),
             Conn::Revoked => return Err(NotSent::Revoked),
             Conn::Handshaking { .. } | Conn::Ready => {}
         }
+        let submitting_note_files = matches!(write, Write::AnswerAttachments { .. });
+        let files = match &mut write {
+            Write::InputAttachments { attachments, .. }
+            | Write::StartAttachments { attachments, .. }
+            | Write::AnswerAttachments { attachments, .. } => std::mem::take(attachments),
+            _ => Vec::new(),
+        };
+        super::attachments::check_submission(&files)?;
         let (call, body) = match write {
-            Write::Input { conv, text, mode } => {
+            Write::Input { conv, text, mode }
+            | Write::InputAttachments {
+                conv, text, mode, ..
+            } => {
                 let request = self.request_id(now);
-                let body = input_body(&conv.project, conv.id, &text, &request, mode);
+                let mut body = input_body(&conv.project, conv.id, &text, &request, mode);
+                self.attach_input(&mut body, &files)?;
                 let id = self.add(WriteCall::Input, body, false, now);
+                let awaiting_discovery = self.attachment_calls.is_none() && !files.is_empty();
+                let entry = self.entry_mut(id).expect("added");
+                entry.attachments = files;
+                entry.awaiting_discovery = awaiting_discovery;
                 if self.writes_on() {
                     self.send(id, now);
                 } else {
@@ -42,22 +58,45 @@ impl Engine {
                 project,
                 with,
                 text,
+            }
+            | Write::StartAttachments {
+                project,
+                with,
+                text,
+                ..
             } => {
-                if text.trim().is_empty() {
+                if text.trim().is_empty() && files.is_empty() {
                     return Err(NotSent::Empty);
                 }
-                let probe = input_body(
+                let mut probe = input_body(
                     &project,
                     ConversationId(u64::MAX),
                     &text,
                     &self.request_id(now),
                     InputMode::Send,
                 );
+                self.attach_input(&mut probe, &files)?;
+                if self.attachment_calls == Some(false) && probe.get("image").is_some() {
+                    let StartWith::Model(model) = &with else {
+                        return Err(NotSent::ImageUnsupported);
+                    };
+                    if !self.server.models.value().is_some_and(|models| {
+                        models.iter().any(|m| m.model == *model && m.image_input)
+                    }) {
+                        return Err(NotSent::ImageUnsupported);
+                    }
+                }
                 if probe.to_string().len() > BODY_LIMIT {
                     return Err(NotSent::TooLarge);
                 }
                 let id = self.begin_start(project, with, now)?;
-                self.starts.insert(id, text);
+                if files.is_empty() {
+                    self.starts.insert(id, text);
+                } else {
+                    let entry = self.entry_mut(id).expect("added");
+                    entry.pending_image_input = Some(probe);
+                    entry.attachments = files;
+                }
                 self.send(id, now);
                 return Ok(id);
             }
@@ -95,6 +134,13 @@ impl Engine {
                 basis,
                 choice,
                 annotations,
+            }
+            | Write::AnswerAttachments {
+                decision,
+                basis,
+                choice,
+                annotations,
+                ..
             } => {
                 if self.outbox.answer_unsettled(&decision).is_some() {
                     return Err(NotSent::AnswerUnsettled);
@@ -103,6 +149,19 @@ impl Engine {
                     "project": decision.project, "decision": decision.id, "basis": basis, "choice": choice,
                     "annotations": annotations,
                 });
+                if !files.is_empty() || annotations.iter().any(|a| !a.attachments.is_empty()) {
+                    if !self.supports_attachments() {
+                        return Err(NotSent::Attachments(
+                            "This server does not support annotation images.".into(),
+                        ));
+                    }
+                    if submitting_note_files {
+                        super::attachments::check_answer_files(&annotations, &files)?;
+                    }
+                    if body.to_string().len() > BODY_LIMIT {
+                        return Err(NotSent::TooLarge);
+                    }
+                }
                 (WriteCall::Answer, body)
             }
             Write::Continue { conv } => {
@@ -154,6 +213,7 @@ impl Engine {
         };
         self.check_writes()?;
         let id = self.add(call, body, false, now);
+        self.entry_mut(id).expect("added").attachments = files;
         self.send(id, now);
         Ok(id)
     }
@@ -205,8 +265,9 @@ impl Engine {
     /// `x`: forgets the entry on this device. Nothing is sent.
     pub fn forget(&mut self, id: WriteId, _now: Now) {
         self.outbox.entries.retain(|e| e.id != id);
-        self.calls
-            .retain(|_, c| !matches!(c.purpose, Purpose::Write(w) if w == id));
+        self.calls.retain(
+            |_, c| !matches!(c.purpose, Purpose::Write(w) | Purpose::Upload(w, _) if w == id),
+        );
         self.linger.remove(&id);
         self.starts.remove(&id);
         self.effects.push(Effect::SaveOutbox);
@@ -228,18 +289,59 @@ impl Engine {
             restored: false,
             from_start,
             pending_image_input: None,
+            attachments: Vec::new(),
+            awaiting_discovery: false,
             created_mono: Some(now.mono),
         });
         self.effects.push(Effect::SaveOutbox);
         id
     }
 
-    fn entry_mut(&mut self, id: WriteId) -> Option<&mut OutboxEntry> {
+    pub(super) fn entry_mut(&mut self, id: WriteId) -> Option<&mut OutboxEntry> {
         self.outbox.entries.iter_mut().find(|e| e.id == id)
     }
 
     /// Sends the entry's stored body, unchanged.
     fn send(&mut self, id: WriteId, now: Now) {
+        let Some(entry) = self.outbox.get(id) else {
+            return;
+        };
+        if entry.awaiting_discovery {
+            let mut body = entry.body.clone();
+            if self.attachment_calls == Some(false) {
+                body.as_object_mut()
+                    .expect("input body")
+                    .remove("attachments");
+                if let Err(error) = self.attach_input(&mut body, &entry.attachments) {
+                    let message = match error {
+                        NotSent::Attachments(message) => message,
+                        _ => "The selected files exceed this server's 1 MiB inline limit.".into(),
+                    };
+                    self.set_state(
+                        id,
+                        WriteState::Refused(crate::attachment::not_sent(&message)),
+                    );
+                    return;
+                }
+            }
+            let entry = self.entry_mut(id).expect("listed");
+            entry.body = body;
+            entry.awaiting_discovery = false;
+        }
+        if self.outbox.get(id).expect("listed").needs_upload() {
+            let entry = self.entry_mut(id).expect("listed");
+            if matches!(entry.state, WriteState::Refused(_)) {
+                entry.sent_at = None;
+            }
+            entry.state = WriteState::Sending;
+            self.effects.push(Effect::SaveOutbox);
+            self.upload_next(id, 0, now);
+        } else {
+            self.send_final(id, now);
+        }
+    }
+
+    pub(super) fn send_final(&mut self, id: WriteId, now: Now) {
         let Some(entry) = self.entry_mut(id) else {
             return;
         };
@@ -256,7 +358,7 @@ impl Engine {
     }
 
     /// Changes an entry's state; an outcome the UI echoes becomes an event.
-    fn set_state(&mut self, id: WriteId, state: WriteState) {
+    pub(super) fn set_state(&mut self, id: WriteId, state: WriteState) {
         let Some(entry) = self.entry_mut(id) else {
             return;
         };
@@ -325,7 +427,7 @@ impl Engine {
     }
 
     /// When an entry whose outcome is unknown goes again by itself (`client.md` §2.2).
-    fn schedule(&self, entry: &OutboxEntry, now: Now) -> Next {
+    pub(super) fn schedule(&self, entry: &OutboxEntry, now: Now) -> Next {
         let young = entry
             .created_mono
             .is_some_and(|at| now.mono.since(at) <= AUTO_RESEND_WINDOW);
@@ -474,8 +576,10 @@ impl Engine {
             }
         };
         let input = self.add(WriteCall::Input, body, true, now);
+        let files = std::mem::take(&mut self.entry_mut(create.id).expect("listed").attachments);
+        self.entry_mut(input).expect("added").attachments = files;
         if self.writes_on() {
-            self.send(input, now);
+            self.send_final(input, now);
         }
         self.events.push(LinkEvent::Started {
             conv,
@@ -499,7 +603,7 @@ impl Engine {
             .filter_map(|e| match e.state {
                 WriteState::Waiting {
                     next: Next::AtConnection,
-                } => Some((e.id, false)),
+                } => Some((e.id, e.tries > 0)),
                 WriteState::Unknown {
                     next: Next::AtConnection,
                     ..
@@ -534,14 +638,14 @@ impl Engine {
             .outbox
             .entries
             .iter()
-            .filter(|e| matches!(e.state, WriteState::Unknown { next: Next::At(at), .. } if at <= now.mono))
+            .filter(|e| matches!(e.state, WriteState::Unknown { next: Next::At(at), .. } | WriteState::Waiting { next: Next::At(at) } if at <= now.mono))
             .map(|e| e.id)
             .collect();
         for id in due {
             if self.writes_on() {
                 self.entry_mut(id).expect("listed").tries += 1;
                 self.send(id, now);
-            } else if let Some(WriteState::Unknown { next, .. }) =
+            } else if let Some(WriteState::Unknown { next, .. } | WriteState::Waiting { next }) =
                 self.entry_mut(id).map(|e| &mut e.state)
             {
                 *next = Next::AtConnection;

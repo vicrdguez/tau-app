@@ -112,6 +112,10 @@ impl FixtureTransport {
                     ),
                 }
             }
+            CallName::GetAttachment | CallName::PutAttachment => refused(
+                "unknown_call",
+                "This fixture has no attachment store.".into(),
+            ),
             CallName::History => Outcome::Done(self.history(body)),
             CallName::Input | CallName::Continue => {
                 let kind = request.call.path();

@@ -350,6 +350,17 @@ impl Engine {
                 };
                 self.events.push(LinkEvent::ModelsRefreshed(result));
             }
+            Purpose::Attachment(project, id) => {
+                let result = match outcome {
+                    Outcome::Done(reply) => crate::attachment::received(&id, &reply),
+                    Outcome::Refused(r) => Err(r.message),
+                    Outcome::Unknown(u) => Err(format!("Could not load attachment: {u:?}")),
+                };
+                self.attachments
+                    .entry(project)
+                    .or_default()
+                    .insert(id, result);
+            }
             Purpose::Options(project) => {
                 if let Some(known) = known_from::<Vec<OptionsItem>>(outcome, "items", now) {
                     self.server.options.insert(project, known);
@@ -365,7 +376,10 @@ impl Engine {
             Purpose::Older { key, query, cursor } => {
                 self.on_older(key, query, cursor, outcome, now)
             }
-            Purpose::Pair { .. } | Purpose::Handshake | Purpose::Write(_) => {
+            Purpose::Pair { .. }
+            | Purpose::Handshake
+            | Purpose::Write(_)
+            | Purpose::Upload(_, _) => {
                 unreachable!("handled in on_reply")
             }
         }

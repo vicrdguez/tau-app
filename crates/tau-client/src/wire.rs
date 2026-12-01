@@ -33,6 +33,8 @@ pub enum CallName {
     Conversations,
     Open,
     History,
+    GetAttachment,
+    PutAttachment,
     Input,
     Continue,
     Stop,
@@ -63,6 +65,8 @@ impl CallName {
             CallName::Conversations => "conversations",
             CallName::Open => "open",
             CallName::History => "history",
+            CallName::GetAttachment => "getAttachment",
+            CallName::PutAttachment => "putAttachment",
             CallName::Input => "input",
             CallName::Continue => "continue",
             CallName::Stop => "stop",
@@ -424,6 +428,8 @@ pub struct TextRange {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Annotation {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::AttachmentRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<TextRange>,
 }
@@ -448,6 +454,8 @@ pub struct ThenTask {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionRecord {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub annotation_images: bool,
     pub id: DecisionId,
     pub subject: Subject,
     pub title: String,

@@ -11,6 +11,25 @@ use std::time::Duration;
 /// A write the UI asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Write {
+    StartAttachments {
+        project: Project,
+        with: StartWith,
+        text: String,
+        attachments: Vec<crate::AttachmentSnapshot>,
+    },
+    InputAttachments {
+        conv: ConvRef,
+        text: String,
+        mode: InputMode,
+        attachments: Vec<crate::AttachmentSnapshot>,
+    },
+    AnswerAttachments {
+        decision: DecisionRef,
+        basis: EntryId,
+        choice: String,
+        annotations: Vec<Annotation>,
+        attachments: Vec<crate::AttachmentSnapshot>,
+    },
     Input {
         conv: ConvRef,
         text: String,
@@ -80,6 +99,7 @@ pub enum NotSent {
     TooLarge,
     /// The selected model did not advertise image input on this server.
     ImageUnsupported,
+    Attachments(String),
     /// No stream is connected; only an input waits for the server.
     Offline,
     /// A `create` from the start page is in flight: one press makes at most one `create`.
@@ -166,6 +186,10 @@ pub struct OutboxEntry {
     pub call: WriteCall,
     /// The exact body, sent unchanged on every try.
     pub body: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::AttachmentSnapshot>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) awaiting_discovery: bool,
     pub state: WriteState,
     pub created: Wall,
     /// When it was last sent.
@@ -256,6 +280,11 @@ impl OutboxEntry {
         })
     }
 
+    pub(crate) fn needs_upload(&self) -> bool {
+        !self.attachments.is_empty()
+            && (self.call == WriteCall::Answer || self.input_body().get("attachments").is_some())
+    }
+
     fn input_body(&self) -> &Value {
         self.pending_image_input.as_ref().unwrap_or(&self.body)
     }
@@ -297,11 +326,9 @@ impl OutboxEntry {
 
     /// `␣rt` may send it again now.
     pub fn can_retry(&self) -> bool {
-        if self.call == WriteCall::Input
-            && self.from_start
-            && matches!(self.state, WriteState::Refused(_))
-        {
-            return self.body.get("image").is_some();
+        if self.call == WriteCall::Input && matches!(self.state, WriteState::Refused(_)) {
+            return (self.from_start && self.body.get("image").is_some())
+                || !self.attachments.is_empty();
         }
         let unsettled = matches!(
             self.state,
@@ -381,6 +408,15 @@ impl Outbox {
                 e.restored = true;
                 e.created_mono = None;
                 e.state = match e.state {
+                    WriteState::Sending if e.needs_upload() && e.sent_at.is_none() => {
+                        if e.call == WriteCall::Input {
+                            WriteState::Waiting { next: Next::Manual }
+                        } else {
+                            WriteState::Refused(crate::attachment::not_sent(
+                                "Attachment upload was interrupted. The submission was not sent.",
+                            ))
+                        }
+                    }
                     WriteState::Sending => WriteState::Unknown {
                         reason: Unknown::Restart,
                         next: Next::Manual,

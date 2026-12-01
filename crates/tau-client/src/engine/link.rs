@@ -120,6 +120,18 @@ impl Engine {
                 };
             }
             Outcome::Done(_) | Outcome::Refused(_) => {
+                let calls = match &outcome {
+                    Outcome::Refused(r) => r.calls(),
+                    Outcome::Done(v) => {
+                        serde_json::from_value(v["calls"].clone()).unwrap_or_default()
+                    }
+                    _ => unreachable!(),
+                };
+                self.attachment_calls = Some(
+                    ["putAttachment", "getAttachment"]
+                        .iter()
+                        .all(|name| calls.iter().any(|c| c == name)),
+                );
                 self.conn = Conn::Ready;
                 self.refresh_catalogue(now);
                 if let Some(d) = self.watched.clone() {

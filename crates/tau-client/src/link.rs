@@ -2,6 +2,9 @@
 //! timer) and queues what comes back. Server messages change the model only when the UI calls [`Link::pump`] at
 //! its frame boundary, so keys always resolve against the frame the user saw (`reference/grammar.md` §7).
 
+mod outbox_writer;
+use outbox_writer::{Job, OutboxWriter};
+
 use crate::clock::{Clock, Mono, Now, SystemClock};
 use crate::engine::{
     Effect, Engine, Input, LinkEvent, LinkStatus, Setup, Slot, StreamEvent, TranscriptKey,
@@ -60,6 +63,7 @@ pub struct Link {
     transport: Arc<dyn Transport>,
     streams: HashMap<StreamId, Box<dyn StreamHandle>>,
     store: Store,
+    outbox_writer: Option<OutboxWriter>,
     secrets: Secrets,
     token: Option<Token>,
     clock: Arc<dyn Clock>,
@@ -139,6 +143,7 @@ impl Link {
             queue,
             transport,
             streams: HashMap::new(),
+            outbox_writer: None,
             store,
             secrets: config.secrets,
             token,
@@ -222,6 +227,18 @@ impl Link {
         self.command(|e, now| e.watch_decision(decision, now))
     }
 
+    pub fn supports_attachments(&self) -> bool {
+        self.engine.supports_attachments()
+    }
+
+    pub fn fetch_attachment(&mut self, project: Project, id: String) {
+        self.command(|e, now| e.fetch_attachment(project, id, now));
+    }
+
+    pub fn attachment(&self, project: &Project, id: &str) -> Option<Result<&[u8], &str>> {
+        self.engine.attachment(project, id)
+    }
+
     pub fn fetch_decision(&mut self, decision: DecisionRef) {
         self.command(|e, now| e.fetch_decision(decision, now))
     }
@@ -287,9 +304,13 @@ impl Link {
 
     /// Carries the engine's effects out. True when anything came out of it.
     fn carry_out(&mut self, now: Now) -> bool {
-        let effects = self.engine.take_effects();
+        let mut effects = self.engine.take_effects();
         let events = self.engine.take_events();
         let mut changed = !effects.is_empty() || !events.is_empty();
+        if effects.iter().any(|e| matches!(e, Effect::SaveOutbox)) {
+            effects.retain(|e| !matches!(e, Effect::SaveOutbox));
+            self.effect(Effect::SaveOutbox);
+        }
         for effect in effects {
             self.effect(effect);
         }
@@ -315,11 +336,42 @@ impl Link {
                     token: if auth { self.token.clone() } else { None },
                 };
                 let queue = self.queue.clone();
-                self.transport.call(
-                    &target,
-                    request,
-                    Box::new(move |outcome| queue.push(Input::Reply { call: id, outcome })),
-                );
+                let attachment_write = self.engine.is_attachment_write(id);
+                let fetch_id = (request.call == crate::wire::CallName::GetAttachment)
+                    .then(|| request.body["id"].as_str().unwrap_or_default().to_owned());
+                let transport = self.transport.clone();
+                let send = move |error: Option<&str>| {
+                    if let Some(error) = error {
+                        queue.push(Input::Reply {
+                            call: id,
+                            outcome: crate::wire::Outcome::Refused(crate::attachment::not_sent(
+                                &format!("Could not save attachments: {error}"),
+                            )),
+                        });
+                        return;
+                    }
+                    transport.call(
+                        &target,
+                        request,
+                        Box::new(move |outcome| {
+                            let input = match (fetch_id, outcome) {
+                                (Some(key), crate::wire::Outcome::Done(reply)) => {
+                                    Input::FetchedAttachment {
+                                        call: id,
+                                        result: crate::attachment::received(&key, &reply),
+                                    }
+                                }
+                                (_, outcome) => Input::Reply { call: id, outcome },
+                            };
+                            queue.push(input);
+                        }),
+                    );
+                };
+                if attachment_write && let Some(writer) = &self.outbox_writer {
+                    writer.push(Job::AfterSave(Box::new(send)));
+                } else {
+                    send(None);
+                }
             }
             Effect::Open { id, request } => {
                 let target = Target {
@@ -340,7 +392,19 @@ impl Link {
                 }
             }
             Effect::SaveOutbox => {
-                let _ = self.store.save(OUTBOX, &self.engine.outbox().persisted());
+                if self.store.root().is_some() {
+                    let entries = self.engine.outbox().persisted();
+                    if self.outbox_writer.is_none()
+                        && entries.iter().any(|e| !e.attachments.is_empty())
+                    {
+                        self.outbox_writer = Some(OutboxWriter::start());
+                    }
+                    if let Some(writer) = &self.outbox_writer {
+                        writer.push(Job::Save(self.store.clone(), entries));
+                    } else {
+                        let _ = self.store.save(OUTBOX, &entries);
+                    }
+                }
             }
             Effect::SaveLabels => {
                 let labels: Vec<(&ConvRef, &String)> =
@@ -357,6 +421,9 @@ impl Link {
                 self.token = Some(token);
             }
             Effect::ForgetServer { url } => {
+                if let Some(writer) = self.outbox_writer.take() {
+                    writer.finish();
+                }
                 let _ = self.secrets.delete(&url);
                 let _ = self.store.forget_server();
                 self.token = None;
@@ -367,6 +434,9 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        if let Some(writer) = self.outbox_writer.take() {
+            writer.finish();
+        }
         for stream in self.streams.values() {
             stream.close();
         }

@@ -1,6 +1,7 @@
 //! The tau desktop client's link to one tau server: calls, streams, the outbox and what the server last said.
 //! See `README.md` for the public surface and how the pure engine and the threaded runtime split.
 
+mod attachment;
 pub mod clock;
 pub mod engine;
 pub mod fixture;
@@ -19,6 +20,7 @@ pub mod telemetry;
 pub mod transport;
 pub mod wire;
 
+pub use attachment::{AttachmentRef, AttachmentSnapshot};
 pub use clock::{Mono, Now, Wall};
 pub use engine::{LinkEvent, LinkPhase, LinkStatus, Notice, PairFailure, Slot, TranscriptKey};
 pub use fixture::Fixture;
