@@ -128,7 +128,7 @@ in
       code=$(HOME="$state" "$TAU_BIN" device pair ui | sed -n 's/^Pairing code: //p')
       export TAU_CLIENT_DIR="$state/client" TAU_TOKEN_DIR="$state/tokens"
       export TAU_BIN TAU_TOKEN PYTHONDONTWRITEBYTECODE=1
-      python tools/e2e/ui.py "$PWD/target/debug/tau-app" "$TAU_URL" "$code" "$state"
+      python tools/e2e/ui.py "$PWD/target/debug/tau-app" "$TAU_URL" "$code" "$state" "$@"
     '';
     dev = ''exec cargo run -p tau-app -- "$@"'';
     fmt = ''

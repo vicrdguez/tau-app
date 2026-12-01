@@ -112,27 +112,31 @@ def review(url, state, run, key, typing, reader):
                 time.sleep(0.1)
 
     script = state / "faux-script.json"
-    script.write_text(json.dumps([publish("Compare the proposed toolbar.")]))
+    script.write_text(json.dumps([publish("Compare the proposed toolbar.\n\n{{figure:1}}\n\nEnd of proposal.")]))
     call(url, "input", project=project, conversation=chat, text="Make a mockup.", requestId="publish-1")
     first = read_revision(1)
     first_id = sha256(original).hexdigest() + ".png"
-    assert f"attachment:{first_id}" in first["text"] and first["decision"]["annotationImages"]
+    assert first["decision"]["annotationImages"]
+    assert (first["text"].index("proposed toolbar.") < first["text"].index(f"attachment:{first_id}")
+            < first["text"].index("End of proposal."))
     revised = picture(figure, "#ff00ff", "#0000ff")
     open_decision = [key(0.8, "Escape"), typing(1, " n")]
-    run("review-original", open_decision, 3, ["Compare the proposed toolbar."], env=reader, picture=True)
+    run("review-original", open_decision, 3, ["Compare the proposed toolbar."], picture=True)
+    run("review-full-size", [*open_decision, click(2.2, f"decision-figure-{first_id}")],
+        3, ["96 × 48 pixels"], env=reader, picture=True)
     note_text = "The actual toolbar clips here."
     run("review-note-cancel", [*open_decision, click(2.2, f"decision-figure-{first_id}"),
                                 key(2.6, "Escape"), typing(3.1, " mn"), typing(3.6, note_text),
                                 {"t": 4.0, "paste": {"png": str(note)}}, key(4.5, "Escape"),
                                 key(4.8, "Escape"), typing(5.2, " ad"), key(6, "Escape")],
-        7, [note_text], env=reader, picture=True)
+        7, [note_text], env=reader, picture=("00ffff", "ff0000", "ff00ff", "00ff00"))
     assert read_revision(1)["decision"]["status"] == "open"
     note.unlink()
     step = publish("Compare the revised toolbar.", replies=[{"annotation": 0, "text": "Fixed."}])
     step["expectImage"] = sha256(observation).hexdigest()
     script.write_text(json.dumps([step]))
     run("review-note-sent", [*open_decision, typing(2.2, " ad"), typing(2.8, "2"), typing(3.5, "y")],
-        6, ["revise", note_text], env=reader)
+        6, ["answered revise", note_text], env=reader)
     second = read_revision(2)
     figure.unlink()
     old = read_revision(1)
@@ -143,6 +147,10 @@ def review(url, state, run, key, typing, reader):
     assert ref["id"] == sha256(observation).hexdigest() + ".png"
     new_id = sha256(revised).hexdigest() + ".png"
     assert new_id != first_id and f"attachment:{new_id}" in second["text"]
+    run("review-revision", open_decision, 3, ["Compare the revised toolbar."], picture=("ff00ff", "0000ff"))
+    run("review-history", [*open_decision, typing(2.1, "za"), click(2.6, "open-revision-1")],
+        4, ["answered revise", note_text],
+        picture=("ff00ff", "00ff00", "00ffff", "ff0000"))
     for id_, data in [(first_id, original), (new_id, revised), (ref["id"], observation)]:
         got = call(url, "getAttachment", project=project, id=id_)
         assert base64.b64decode(got["data"], validate=True) == data
