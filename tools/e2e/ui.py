@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from attachment_journeys import followup
+
 binary, url, code, state = sys.argv[1:]
 state = Path(state)
 out = Path("target/snaps")
@@ -103,3 +105,5 @@ run("image-reopened", [
     typing(0.5, reader_code), key(0.6, "Enter"),
     key(3, "Escape"), typing(3.2, " oc"), key(4.2, "Enter"),
 ], 7, [reply, "agent"], env=reader, picture=True)
+
+followup(url, state, run, key, typing)
