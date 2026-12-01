@@ -73,7 +73,7 @@ Run checkout commands inside this repository. Use `--` before arguments passed t
 | `nix run .#lint` | Check rustfmt, clippy with `-D warnings`, and nixfmt in the checkout. |
 | `nix run .#test` | Run workspace tests. Add a Cargo filter, for example `-- content::`. |
 | `nix run .#e2e` | Test the client against the pinned real server, `faux/echo`, and w2 in temporary state. |
-| `nix run .#e2e-ui` | Drive the real UI with Rune scripts against a temporary real server. Save Connect, Home, and conversation PNGs and element trees as `target/snaps/e2e-ui-*`. Fail unless the tree shows the assistant echo. |
+| `nix run .#e2e-ui` | Drive the desktop against a temporary server. Check text chat, the PNG bytes delivered to the test model, and image rendering on a second paired client. Captures and element trees are in `target/snaps/e2e-ui-*`. |
 | `nix run .#snap` | Render every named fixture scene into `target/snaps/`. Add `-- <scene> [WxH]` for one scene. |
 | `nix run .#script -- <name> <at> [scene]` | Play `tools/scripts/<name>.json` and save the frame at `<at>` seconds. |
 | `nix run .#compare -- <scene> [mockup]` | Compare a rendered scene with its design mockup. Write side-by-side and difference images into `target/snaps/compare/`. |
