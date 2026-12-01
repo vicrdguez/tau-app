@@ -71,6 +71,8 @@ def folder(url, state, run, key, typing):
     history = call(url, "history", project=project, conversation=chat)["items"]
     received = json.dumps([e["model"] for e in history if e["kind"] == "pi.user"])
     assert "nested/keep.txt" in received and files["omit.txt"] not in received
+    omitted = sha256(files["omit.txt"].encode()).hexdigest() + ".txt"
+    assert not (state / ".tau" / "projects" / project / "attachments" / omitted).exists()
     for name in ("keep.txt", "nested/keep.txt"):
         data = files[name].encode()
         obj = call(url, "getAttachment", project=project, id=sha256(data).hexdigest() + ".txt")

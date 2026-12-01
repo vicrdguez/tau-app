@@ -278,14 +278,13 @@ fn load(a: &mut App) {
     s.with = s.saved.with.clone();
     s.editor.edit.replace_text(&s.saved.text);
     s.files = Files::restore(s.saved.attachments.clone());
-    if let Some(old) = &s.saved.image {
-        if let Err(e) = AttachmentSnapshot::from_bytes("Screenshot.png".into(), &old.bytes())
+    if let Some(old) = &s.saved.image
+        && let Err(e) = AttachmentSnapshot::from_bytes("Screenshot.png".into(), &old.bytes())
             .and_then(|snapshot| s.files.add(vec![snapshot]).map_err(str::to_owned))
-        {
-            s.loaded = false;
-            s.failure = Some(format!("Could not restore screenshot: {e}"));
-            return;
-        }
+    {
+        s.loaded = false;
+        s.failure = Some(format!("Could not restore screenshot: {e}"));
+        return;
     }
     s.pending = s.saved.creating;
     if let Some(id) = s.pending {
