@@ -19,6 +19,7 @@ pub(crate) struct Wire {
     pub silent: AtomicBool,
     pub refuse: Mutex<Option<Outcome>>,
     pub model_refresh: Mutex<Option<Outcome>>,
+    pub input_reply: Mutex<Option<Outcome>>,
     streams: Mutex<Vec<Arc<Deliver>>>,
 }
 
@@ -36,6 +37,12 @@ impl Transport for Wire {
         if request.call == CallName::Models
             && request.body == serde_json::json!({"refresh": true})
             && let Some(outcome) = self.model_refresh.lock().unwrap().clone()
+        {
+            reply(outcome);
+            return;
+        }
+        if request.call == CallName::Input
+            && let Some(outcome) = self.input_reply.lock().unwrap().clone()
         {
             reply(outcome);
             return;
@@ -118,6 +125,7 @@ pub(crate) fn linked(dir: tempfile::TempDir, secrets: Secrets, silent: bool) -> 
         silent: AtomicBool::new(silent),
         refuse: Mutex::new(None),
         model_refresh: Mutex::new(None),
+        input_reply: Mutex::new(None),
         streams: Mutex::new(Vec::new()),
     });
     let config = LinkConfig {

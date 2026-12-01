@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod peek;
 pub mod places;
 pub mod project;
+mod screenshot;
 pub mod start;
 
 use std::any::Any;

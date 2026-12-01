@@ -1,12 +1,13 @@
 //! The conversation view's own state, per conversation, and what the drawn frame says of the one
 //! the stage shows.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use rune::TextEdit;
 use tau_client::clock::{Clock, SystemClock};
 use tau_client::model::Transcript as Held;
-use tau_client::shapes::{ConversationState, Docs};
+use tau_client::shapes::{Content, ConversationState, Docs, EntryBody};
 use tau_client::streams::{Phase, StreamKey};
 use tau_client::{ConvRef, ConversationId, EntryId, TaskId, Wall};
 
@@ -17,12 +18,19 @@ use crate::editor::{Editor, Lines};
 #[derive(Default)]
 pub struct State {
     convs: HashMap<ConvRef, Conv>,
+    thumbnails: RefCell<Thumbnails>,
     /// The wall clock, pinned by scenes and tests to the fixture's `now`.
     pub clock: Option<Wall>,
     /// Where the transcript scrolls on the next frame.
     pub reveal: Option<Reveal>,
     /// The running count last drawn, so `poll` redraws only when it reads differently.
     pub ticked: Option<String>,
+}
+
+#[derive(Default)]
+struct Thumbnails {
+    conv: Option<ConvRef>,
+    images: HashMap<(EntryId, usize), rune::Image>,
 }
 
 /// A scroll the next frame makes: keys have no `Tx`, so `poll` asks for it.
@@ -78,6 +86,40 @@ impl State {
 
     pub fn conv_mut(&mut self, c: &ConvRef) -> &mut Conv {
         self.convs.entry(c.clone()).or_default()
+    }
+
+    pub(super) fn thumbnail(
+        &self,
+        cache: &rune::ImageCache,
+        shown: &Shown<'_>,
+        id: EntryId,
+        part: usize,
+    ) -> Option<rune::Image> {
+        let EntryBody::User { content, .. } = &shown.held?.entries.get(&id)?.body else {
+            return None;
+        };
+        let Content::Image {
+            mime_type,
+            bytes: Some(bytes),
+        } = content.get(part)?
+        else {
+            return None;
+        };
+        if mime_type != "image/png" || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return None;
+        }
+        let mut thumbs = self.thumbnails.borrow_mut();
+        if thumbs.conv.as_ref() != Some(&shown.conv) {
+            thumbs.images.clear();
+            thumbs.conv = Some(shown.conv.clone());
+        }
+        Some(
+            thumbs
+                .images
+                .entry((id, part))
+                .or_insert_with(|| cache.load(bytes.as_slice()))
+                .clone(),
+        )
     }
 
     pub fn now(&self) -> Wall {

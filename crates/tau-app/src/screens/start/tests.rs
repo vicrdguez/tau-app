@@ -10,7 +10,10 @@
 //! - a picker chosen by clicks loses the draft or moves its caret;
 //! - the Workflow picker cannot refresh and select a new bare-agent model without reopening;
 //! - a control reads as loose words and keys instead of one name;
-//! - with no projects, `⌘⏎` is printed twice with two meanings.
+//! - with no projects, `⌘⏎` is printed twice with two meanings;
+//! - a pasted screenshot disappears on relaunch, replaces an existing screenshot, or cannot be removed;
+//! - a screenshot on a workflow or an older host is sent as a text-only start;
+//! - a failed image input loses its draft or a successful input leaves it ready to send again.
 
 use super::*;
 use crate::app::testing::{self, Spoken, click, spoken, window};
@@ -521,6 +524,143 @@ fn with_no_projects_the_key_is_printed_once_and_named_for_binding() {
     assert!(texts.iter().any(|s| s == "bind a project"), "{texts:?}");
     assert!(texts.iter().any(|s| s == "No projects yet"), "{texts:?}");
     assert!(!texts.iter().any(|s| s.contains("binds one")), "{texts:?}");
+}
+
+const RED_PNG: &str = "89504e470d0a1a0a0000000d49484452000000040000000308020000003b9639910000001049444154789c63f8cfc000470c383900f5310bf5357bfb820000000049454e44ae426082";
+const BLUE_PNG: &str = "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000f49444154789c636060f80f46600a0017f603fd7eeb37f30000000049454e44ae426082";
+const RED_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGP4z8AARww4OQD1MQv1NXv7ggAAAABJRU5ErkJggg==";
+
+fn paste_png(rt: &mut rune::Runtime<App>, hex: &str) {
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect::<Vec<_>>();
+    rt.paste_content(
+        rune::ClipboardContent::new("").with_image(rune::ClipboardImage::from_png(bytes).unwrap()),
+    );
+    rt.frame(0.02);
+    rt.frame(0.02);
+}
+
+fn shows(rt: &rune::Runtime<App>, key: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| e.key.as_deref() == Some(key) && !e.exiting)
+}
+
+#[test]
+fn screenshot_preview_is_kept_on_relaunch_and_can_be_removed_without_changing_text() {
+    let setup = testing::paired(false);
+    let mut rt = window(App::launch(setup.link));
+    rt.paste("ordinary text");
+    rt.frame(0.02);
+    paste_png(&mut rt, RED_PNG);
+    assert!(shows(&rt, "start-image-preview"));
+    paste_png(&mut rt, BLUE_PNG);
+    assert!(rt.state.echo.as_deref().unwrap().contains("Remove"));
+    assert_eq!(rt.state.screens.start.editor.text(), "ordinary text");
+
+    let url = testing::fixture().url();
+    let mut rt = window(testing::launch(setup.dir.path(), &url));
+    assert!(shows(&rt, "start-image-preview"));
+    assert_eq!(rt.state.screens.start.editor.text(), "ordinary text");
+    click(&mut rt, "start-image-remove");
+    assert!(!shows(&rt, "start-image-preview"));
+    let rt = window(testing::launch(setup.dir.path(), &url));
+    assert!(!shows(&rt, "start-image-preview"));
+    assert_eq!(rt.state.screens.start.editor.text(), "ordinary text");
+}
+
+#[test]
+fn workflow_and_unadvertised_image_capability_block_start_without_dropping_the_draft() {
+    let mut rt = window(ready());
+    rt.paste("not a text-only start");
+    rt.frame(0.02);
+    paste_png(&mut rt, RED_PNG);
+    click(&mut rt, "start-send");
+    assert!(rt.state.echo.as_deref().unwrap().contains("bare"));
+    set_project(&mut rt.state, "notes-cli".into());
+    rt.invalidate();
+    rt.frame(0.02);
+    click(&mut rt, "start-send");
+    assert!(
+        rt.state
+            .echo
+            .as_deref()
+            .unwrap()
+            .contains("does not advertise")
+    );
+    assert!(shows(&rt, "start-image-preview"));
+    assert!(rt.state.link.outbox().entries().is_empty());
+}
+
+#[test]
+fn refusal_keeps_the_original_screenshot_and_acknowledgement_clears_it() {
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    frame(&mut a);
+    set_project(&mut a, "notes-cli".into());
+    *setup.wire.model_refresh.lock().unwrap() = Some(tau_client::wire::Outcome::Done(
+        serde_json::json!({"items":[{"model":"test/vision","name":"Vision","imageInput":true}]}),
+    ));
+    a.link.refresh_models();
+    frame(&mut a);
+    a.screens.start.with = Some(StartWith::Model("test/vision".into()));
+    *setup.wire.input_reply.lock().unwrap() = Some(parse_reply(
+        409,
+        Some("1"),
+        br#"{"refused":{"code":"invalid_input","message":"Test input refusal"}}"#,
+    ));
+    let mut rt = window(a);
+    paste_png(&mut rt, RED_PNG);
+    paste_png(&mut rt, BLUE_PNG);
+    click(&mut rt, "start-send");
+    frame(&mut rt.state);
+    rt.invalidate();
+    rt.frame(0.02);
+    assert_eq!(rt.state.stage, Stage::Start);
+    assert!(shows(&rt, "start-image-preview"));
+    assert!(
+        rt.state
+            .link
+            .outbox()
+            .entries()
+            .iter()
+            .any(|entry| entry.call == WriteCall::Input
+                && matches!(entry.state, WriteState::Refused(_))
+                && entry.body.to_string().contains(RED_BASE64))
+    );
+    *setup.wire.input_reply.lock().unwrap() = None;
+    click(&mut rt, "start-send");
+    frame(&mut rt.state);
+    assert!(matches!(
+        rt.state.stage,
+        Stage::Item(Item::Conversation { .. })
+    ));
+    assert!(
+        rt.state
+            .link
+            .outbox()
+            .entries()
+            .iter()
+            .any(|entry| entry.call == WriteCall::Input
+                && matches!(entry.state, WriteState::Done { .. })
+                && entry.body.to_string().contains(RED_BASE64))
+    );
+    let mut reopened = testing::launch(setup.dir.path(), &testing::fixture().url());
+    frame(&mut reopened);
+    let mut reopened = window(reopened);
+    assert!(!shows(&reopened, "start-image-preview"));
+    click(&mut reopened, "start-send");
+    assert!(
+        reopened
+            .state
+            .link
+            .outbox()
+            .entries()
+            .iter()
+            .all(|entry| !matches!(entry.state, WriteState::Sending))
+    );
 }
 
 #[test]

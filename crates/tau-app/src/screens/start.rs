@@ -20,10 +20,11 @@ use crate::open::Item;
 use crate::theme::Theme;
 use rune::{El, Tx};
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use tau_client::outbox::{StartWith, WriteCall, WriteState};
 use tau_client::wire::{CallName, RefusalCode};
-use tau_client::{LinkEvent, Write, WriteId};
+use tau_client::{ConvRef, LinkEvent, PngSnapshot, Write, WriteId};
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Saved {
@@ -32,13 +33,45 @@ struct Saved {
     with: Option<StartWith>,
     last_project: Option<String>,
     last_with: BTreeMap<String, StartWith>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<PngSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    submitted_image: Option<SubmittedImage>,
 }
+
+struct DraftImage {
+    snapshot: PngSnapshot,
+    preview: OnceCell<rune::Image>,
+}
+
+impl DraftImage {
+    fn new(snapshot: PngSnapshot) -> Self {
+        Self {
+            snapshot,
+            preview: OnceCell::new(),
+        }
+    }
+
+    fn preview(&self, images: &rune::ImageCache) -> &rune::Image {
+        self.preview
+            .get_or_init(|| images.load(self.snapshot.bytes()))
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct SubmittedImage {
+    input: WriteId,
+    conv: ConvRef,
+}
+
 pub struct State {
     pub editor: Editor,
     pub project: Option<String>,
     pub with: Option<StartWith>,
     pub pending: Option<WriteId>,
     pub failure: Option<String>,
+    image: Option<DraftImage>,
+    submitted_image: Option<SubmittedImage>,
     saved: Saved,
     loaded: bool,
 }
@@ -50,11 +83,19 @@ impl Default for State {
             with: None,
             pending: None,
             failure: None,
+            image: None,
+            submitted_image: None,
             saved: Saved::default(),
             loaded: false,
         }
     }
 }
+impl State {
+    fn frozen(&self) -> bool {
+        self.pending.is_some() || self.submitted_image.is_some()
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum Blocker {
     Ready,
@@ -64,6 +105,7 @@ pub(crate) enum Blocker {
     NoModels,
     Missing(String),
     Options(String),
+    ImageUnsupported(&'static str),
 }
 
 pub struct Start;
@@ -94,7 +136,7 @@ impl Screen for Start {
             }),
             ("start.workflow", |a, _, _| workflow_picker(a)),
             ("editor.newline", |a, _, _| {
-                if a.screens.start.pending.is_none() {
+                if !a.screens.start.frozen() {
                     a.screens.start.editor.newline();
                 }
             }),
@@ -105,7 +147,7 @@ impl Screen for Start {
         if !a.floats.is_empty() {
             return project_picker::typing(a);
         }
-        if a.screens.start.pending.is_some() {
+        if a.screens.start.frozen() {
             if keys == [Key::plain(Code::Esc)] {
                 a.screens.start.editor.insert(Key::plain(Code::Esc), a.now);
             }
@@ -150,26 +192,35 @@ impl Screen for Start {
     fn on_event(&self, a: &mut App, event: &LinkEvent) {
         match event {
             LinkEvent::Started {
-                conv, with, create, ..
+                conv,
+                with,
+                create,
+                input,
             } if a.screens.start.pending == Some(*create) => {
                 let s = &mut a.screens.start;
                 s.pending = None;
-                s.failure = None;
-                s.editor.edit.replace_text("");
-                s.saved.last_project = Some(conv.project.to_string());
-                s.saved
-                    .last_with
-                    .insert(conv.project.to_string(), with.clone());
-                persist(a);
-                let item = Item::Conversation {
-                    project: conv.project.to_string(),
-                    id: conv.id.0,
-                };
-                if a.stage == Stage::Start {
-                    a.show(Stage::Item(item));
+                if s.image.is_some() {
+                    s.submitted_image = Some(SubmittedImage {
+                        input: *input,
+                        conv: conv.clone(),
+                    });
+                    persist(a);
                 } else {
-                    a.open.open(item);
+                    finish(a, conv, with);
                 }
+            }
+            LinkEvent::Write {
+                id,
+                call: WriteCall::Input,
+                state,
+            } if a
+                .screens
+                .start
+                .submitted_image
+                .as_ref()
+                .is_some_and(|s| s.input == *id) =>
+            {
+                image_input_event(a, state);
             }
             LinkEvent::Write {
                 id,
@@ -227,6 +278,18 @@ fn load(a: &mut App) {
     s.project = s.saved.project.clone();
     s.with = s.saved.with.clone();
     s.editor.edit.replace_text(&s.saved.text);
+    s.image = s.saved.image.clone().map(DraftImage::new);
+    s.submitted_image = s.saved.submitted_image.clone();
+    if let Some(submitted) = &s.submitted_image {
+        match a.link.outbox().get(submitted.input).map(|e| &e.state) {
+            None | Some(WriteState::Done { .. }) => {
+                clear_draft(s);
+                persist(a);
+            }
+            Some(WriteState::Refused(r)) => s.failure = Some(image_refused(&r.message)),
+            Some(_) => s.failure = Some(IMAGE_UNKNOWN.into()),
+        }
+    }
 }
 fn persist(a: &mut App) {
     let s = &mut a.screens.start;
@@ -236,16 +299,124 @@ fn persist(a: &mut App) {
         with: s.with.clone(),
         last_project: s.saved.last_project.clone(),
         last_with: s.saved.last_with.clone(),
+        image: s.image.as_ref().map(|d| d.snapshot.clone()),
+        submitted_image: s.submitted_image.clone(),
     };
     if next != s.saved {
-        let result = a.link.store().save("start.json", &next);
-        s.saved = next;
-        if let Err(e) = result {
-            a.say(format!(
+        match a.link.store().save("start.json", &next) {
+            Ok(()) => s.saved = next,
+            Err(e) => a.say(format!(
                 "Could not keep the start draft on this device: {e}"
-            ));
+            )),
         }
     }
+}
+
+const IMAGE_UNKNOWN: &str =
+    "The image send was not confirmed. Retry to send it to the same conversation.";
+
+fn image_refused(message: &str) -> String {
+    format!(
+        "The server did not accept the screenshot. Retry to send it to the same conversation. {message}"
+    )
+}
+
+fn clear_draft(s: &mut State) {
+    s.failure = None;
+    s.editor.edit.replace_text("");
+    s.image = None;
+    s.submitted_image = None;
+}
+
+fn finish(a: &mut App, conv: &ConvRef, with: &StartWith) {
+    let s = &mut a.screens.start;
+    clear_draft(s);
+    s.saved.last_project = Some(conv.project.to_string());
+    s.saved
+        .last_with
+        .insert(conv.project.to_string(), with.clone());
+    persist(a);
+    let item = Item::Conversation {
+        project: conv.project.to_string(),
+        id: conv.id.0,
+    };
+    if a.stage == Stage::Start {
+        a.show(Stage::Item(item));
+    } else {
+        a.open.open(item);
+    }
+}
+
+fn image_input_event(a: &mut App, state: &WriteState) {
+    let s = &mut a.screens.start;
+    match state {
+        WriteState::Done { .. } => {
+            if let (Some(submitted), Some(with)) = (s.submitted_image.clone(), s.with.clone()) {
+                finish(a, &submitted.conv, &with);
+            }
+        }
+        WriteState::Refused(r) => s.failure = Some(image_refused(&r.message)),
+        WriteState::Unknown { .. } => s.failure = Some(IMAGE_UNKNOWN.into()),
+        _ => {}
+    }
+}
+
+fn paste(a: &mut App, content: &rune::ClipboardContent, _: &mut Tx) -> bool {
+    let Some(image) = content.image() else {
+        return false;
+    };
+    let s = &mut a.screens.start;
+    if s.frozen() {
+        a.say("Wait for the current screenshot send to finish.");
+        return true;
+    }
+    if s.image.is_some() {
+        a.say("Remove the attached screenshot before pasting another.");
+    } else {
+        if let Some(snapshot) = PngSnapshot::from_bytes(image.png()) {
+            s.image = Some(DraftImage::new(snapshot));
+            s.failure = None;
+            persist(a);
+        } else {
+            a.say("Could not attach the screenshot. It is not a PNG.");
+        }
+    }
+    content.text().is_empty()
+}
+
+fn removable_image(a: &App) -> bool {
+    let s = &a.screens.start;
+    a.stage == Stage::Start
+        && a.focus == Focus::Stage
+        && a.floats.is_empty()
+        && s.pending.is_none()
+        && s.submitted_image.as_ref().is_none_or(|submission| {
+            a.link
+                .outbox()
+                .get(submission.input)
+                .is_none_or(|entry| matches!(entry.state, WriteState::Refused(_)))
+        })
+}
+
+fn remove_image(a: &mut App, _: &mut Tx) {
+    if removable_image(a) {
+        let s = &mut a.screens.start;
+        if let Some(submission) = s.submitted_image.take() {
+            a.link.forget(submission.input);
+        }
+        s.image = None;
+        s.failure = None;
+        persist(a);
+    }
+}
+
+fn retryable_image(a: &App) -> bool {
+    a.screens
+        .start
+        .submitted_image
+        .as_ref()
+        .and_then(|submission| a.link.outbox().get(submission.input))
+        .is_some_and(|entry| entry.can_retry())
 }
 /// Project selection shared by New, Options, and Add extensions.
 pub(crate) fn named_project(a: &App) -> Option<String> {
@@ -282,7 +453,7 @@ fn new(a: &mut App, _: &Invocation, _: &mut Tx) {
     let project = context
         .or_else(|| a.screens.start.project.clone())
         .or_else(|| named_project(a));
-    if a.screens.start.pending.is_none()
+    if !a.screens.start.frozen()
         && let Some(p) = project
     {
         set_project(a, p);
@@ -290,7 +461,7 @@ fn new(a: &mut App, _: &Invocation, _: &mut Tx) {
     a.show(Stage::Start);
 }
 fn resolve(a: &mut App) -> bool {
-    if a.screens.start.pending.is_some() {
+    if a.screens.start.frozen() {
         return false;
     }
     if a.screens.start.project.is_none() {
@@ -358,6 +529,22 @@ pub(crate) fn blocker(a: &App) -> Blocker {
     let Some(project) = projects.iter().find(|x| x.project.as_str() == p) else {
         return Blocker::ChooseProject;
     };
+    if s.image.is_some() {
+        match &s.with {
+            Some(StartWith::Workflow(_)) => {
+                return Blocker::ImageUnsupported("Screenshots need a bare agent, not a workflow.");
+            }
+            Some(StartWith::Model(model))
+                if let Some(models) = a.link.server().models.value()
+                    && !models.iter().any(|m| m.model == *model && m.image_input) =>
+            {
+                return Blocker::ImageUnsupported(
+                    "This server does not advertise image input for the selected model.",
+                );
+            }
+            _ => {}
+        }
+    }
     match &s.with {
         Some(StartWith::Workflow(w)) => {
             if project.missing.contains(w) {
@@ -384,7 +571,26 @@ pub(crate) fn blocker(a: &App) -> Blocker {
 }
 fn send(a: &mut App, _: &Invocation, _: &mut Tx) {
     let s = &a.screens.start;
-    if s.pending.is_some() {
+    if let Some(submitted) = &s.submitted_image {
+        let id = submitted.input;
+        if retryable_image(a) {
+            match a.link.retry(id) {
+                Ok(()) => a.screens.start.failure = None,
+                Err(e) => {
+                    if let Some(words) = copy::project_not_sent(&e, true) {
+                        a.say(words);
+                    }
+                }
+            }
+        } else if a.link.outbox().get(id).is_none() {
+            a.screens.start.submitted_image = None;
+            a.screens.start.failure =
+                Some("The image send was forgotten. The draft is still here.".into());
+            persist(a);
+        }
+        return;
+    }
+    if s.frozen() {
         return;
     }
     match blocker(a) {
@@ -414,16 +620,37 @@ fn send(a: &mut App, _: &Invocation, _: &mut Tx) {
             a.say(super::NOTHING_RECEIVED);
             return;
         }
+        Blocker::ImageUnsupported(words) => {
+            a.say(words);
+            return;
+        }
         Blocker::Ready => {}
     }
     let s = &a.screens.start;
     let (Some(p), Some(w)) = (&s.project, &s.with) else {
         return;
     };
-    let write = Write::Start {
-        project: p.as_str().into(),
-        with: w.clone(),
-        text: s.editor.text().into(),
+    let project = p.as_str().into();
+    let text = s.editor.text().into();
+    let write = match (&s.image, w) {
+        (Some(draft), StartWith::Model(model)) => {
+            if draft.preview(&a.images).error().is_some() {
+                a.say("The screenshot could not be decoded. Remove it and paste a new one.");
+                return;
+            }
+            Write::StartImage {
+                project,
+                model: model.clone(),
+                text,
+                image: draft.snapshot.clone(),
+            }
+        }
+        (Some(_), StartWith::Workflow(_)) => return,
+        (None, _) => Write::Start {
+            project,
+            with: w.clone(),
+            text,
+        },
     };
     match a.link.write(write) {
         Ok(id) => {
@@ -445,7 +672,7 @@ pub(crate) enum ProjectPurpose {
     Add,
 }
 pub(crate) fn project_picker(a: &mut App, purpose: ProjectPurpose) {
-    if matches!(purpose, ProjectPurpose::Start) && a.screens.start.pending.is_some() {
+    if matches!(purpose, ProjectPurpose::Start) && a.screens.start.frozen() {
         return;
     }
     a.link.refresh_catalogue();
@@ -489,7 +716,7 @@ pub(crate) fn project_picker(a: &mut App, purpose: ProjectPurpose) {
     ))));
 }
 fn workflow_picker(a: &mut App) {
-    if a.screens.start.pending.is_some() {
+    if a.screens.start.frozen() {
         return;
     }
     let Some(p) = a.screens.start.project.clone() else {

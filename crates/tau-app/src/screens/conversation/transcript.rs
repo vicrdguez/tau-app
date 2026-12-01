@@ -65,8 +65,8 @@ pub struct Text {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
     Text(Text),
-    /// An image block of an input, never loaded: its MIME type.
-    Image(String),
+    /// The content index in the held entry. The view borrows the image bytes from there.
+    Image(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,7 +271,7 @@ pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
                         UserContent::Text(s) => {
                             texts(*id, c, s).into_iter().map(Body::Text).collect()
                         }
-                        UserContent::Image { mime_type } => vec![Body::Image(mime_type.clone())],
+                        UserContent::Image { .. } => vec![Body::Image(c)],
                     })
                     .collect(),
             }),

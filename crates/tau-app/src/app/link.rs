@@ -30,6 +30,7 @@ pub fn standard() -> Link {
 
 /// `AppSpec::setup`: worker threads wake the window when something waits for `pump`.
 pub fn setup(app: &mut App, waker: rune::Waker) {
+    app.images = rune::ImageCache::new(waker.clone());
     app.link.set_waker(move || waker());
 }
 
