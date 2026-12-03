@@ -40,11 +40,7 @@ fn restart_restores_device_state_without_restoring_the_stage() {
         .composer
         .edit
         .replace_text("unsent draft");
-    a.screens
-        .conversation
-        .conv_mut(&c)
-        .follow
-        .hold(Some(Stop::Head(tau_client::EntryId(12))), None);
+    a.screens.conversation.conv_mut(&c).cursor = Some(Stop::Head(tau_client::EntryId(12)));
     a.screens.decision.page(&d).cursor = Some(Cursor::Text(20));
     a.screens.decision.notes.set(
         &d,
@@ -82,13 +78,7 @@ fn restart_restores_device_state_without_restoring_the_stage() {
         "unsent draft"
     );
     assert_eq!(
-        b.screens
-            .conversation
-            .conv(&c)
-            .unwrap()
-            .follow
-            .cursor()
-            .cloned(),
+        b.screens.conversation.conv(&c).unwrap().cursor,
         Some(Stop::Head(tau_client::EntryId(12)))
     );
     assert_eq!(

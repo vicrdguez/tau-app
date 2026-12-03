@@ -91,7 +91,7 @@ fn records(a: &mut App) {
             .screens
             .conversation
             .conv_mut(&ConvRef::new("render-core", 3));
-        c.follow.hold(Some(stop.clone()), None);
+        c.cursor = Some(stop.clone());
         a.screens.conversation.reveal = Some(Reveal::Top(stop));
     }
 }
