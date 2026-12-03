@@ -572,7 +572,7 @@ A search that matches nothing reads `No matching rows.`
 
 - **Title block:** the project's name (`title.page`); facts line `working directory /home/vrod/src/render · a path on the server`.
 - **Work** (group head): four rows that open a place filtered to this project, setting that place's filter: `Conversations` with `7 · 1 running · 1 failed` at the right, `Open decisions 1` (opens Home at Needs you; Home itself is never filtered), `Faults 1`, and `Metrics` (the board filtered to this project, §5.10). The counts come from the same polls as Home (`client.md` §5) and refresh with them.
-- **Extensions** (group head): `name` (`mono`), kind (`workflow` / `tool`), options state (`all set`, or in rose `3 to set` and `1 doesn't fit`, from the `options` item's errors as §3.2 names them); a missing one reads `missing on the server · its tasks wait and its tools are not offered`. `␣pa` adds extensions. `␣pr` removes them.
+- **Extensions** (group head): `name` (`mono`), kind (`workflow` / `tool`), options state (`all set`, or in rose `3 to set` and `1 doesn't fit`, from the `options` item's errors as §3.2 names them); a missing one reads `missing on the server · its tasks wait and its tools are not offered`. A project with none reads `No extensions.` `␣pa` adds extensions. `␣pr` removes them.
 - **Options · w1**, **Options · websearch** (group heads): one row per schema property, in schema order:
 
 | Schema | Row shows | `⏎` or `i` |

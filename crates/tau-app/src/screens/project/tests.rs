@@ -737,6 +737,23 @@ fn project_list_opens_by_identity_and_counts_use_the_polls() {
 /// place says only `No projects yet`, or prints `␣pb` muted, or its chip and words do nothing
 /// when pressed or open something other than Bind; Home and Projects say it differently.
 #[test]
+fn the_extensions_group_says_when_a_project_has_none() {
+    let texts = |p: &str| {
+        let mut a = App::default();
+        crate::screens::start::scenes::base(&mut a);
+        a.show(Stage::Item(Item::Project(p.into())));
+        crate::app::testing::settle(&mut a.link);
+        let rt = crate::app::testing::window(a);
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+    };
+    assert!(texts("notes-cli").iter().any(|s| s == "No extensions."));
+    assert!(!texts("render-core").iter().any(|s| s == "No extensions."));
+}
+
+#[test]
 fn with_no_projects_home_and_projects_offer_a_pressable_bind() {
     for place in [Place::Home, Place::Projects] {
         let mut a = App::default();
