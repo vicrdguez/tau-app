@@ -52,35 +52,14 @@ pub enum Follow {
     On,
     Off {
         since: Option<EntryId>,
-        cursor: Option<Stop>,
+        /// `␣tf` paused it, so only `G`, `␣tf` or the badge resume it, not reaching the end.
+        held: bool,
     },
 }
 
 impl Follow {
-    pub fn cursor(&self) -> Option<&Stop> {
-        match self {
-            Self::On => None,
-            Self::Off { cursor, .. } => cursor.as_ref(),
-        }
-    }
-
     pub fn on(&self) -> bool {
         matches!(self, Self::On)
-    }
-
-    pub fn hold(&mut self, stop: Option<Stop>, newest: Option<EntryId>) {
-        let since = match self {
-            Self::On => newest,
-            Self::Off { since, .. } => since.or(newest),
-        };
-        *self = Self::Off {
-            since,
-            cursor: stop,
-        };
-    }
-
-    pub fn resume(&mut self) {
-        *self = Self::On;
     }
 }
 
@@ -92,6 +71,8 @@ pub struct Conv {
     pub(super) submission: Option<tau_client::WriteId>,
     /// The composer has the keys.
     pub composing: bool,
+    /// The reader's stop. None tracks the last stop.
+    pub cursor: Option<Stop>,
     pub follow: Follow,
     pub folds: Folds,
     /// The run `␣cx` was sent for: stop stays off until the view shows it gone or a new one.
@@ -105,6 +86,7 @@ impl Default for Conv {
             files: Default::default(),
             submission: None,
             composing: false,
+            cursor: None,
             follow: Follow::On,
             folds: Folds::new(),
             stop_sent: None,
@@ -116,13 +98,7 @@ impl State {
     pub(crate) fn saved(&self) -> Vec<(ConvRef, String, Option<Stop>)> {
         self.convs
             .iter()
-            .map(|(id, c)| {
-                (
-                    id.clone(),
-                    c.composer.text().into(),
-                    c.follow.cursor().cloned(),
-                )
-            })
+            .map(|(id, c)| (id.clone(), c.composer.text().into(), c.cursor.clone()))
             .collect()
     }
 
@@ -226,19 +202,20 @@ pub fn items(app: &App, s: &Shown) -> Vec<Item> {
     }
 }
 
-/// The stop the cursor is on: where it was left, else (follow, or its row gone) the last.
+/// The stop the cursor is on: where it was left, or the last if unset or gone.
 pub fn current_stop(app: &App, s: &Shown) -> Option<Stop> {
     let all = stops(&items(app, s));
     let left = app
         .screens
         .conversation
         .conv(&s.conv)
-        .and_then(|c| c.follow.cursor().cloned());
+        .and_then(|c| c.cursor.as_ref());
     left.filter(|c| all.contains(c))
-        .or_else(|| all.last().cloned())
+        .or_else(|| all.last())
+        .cloned()
 }
 
-/// Follow is on: the cursor tracks the last stop.
+/// Whether the transcript follows its end.
 pub fn following(app: &App) -> bool {
     shown(app).is_none_or(|s| {
         app.screens

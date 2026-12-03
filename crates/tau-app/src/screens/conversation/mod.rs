@@ -39,13 +39,11 @@ use serde_json::Value;
 use tau_client::model::Older;
 use tau_client::shapes::{ConversationState, EntryBody};
 use tau_client::wire::InputMode;
-use tau_client::{
-    EntryId, LinkEvent, NotSent, TaskId, TranscriptKey, Write, WriteCall, WriteState,
-};
+use tau_client::{LinkEvent, NotSent, TaskId, TranscriptKey, Write, WriteCall, WriteState};
 
 use self::attachments::apply_files;
 use self::floats::{Pick, Picker, RecordData, picker_keys};
-use self::state::{Reveal, current_stop, following, shown};
+use self::state::{Follow, Reveal, current_stop, following, shown};
 use self::transcript::{Item, Outcome, Part, Stop, foldables, stops};
 use super::Screen;
 use crate::app::scenes::Scene;
@@ -270,13 +268,13 @@ impl Screen for Conversation {
         if let Some(c) = shown_conv(app) {
             let page = app.screens.conversation.conv_mut(&c);
             page.composing = false;
-            app.screens.conversation.reveal = Some(match page.follow.cursor().cloned() {
-                Some(stop) => Reveal::Restore(stop),
-                None => {
-                    page.follow.resume();
-                    Reveal::Bottom
-                }
-            });
+            if let Some(stop) = page.cursor.clone() {
+                app.screens.conversation.reveal = Some(Reveal::Restore(stop));
+            } else if matches!(page.follow, Follow::Off { held: true, .. }) {
+                app.screens.conversation.reveal = Some(Reveal::Bottom);
+            } else {
+                resume(app);
+            }
         }
     }
 
@@ -351,16 +349,10 @@ fn flush(app: &mut App, tx: &mut Tx) -> bool {
                 return false;
             }
             if stops(&state::items(app, &s)).contains(&stop) {
-                let newest = s.held.and_then(|h| h.newest());
                 tx.scroll_into_view(stop.key());
-                app.screens
-                    .conversation
-                    .conv_mut(&s.conv)
-                    .follow
-                    .hold(Some(stop), newest);
             } else {
-                app.screens.conversation.conv_mut(&s.conv).follow.resume();
-                tx.scroll_to_bottom_instant(view::TRANSCRIPT);
+                resume(app);
+                return flush(app, tx);
             }
         }
     }
@@ -373,9 +365,14 @@ fn at_end(app: &mut App, conv: &tau_client::ConvRef, at: bool) {
     };
     let newest = s.held.and_then(|h| h.newest());
     let follow = &mut app.screens.conversation.conv_mut(conv).follow;
-    match (at, follow.on()) {
-        (true, false) => resume(app),
-        (false, true) => follow.hold(None, newest),
+    match (at, &*follow) {
+        (true, Follow::Off { held: false, .. }) => resume(app),
+        (false, Follow::On) => {
+            *follow = Follow::Off {
+                since: newest,
+                held: false,
+            }
+        }
         _ => {}
     }
 }
@@ -593,7 +590,6 @@ struct Walk {
     conv: tau_client::ConvRef,
     stops: Vec<Stop>,
     at: usize,
-    newest: Option<EntryId>,
     /// Older entries may wait behind the oldest held one.
     older: bool,
 }
@@ -604,7 +600,6 @@ fn walk(app: &App) -> Option<Walk> {
     let at = current_stop(app, &s).and_then(|c| stops.iter().position(|x| *x == c))?;
     Some(Walk {
         at,
-        newest: s.held.and_then(|h| h.newest()),
         older: s
             .held
             .is_some_and(|h| matches!(h.older, Older::Unknown | Older::More { .. })),
@@ -613,29 +608,30 @@ fn walk(app: &App) -> Option<Walk> {
     })
 }
 
-/// The cursor onto stop `to`: the last stop follows again, any other pauses follow.
+/// Selects and reveals a stop. Selecting the last stop also resumes follow.
 fn set_cursor(app: &mut App, w: &Walk, to: usize) {
     if to + 1 == w.stops.len() {
         resume(app);
         return;
     }
-    let c = app.screens.conversation.conv_mut(&w.conv);
-    c.follow.hold(Some(w.stops[to].clone()), w.newest);
-    app.screens.conversation.reveal = Some(Reveal::Into(w.stops[to].clone()));
+    let stop = &w.stops[to];
+    app.screens.conversation.conv_mut(&w.conv).cursor = Some(stop.clone());
+    app.screens.conversation.reveal = Some(Reveal::Into(stop.clone()));
 }
 
-/// Follow pauses where the cursor is.
+/// `␣tf` pauses at the end without moving the cursor.
 fn pause(app: &mut App) {
-    let Some(w) = walk(app) else { return };
-    let c = app.screens.conversation.conv_mut(&w.conv);
-    c.follow.hold(Some(w.stops[w.at].clone()), w.newest);
+    let Some(s) = shown(app) else { return };
+    let since = s.held.and_then(|h| h.newest());
+    app.screens.conversation.conv_mut(&s.conv).follow = Follow::Off { since, held: true };
 }
 
-/// `G`, `␣tf`: the cursor on the last stop, following new ones.
+/// Returns to the end and lets the cursor track the last stop.
 fn resume(app: &mut App) {
     if let Some(c) = shown_conv(app) {
         let conv = app.screens.conversation.conv_mut(&c);
-        conv.follow.resume();
+        conv.follow = Follow::On;
+        conv.cursor = None;
         app.screens.conversation.reveal = Some(Reveal::Bottom);
     }
 }

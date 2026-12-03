@@ -71,7 +71,7 @@ impl Wire {
     }
 
     pub fn deliver_to_all(&self, event: StreamEvent) {
-        for deliver in self.streams.lock().unwrap().drain(..) {
+        for deliver in self.streams.lock().unwrap().iter() {
             deliver(event.clone());
         }
     }

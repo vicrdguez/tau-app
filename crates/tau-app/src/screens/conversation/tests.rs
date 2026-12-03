@@ -8,8 +8,8 @@
 //!   but a follow-up, or either sends empty or white-space text;
 //! - bare `⏎` sends, from Insert or from the composer's Normal mode;
 //! - the composer keeps the text it sent, or loses a draft when `Esc Esc` leaves it;
-//! - the cursor opens anywhere but the last stop with follow on, an upward motion leaves follow
-//!   on, `G` leaves it off, `]t [t ]m [m` stop anywhere but tool rows and message heads;
+//! - the cursor opens anywhere but the last stop, moving to a visible stop pauses follow, scrolling
+//!   away leaves it on, `G` leaves it off, `]t [t ]m [m` miss tool rows or message heads;
 //! - `za` or Enter leaves a fold unchanged, moves the cursor away, or `zR` or `zM` miss a row;
 //! - Enter changes a non-foldable stop, or Enter or `:open` toggles while composing;
 //! - `gd` in an owned conversation opens anything but its owner;
@@ -24,7 +24,7 @@
 use rune::{KeyEvent, Tx};
 use serde_json::Value;
 use tau_client::shapes::ConversationState;
-use tau_client::{ConvRef, TaskId};
+use tau_client::{ConvRef, EntryId, TaskId};
 
 use super::*;
 use crate::app::scenes::on_fixture;
@@ -370,15 +370,13 @@ fn last_stop(a: &App) -> Stop {
 }
 
 #[test]
-fn the_cursor_opens_on_the_last_stop_with_follow_on_and_k_pauses_it() {
+fn the_cursor_opens_on_the_last_stop_and_k_moves_it() {
     let mut a = at("notes-cli", 4);
-    assert!(following(&a));
     assert_eq!(cursor(&a), Some(last_stop(&a)));
     keys(&mut a, "k");
-    assert!(!following(&a), "an upward motion pauses follow");
     assert_ne!(cursor(&a), Some(last_stop(&a)));
     keys(&mut a, "G");
-    assert!(following(&a));
+    assert_eq!(cursor(&a), Some(last_stop(&a)));
 }
 
 fn reader_window() -> rune::Runtime<App> {
@@ -415,6 +413,110 @@ fn wheel(rt: &mut rune::Runtime<App>, dy: f32) {
 }
 
 #[test]
+fn space_tf_pause_survives_a_switch_while_text_streams() {
+    use crate::app::testing::{paired, settle, window_at};
+    use serde_json::json;
+    use tau_client::engine::StreamEvent;
+    use tau_client::sse::Frame;
+
+    let setup = paired(false);
+    let mut a = App::launch(setup.link);
+    on_fixture(&mut a, Stage::Item(conv("render-core", 7)));
+    a.window = [1512., 982.];
+    let mut rt = window_at(a, [1512., 982.]);
+    rt.on_key = Some(input::on_key);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.02);
+    let grow = |rt: &mut rune::Runtime<App>, chunk: usize| {
+        let text = format!("\n\nA new paragraph in chunk {chunk}.").repeat(20);
+        setup
+            .wire
+            .deliver_to_all(StreamEvent::Frame(Frame::Ops(vec![json!([
+                "a",
+                [
+                    "docs",
+                    "pi.live",
+                    "generation",
+                    "message",
+                    "content",
+                    0,
+                    "text"
+                ],
+                text
+            ])])));
+        settle(&mut rt.state.link);
+        rt.invalidate();
+        rt.frame(0.02);
+    };
+
+    reader_key(&mut rt, " ");
+    reader_key(&mut rt, "t");
+    reader_key(&mut rt, "f");
+    assert!(!following(&rt.state), "␣tf pauses");
+    grow(&mut rt, 1);
+    rt.update(|a, _| a.show(Stage::Item(conv("notes-cli", 4))));
+    rt.frame(0.02);
+    rt.update(|a, _| a.show(Stage::Item(conv("render-core", 7))));
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    for chunk in 2..=4 {
+        grow(&mut rt, chunk);
+    }
+    assert!(!following(&rt.state), "the pause outlives the switch");
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(false));
+}
+
+#[test]
+fn streaming_stays_at_the_end_after_k_on_a_transcript_that_fits() {
+    use crate::app::testing::{paired, settle, window_at};
+    use serde_json::json;
+    use tau_client::engine::StreamEvent;
+    use tau_client::sse::Frame;
+
+    let setup = paired(false);
+    let mut a = App::launch(setup.link);
+    on_fixture(&mut a, Stage::Item(conv("render-core", 7)));
+    a.window = [1512., 982.];
+    let mut rt = window_at(a, [1512., 982.]);
+    rt.on_key = Some(input::on_key);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.02);
+
+    let last = last_stop(&rt.state);
+    reader_key(&mut rt, "k");
+    assert_ne!(cursor(&rt.state), Some(last));
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(true));
+    wheel(&mut rt, -6000.);
+    for chunk in 1..=3 {
+        let text = format!("\n\nA new paragraph in chunk {chunk}.").repeat(20);
+        setup
+            .wire
+            .deliver_to_all(StreamEvent::Frame(Frame::Ops(vec![json!([
+                "a",
+                [
+                    "docs",
+                    "pi.live",
+                    "generation",
+                    "message",
+                    "content",
+                    0,
+                    "text"
+                ],
+                text
+            ])])));
+        settle(&mut rt.state.link);
+        rt.invalidate();
+        rt.frame(0.02);
+    }
+    assert_eq!(
+        rt.scroll_at_bottom(view::TRANSCRIPT),
+        Some(true),
+        "new streamed paragraphs should stay in view"
+    );
+}
+
+#[test]
 fn g_lands_on_the_frame_of_the_key() {
     let mut rt = reader_window();
     wheel(&mut rt, 600.);
@@ -426,17 +528,24 @@ fn g_lands_on_the_frame_of_the_key() {
 }
 
 #[test]
-fn the_wheel_releases_a_held_cursor_at_the_end_and_the_badge_resumes_from_above() {
+fn k_above_the_view_pauses_follow_and_the_wheel_and_badge_resume_it() {
     let mut rt = reader_window();
+    reader_key(&mut rt, "9");
     reader_key(&mut rt, "k");
-    wheel(&mut rt, 600.);
     rt.frame(0.02);
-    assert!(!following(&rt.state));
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(false));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("conv-latest"))
+    );
     wheel(&mut rt, -6000.);
     for _ in 0..3 {
         rt.frame(0.02);
     }
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(true));
     assert!(following(&rt.state));
+    assert_eq!(cursor(&rt.state), Some(last_stop(&rt.state)));
     wheel(&mut rt, 600.);
     rt.frame(0.02);
     assert!(
@@ -458,7 +567,10 @@ fn switching_conversations_ignores_the_old_wheel_report_and_restores_a_held_stop
     reader_key(&mut rt, "g");
     reader_key(&mut rt, "g");
     let saved = cursor(&rt.state).unwrap();
-    rt.update(|a, _| a.show(Stage::Item(conv("render-core", 3))));
+    rt.update(|a, _| {
+        a.show(Stage::Item(conv("render-core", 3)));
+        at_end(a, &ConvRef::new("notes-cli", 4), false);
+    });
     rt.frame(0.02);
     assert!(following(&rt.state));
     rt.update(|a, _| a.show(Stage::Item(conv("notes-cli", 4))));
@@ -476,6 +588,29 @@ fn switching_conversations_ignores_the_old_wheel_report_and_restores_a_held_stop
     let stop = rect(&saved.key());
     let view = rect(view::TRANSCRIPT);
     assert!(stop[1] >= view[1] - 1. && stop[1] + stop[3] <= view[1] + view[3] + 1.);
+}
+
+#[test]
+fn space_tf_stays_paused_across_a_conversation_switch_and_end_reports() {
+    let mut rt = reader_window();
+    rt.update(|a, _| keys(a, "<leader>tf"));
+    rt.frame(0.02);
+    assert!(!following(&rt.state));
+    rt.update(|a, _| a.show(Stage::Item(conv("render-core", 3))));
+    rt.frame(0.02);
+    rt.update(|a, _| a.show(Stage::Item(conv("notes-cli", 4))));
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    rt.update(|a, _| at_end(a, &ConvRef::new("notes-cli", 4), true));
+    rt.frame(0.02);
+    assert!(
+        !following(&rt.state),
+        "␣tf pauses until G, ␣tf or the badge"
+    );
+    rt.update(|a, _| keys(a, "<leader>tf"));
+    rt.frame(0.02);
+    assert!(following(&rt.state));
 }
 
 #[test]
@@ -525,11 +660,7 @@ fn enter_toggles_each_foldable_and_keeps_the_cursor_on_it() {
         assert!(!rows.is_empty());
         for (stop, _) in rows {
             let conv = shown_conv(&a).unwrap();
-            a.screens
-                .conversation
-                .conv_mut(&conv)
-                .follow
-                .hold(Some(stop.clone()), None);
+            a.screens.conversation.conv_mut(&conv).cursor = Some(stop.clone());
             for expected in [false, true] {
                 keys(&mut a, "<CR>");
                 assert_eq!(cursor(&a), Some(stop.clone()));
@@ -807,8 +938,7 @@ fn reopening_a_saved_stop_counts_only_new_messages_in_its_badge() {
     a.screens
         .conversation
         .conv_mut(&ConvRef::new("notes-cli", 4))
-        .follow
-        .hold(Some(Stop::Head(EntryId(9))), None);
+        .cursor = Some(Stop::Head(EntryId(9)));
     on_fixture(&mut a, Stage::Item(conv("notes-cli", 4)));
     a.window = [800., 500.];
     let mut rt = crate::app::testing::window_at(a, [800., 500.]);
@@ -819,6 +949,7 @@ fn reopening_a_saved_stop_counts_only_new_messages_in_its_badge() {
             .iter()
             .any(|e| e.text.as_deref() == Some(label))
     };
+    rt.frame(0.02);
     assert!(badge(&rt, "↓ latest"));
 
     let fixture = tau_client::Fixture::design();

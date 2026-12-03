@@ -1,7 +1,7 @@
 //! The conversation's side of the jumplist and hint mode (`grammar.md` §13): its anchor is the stop
-//! the cursor stands on, or `null` while it follows the run.
+//! the cursor stands on, or `null` when the cursor tracks the last stop.
 
-use super::state::{following, items, shown};
+use super::state::{items, shown};
 use super::transcript::{Stop, stops};
 use super::{resume, set_cursor, walk};
 use crate::app::App;
@@ -24,12 +24,12 @@ pub fn targets(app: &App) -> Vec<HintTarget> {
 }
 
 pub fn anchor(app: &App) -> Option<Anchor> {
-    shown(app)?;
-    let stop = if following(app) {
-        None
-    } else {
-        walk(app).map(|w| w.stops[w.at].clone())
-    };
+    let s = shown(app)?;
+    let stop = app
+        .screens
+        .conversation
+        .conv(&s.conv)
+        .and_then(|c| c.cursor.as_ref());
     serde_json::to_value(stop).ok()
 }
 
