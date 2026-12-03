@@ -377,12 +377,29 @@ fn item_el(cx: &Draw, item: &Item) -> El {
             at,
             model,
             parts,
+            took,
         } => {
             let mut c = col()
                 .w_full()
                 .mb(AFTER_MESSAGE)
-                .child(cx.band(&Stop::Head(*head), agent_head(cx, model, *at)));
-            c = c.child(turn_parts(cx, parts));
+                .child(cx.band(&Stop::Head(*head), agent_head(cx, model, *at)))
+                .child(turn_parts(cx, parts));
+            if let Some(duration) = took {
+                let (_, word) = VERBS[head.0 as usize % VERBS.len()];
+                c = c.child(
+                    row()
+                        .px(LANE)
+                        .mt(8.0)
+                        .gap(5.0)
+                        .center_y()
+                        .child(text("✦").font(t.ty.mono).color(t.c.state.ok).w(16.0))
+                        .child(
+                            text(format!("{word} for {}", time::span(*duration)))
+                                .font(t.ty.ui_small)
+                                .color(t.c.fg.muted),
+                        ),
+                );
+            }
             c
         }
         Item::Record {
@@ -965,23 +982,23 @@ fn tool_line(
         )
 }
 
-const VERBS: [&str; 16] = [
-    "Sautéing…",
-    "Cooking…",
-    "Ionizing…",
-    "Zigzagging…",
-    "Razzle-dazzling…",
-    "Photosynthesizing…",
-    "Nucleating…",
-    "Brewing…",
-    "Combobulating…",
-    "Boogieing…",
-    "Befuddling…",
-    "Alchemizing…",
-    "Conjuring…",
-    "Baking…",
-    "Simmering…",
-    "Blanching…",
+const VERBS: [(&str, &str); 16] = [
+    ("Sautéing…", "Sautéed"),
+    ("Cooking…", "Cooked"),
+    ("Ionizing…", "Ionized"),
+    ("Zigzagging…", "Zigzagged"),
+    ("Razzle-dazzling…", "Razzle-dazzled"),
+    ("Photosynthesizing…", "Photosynthesized"),
+    ("Nucleating…", "Nucleated"),
+    ("Brewing…", "Brewed"),
+    ("Combobulating…", "Combobulated"),
+    ("Boogieing…", "Boogied"),
+    ("Befuddling…", "Befuddled"),
+    ("Alchemizing…", "Alchemized"),
+    ("Conjuring…", "Conjured"),
+    ("Baking…", "Baked"),
+    ("Simmering…", "Simmered"),
+    ("Blanching…", "Blanched"),
 ];
 
 pub(super) fn verb(task: tau_client::TaskId, motion: bool, now: Wall) -> &'static str {
@@ -990,7 +1007,7 @@ pub(super) fn verb(task: tau_client::TaskId, motion: bool, now: Wall) -> &'stati
     } else {
         0
     };
-    VERBS[task.0.wrapping_add(turn) as usize % VERBS.len()]
+    VERBS[task.0.wrapping_add(turn) as usize % VERBS.len()].0
 }
 
 fn working(t: Theme, app: &App, s: &Shown) -> Option<El> {

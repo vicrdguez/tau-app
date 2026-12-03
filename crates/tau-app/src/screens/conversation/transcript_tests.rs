@@ -3,6 +3,10 @@
 //!   from yours (D3);
 //! - consecutive agent entries get a header each, or an agent entry after an input or a record
 //!   joins the turn before it;
+//! - a finished turn loses its summary, also while the next run waits for its first message, or
+//!   the live turn or an unfinished ending gets one;
+//! - a summary starts at chrome, an older input, or the wrong side of a steer, ignores the last
+//!   assistant's duration, or shows without usable timestamps;
 //! - a `pi.tool-result` is drawn on its own;
 //! - a tool row's outcome comes from its output's words, or from another call's result, instead
 //!   of `isError` and `pi.live.tools`;
@@ -27,6 +31,7 @@
 //!   text makes a stop.
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tau_client::model::{Gap, Transcript as Held};
@@ -130,6 +135,124 @@ fn non_object_tool_input_is_available_when_the_summary_exceeds_the_row() {
 
 fn build_all(h: &Held) -> Vec<Item> {
     build(h, &HashMap::new())
+}
+
+fn ending(id: u64, reason: &str) -> Value {
+    let mut e = agent(id, json!([{"type": "text", "text": "answer"}]));
+    e["model"][0]["stopReason"] = json!(reason);
+    e
+}
+
+fn summaries(items: &[Item]) -> Vec<(EntryId, Option<Duration>)> {
+    items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Turn { head, took, .. } => Some((*head, *took)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn turn_summary_uses_the_nearest_input_through_chrome_and_the_last_assistant_end() {
+    let mut last = ending(6, "stop");
+    last["model"][0]["durationMs"] = json!(124);
+    let h = held(
+        vec![
+            user(1, "older input", None),
+            user(2, "nearest input", None),
+            json!({"id": 3, "conversationId": 1, "kind": "pi.system", "model": [{"role": "system",
+                "timestamp": 3000, "toolsAdded": [{"name": "bash"}]}]}),
+            agent(4, json!([call("c", "bash", json!({}))])),
+            result(5, "c", false, "ok"),
+            last,
+        ],
+        idle(),
+    );
+    let items = build_all(&h);
+    assert_eq!(
+        summaries(&items),
+        [(EntryId(4), Some(Duration::from_millis(4124)))]
+    );
+    assert_eq!(
+        stops(&items),
+        [
+            Stop::Head(EntryId(1)),
+            Stop::Text(EntryId(1), 0, 0),
+            Stop::Head(EntryId(2)),
+            Stop::Text(EntryId(2), 0, 0),
+            Stop::Chrome(EntryId(3)),
+            Stop::Head(EntryId(4)),
+            Stop::Tool("c".into()),
+            Stop::Text(EntryId(6), 0, 0),
+        ]
+    );
+}
+
+#[test]
+fn turn_summary_only_uses_a_stop_or_length_ending() {
+    for reason in ["toolUse", "error", "aborted", "", "unknown"] {
+        let h = held(vec![ending(1, "stop"), ending(2, reason)], idle());
+        assert_eq!(summaries(&build_all(&h)), [(EntryId(1), None)], "{reason}");
+    }
+
+    let h = held(vec![ending(1, "length"), ending(3, "length")], idle());
+    assert_eq!(
+        summaries(&build_all(&h)),
+        [(EntryId(1), Some(Duration::from_secs(2)))]
+    );
+}
+
+#[test]
+fn turn_summary_needs_both_timestamps() {
+    let mut input = user(2, "no start", None);
+    input["model"][0]["timestamp"] = Value::Null;
+    let mut end = ending(5, "stop");
+    end["model"][0]["timestamp"] = Value::Null;
+    for entries in [
+        vec![user(1, "older input", None), input, ending(3, "stop")],
+        vec![user(1, "input", None), end.clone()],
+        vec![end],
+    ] {
+        let h = held(entries, idle());
+        assert!(matches!(summaries(&build_all(&h)).as_slice(), [(_, None)]));
+    }
+}
+
+#[test]
+fn turn_summary_after_a_steer_uses_its_own_input_and_waits_for_idle() {
+    let entries = vec![
+        user(1, "first input", None),
+        ending(5, "stop"),
+        user(8, "steer", None),
+        ending(10, "stop"),
+        record(11, "w1.design", json!({"text": "a design"}), Some(8)),
+    ];
+    let first = (EntryId(5), Some(Duration::from_secs(4)));
+    let h = held(entries.clone(), running(json!([])));
+    assert_eq!(summaries(&build_all(&h)), [first, (EntryId(10), None)]);
+
+    let h = held(entries, idle());
+    assert_eq!(
+        summaries(&build_all(&h)),
+        [first, (EntryId(10), Some(Duration::from_secs(2)))]
+    );
+}
+
+#[test]
+fn a_finished_turn_keeps_its_summary_while_the_next_run_waits_for_its_first_message() {
+    let h = held(
+        vec![
+            user(1, "first input", None),
+            ending(5, "stop"),
+            user(8, "next input", None),
+        ],
+        running(json!([])),
+    );
+    assert_eq!(
+        summaries(&build_all(&h)),
+        [(EntryId(5), Some(Duration::from_secs(4)))]
+    );
 }
 
 fn turn_parts(items: &[Item]) -> Vec<&Part> {

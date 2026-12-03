@@ -18,6 +18,7 @@
 //! - a mark follows the text rather than the entry's kind: content printing `input` or `agent`
 //!   gets one, a record, tool row, chrome line or queued row gets one, the person and the robot
 //!   swap, or the live message's `agent` header has none;
+//! - a turn summary starts away from X0, sits before the reply, or changes verbs across frames;
 //! - a screen reader says a mark;
 //! - at 800 × 600 the gutter or the 16 px shrink instead of the text column.
 
@@ -203,6 +204,66 @@ fn scene(name: &str) -> App {
     let mut app = App::default();
     scenes::all().iter().find(|(n, _)| *n == name).unwrap().1(&mut app);
     app
+}
+
+#[test]
+fn turn_summary_draws_after_the_reply_and_keeps_its_past_tense_as_the_working_verb_rotates() {
+    use serde_json::json;
+    use tau_client::Wall;
+
+    let mut a = App::default();
+    crate::screens::start::scenes::fixture_with(&mut a, |f| {
+        let open = &mut f["streams"]["open notes-cli #4"]["first"]["ops"][0][1];
+        open["entries"] = json!([
+            {"id": 8, "conversationId": 4, "kind": "pi.user",
+             "model": [{"role": "user", "content": "First input", "timestamp": 1000}]},
+            {"id": 9, "conversationId": 4, "kind": "pi.assistant",
+             "model": [{"role": "assistant", "content": [{"type": "text", "text": "First reply"}],
+                        "timestamp": 42000, "durationMs": 1000, "stopReason": "stop"}]},
+            {"id": 10, "conversationId": 4, "kind": "pi.user",
+             "model": [{"role": "user", "content": "Second input", "timestamp": 50000}]},
+            {"id": 11, "conversationId": 4, "kind": "pi.assistant",
+             "model": [{"role": "assistant", "content": [{"type": "text", "text": "Second reply"}],
+                        "timestamp": 51000, "stopReason": "stop"}]}
+        ]);
+        open["docs"]["pi.live"] = json!({"run": {"taskId": 9}});
+    });
+    scenes::on_fixture(
+        &mut a,
+        Stage::Item(OpenItem::Conversation {
+            project: "notes-cli".into(),
+            id: 4,
+        }),
+    );
+    a.screens.conversation.clock = Some(Wall(64_000));
+
+    let mut d = Drawn::new("one finished turn", a, SIZES[0]);
+    let ink = d.ink();
+    let summary = ink
+        .iter()
+        .find(|e| e.text.as_deref() == Some("Boogied for 42 s"))
+        .expect("the finished turn's summary");
+    let glyph = ink
+        .iter()
+        .find(|e| e.text.as_deref() == Some("✦") && same_line(summary, e))
+        .expect("the summary mark");
+    let reply = ink
+        .iter()
+        .find(|e| e.text.as_deref() == Some("First reply"))
+        .expect("the finished reply");
+    assert!(near(glyph.rect[0], d.x0));
+    assert!(right(glyph) < summary.rect[0]);
+    assert!(reply.rect[1] + reply.rect[3] <= summary.rect[1]);
+    assert!(ink.iter().any(|e| e.text.as_deref() == Some("Boogieing…")));
+
+    d.rt.update(|a, _| a.screens.conversation.clock = Some(Wall(68_000)));
+    d.rt.frame(0.02);
+    let els = d.rt.elements();
+    assert!(els.iter().any(|e| e.text.as_deref() == Some("Befuddling…")));
+    assert!(
+        els.iter()
+            .any(|e| e.text.as_deref() == Some("Boogied for 42 s"))
+    );
 }
 
 /// `render-core #3` with its texts printing the speaker words: your first message `agent` over
