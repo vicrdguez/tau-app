@@ -251,6 +251,8 @@ pub trait Screen: Sync {
         Vec::new()
     }
 
+    fn reveal(&self, _app: &mut App, _tx: &mut Tx) {}
+
     /// Every frame, for every family: timers such as Insert's `jk`. True redraws.
     fn poll(&self, _app: &mut App, _now: f64, _tx: &mut Tx) -> bool {
         false

@@ -34,15 +34,54 @@ struct Thumbnails {
     images: HashMap<(EntryId, usize), rune::Image>,
 }
 
-/// A scroll the next frame makes: keys have no `Tx`, so `poll` asks for it.
+/// A scroll applied by the input transaction, or by poll for a lifecycle change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reveal {
     /// The stop at the transcript's top: a scene's starting view.
     Top(Stop),
     /// Just far enough to show the stop.
     Into(Stop),
-    /// The end, following again.
+    /// Reopen a saved stop once the transcript is loaded.
+    Restore(Stop),
     Bottom,
+}
+
+#[derive(Default)]
+pub enum Follow {
+    #[default]
+    On,
+    Off {
+        since: Option<EntryId>,
+        cursor: Option<Stop>,
+    },
+}
+
+impl Follow {
+    pub fn cursor(&self) -> Option<&Stop> {
+        match self {
+            Self::On => None,
+            Self::Off { cursor, .. } => cursor.as_ref(),
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        matches!(self, Self::On)
+    }
+
+    pub fn hold(&mut self, stop: Option<Stop>, newest: Option<EntryId>) {
+        let since = match self {
+            Self::On => newest,
+            Self::Off { since, .. } => since.or(newest),
+        };
+        *self = Self::Off {
+            since,
+            cursor: stop,
+        };
+    }
+
+    pub fn resume(&mut self) {
+        *self = Self::On;
+    }
 }
 
 /// One conversation's view on this device.
@@ -53,13 +92,10 @@ pub struct Conv {
     pub(super) submission: Option<tau_client::WriteId>,
     /// The composer has the keys.
     pub composing: bool,
-    /// Where the cursor rests; `None` follows the last stop (`spec.md` §5.5 "Follow").
-    pub cursor: Option<Stop>,
+    pub follow: Follow,
     pub folds: Folds,
     /// The run `␣cx` was sent for: stop stays off until the view shows it gone or a new one.
     pub stop_sent: Option<TaskId>,
-    /// The newest entry when follow paused, for `12 new ↓`.
-    pub paused_at: Option<EntryId>,
 }
 
 impl Default for Conv {
@@ -69,10 +105,9 @@ impl Default for Conv {
             files: Default::default(),
             submission: None,
             composing: false,
-            cursor: None,
+            follow: Follow::On,
             folds: Folds::new(),
             stop_sent: None,
-            paused_at: None,
         }
     }
 }
@@ -81,7 +116,13 @@ impl State {
     pub(crate) fn saved(&self) -> Vec<(ConvRef, String, Option<Stop>)> {
         self.convs
             .iter()
-            .map(|(id, c)| (id.clone(), c.composer.text().into(), c.cursor.clone()))
+            .map(|(id, c)| {
+                (
+                    id.clone(),
+                    c.composer.text().into(),
+                    c.follow.cursor().cloned(),
+                )
+            })
             .collect()
     }
 
@@ -192,7 +233,7 @@ pub fn current_stop(app: &App, s: &Shown) -> Option<Stop> {
         .screens
         .conversation
         .conv(&s.conv)
-        .and_then(|c| c.cursor.clone());
+        .and_then(|c| c.follow.cursor().cloned());
     left.filter(|c| all.contains(c))
         .or_else(|| all.last().cloned())
 }
@@ -203,7 +244,7 @@ pub fn following(app: &App) -> bool {
         app.screens
             .conversation
             .conv(&s.conv)
-            .is_none_or(|c| c.cursor.is_none())
+            .is_none_or(|c| c.follow.on())
     })
 }
 

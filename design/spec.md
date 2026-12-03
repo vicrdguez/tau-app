@@ -415,7 +415,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **⌘⏎ sends** in both the composer's Insert and Normal modes; **M-⏎** queues a follow-up. On empty or white-space text neither does anything. **Bare `⏎` never sends from the composer:** in Insert it is a new line; in the composer's Normal mode it does nothing. In Insert the edge is coral and the hints inside at the bottom right read `Esc jk leave Insert · ⌘⏎ steer · M-⏎ follow-up` (running) or `Esc jk leave Insert · ⌘⏎ send`; in the composer's Normal mode `⌘⏎ send · Esc back to the conversation`; without the keys, none. Sends: idle or failed `input {text, requestId}`; running ⌘⏎ adds `whenBusy: "steer"`; M-⏎ `whenBusy: "followUp"`.
 
-**Follow:** on while the cursor is on the last entry; an upward motion pauses it, `12 new ↓` sits at the column's foot above the queue, `G` resumes.
+**Follow.** The transcript follows streamed text at its end. Scrolling away, selecting an earlier stop, or pressing `␣tf` pauses it. The foot shows `↓ latest`, or `N new ↓` for new entries since the pause. Press the badge to return to the end. Scrolling to the end, selecting the last stop, or pressing `␣tf` while paused also resumes follow. `G` lands at the end on the frame of the key. A saved cursor reopens on its stop. Without a saved cursor, the conversation opens at its end.
 
 **Calls and streams:** `open`, `history`, `input`, `continue`, `stop`, `setModel`, `models`.
 

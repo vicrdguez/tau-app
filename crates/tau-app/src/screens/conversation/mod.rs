@@ -268,7 +268,15 @@ impl Screen for Conversation {
     fn shown(&self, app: &mut App) {
         attachments::load(app);
         if let Some(c) = shown_conv(app) {
-            app.screens.conversation.conv_mut(&c).composing = false;
+            let page = app.screens.conversation.conv_mut(&c);
+            page.composing = false;
+            app.screens.conversation.reveal = Some(match page.follow.cursor().cloned() {
+                Some(stop) => Reveal::Restore(stop),
+                None => {
+                    page.follow.resume();
+                    Reveal::Bottom
+                }
+            });
         }
     }
 
@@ -304,19 +312,15 @@ impl Screen for Conversation {
         scenes::all()
     }
 
+    fn reveal(&self, app: &mut App, tx: &mut Tx) {
+        flush(app, tx);
+    }
+
     fn poll(&self, app: &mut App, now: f64, tx: &mut Tx) -> bool {
         let Some(conv) = shown_conv(app) else {
             return false;
         };
-        let mut changed = false;
-        if let Some(reveal) = app.screens.conversation.reveal.take() {
-            match reveal {
-                Reveal::Top(stop) => tx.scroll_key_to(stop.key(), 0.0),
-                Reveal::Into(stop) => tx.scroll_into_view(stop.key()),
-                Reveal::Bottom => tx.scroll_to_bottom(view::TRANSCRIPT),
-            }
-            changed = true;
-        }
+        let mut changed = flush(app, tx);
         let ed = &mut app.screens.conversation.conv_mut(&conv).composer;
         if let Some(due) = ed.jk_deadline() {
             tx.wake_after(Duration::from_secs_f64((due - now).max(0.0)));
@@ -329,6 +333,50 @@ impl Screen for Conversation {
         }
         app.screens.conversation.ticked = count.map(|(t, _)| t);
         changed
+    }
+}
+
+fn flush(app: &mut App, tx: &mut Tx) -> bool {
+    let Some(reveal) = app.screens.conversation.reveal.take() else {
+        return false;
+    };
+    match reveal {
+        Reveal::Top(stop) => tx.scroll_key_to(stop.key(), 0.0),
+        Reveal::Into(stop) => tx.scroll_into_view(stop.key()),
+        Reveal::Bottom => tx.scroll_to_bottom_instant(view::TRANSCRIPT),
+        Reveal::Restore(stop) => {
+            let Some(s) = shown(app) else { return false };
+            if s.docs.is_none() {
+                app.screens.conversation.reveal = Some(Reveal::Restore(stop));
+                return false;
+            }
+            if stops(&state::items(app, &s)).contains(&stop) {
+                let newest = s.held.and_then(|h| h.newest());
+                tx.scroll_into_view(stop.key());
+                app.screens
+                    .conversation
+                    .conv_mut(&s.conv)
+                    .follow
+                    .hold(Some(stop), newest);
+            } else {
+                app.screens.conversation.conv_mut(&s.conv).follow.resume();
+                tx.scroll_to_bottom_instant(view::TRANSCRIPT);
+            }
+        }
+    }
+    true
+}
+
+fn at_end(app: &mut App, conv: &tau_client::ConvRef, at: bool) {
+    let Some(s) = shown(app).filter(|s| &s.conv == conv && s.docs.is_some()) else {
+        return;
+    };
+    let newest = s.held.and_then(|h| h.newest());
+    let follow = &mut app.screens.conversation.conv_mut(conv).follow;
+    match (at, follow.on()) {
+        (true, false) => resume(app),
+        (false, true) => follow.hold(None, newest),
+        _ => {}
     }
 }
 
@@ -572,10 +620,7 @@ fn set_cursor(app: &mut App, w: &Walk, to: usize) {
         return;
     }
     let c = app.screens.conversation.conv_mut(&w.conv);
-    if c.cursor.is_none() {
-        c.paused_at = w.newest;
-    }
-    c.cursor = Some(w.stops[to].clone());
+    c.follow.hold(Some(w.stops[to].clone()), w.newest);
     app.screens.conversation.reveal = Some(Reveal::Into(w.stops[to].clone()));
 }
 
@@ -583,16 +628,14 @@ fn set_cursor(app: &mut App, w: &Walk, to: usize) {
 fn pause(app: &mut App) {
     let Some(w) = walk(app) else { return };
     let c = app.screens.conversation.conv_mut(&w.conv);
-    c.cursor = Some(w.stops[w.at].clone());
-    c.paused_at = w.newest;
+    c.follow.hold(Some(w.stops[w.at].clone()), w.newest);
 }
 
 /// `G`, `␣tf`: the cursor on the last stop, following new ones.
 fn resume(app: &mut App) {
     if let Some(c) = shown_conv(app) {
         let conv = app.screens.conversation.conv_mut(&c);
-        conv.cursor = None;
-        conv.paused_at = None;
+        conv.follow.resume();
         app.screens.conversation.reveal = Some(Reveal::Bottom);
     }
 }
@@ -600,6 +643,10 @@ fn resume(app: &mut App) {
 /// `j k gg G C-d C-u` over the stops. Reaching the first stop asks for older entries, when the
 /// server may hold some (`client.md` §3.3).
 fn reader_motion(app: &mut App, keys: &[Key], count: u32) {
+    if keys == [Key::char('G')] {
+        resume(app);
+        return;
+    }
     let Some(w) = walk(app) else { return };
     let n = count as usize;
     let page = 10 * n;
@@ -610,7 +657,6 @@ fn reader_motion(app: &mut App, keys: &[Key], count: u32) {
         [k] if *k == Key::ctrl('d') => (w.at + page).min(last),
         [k] if *k == Key::ctrl('u') => w.at.saturating_sub(page),
         [g, h] if *g == Key::char('g') && *h == Key::char('g') => 0,
-        [k] if *k == Key::char('G') => last,
         _ => return,
     };
     if to == 0 && w.older {
@@ -649,7 +695,6 @@ fn fold(app: &mut App, inv: &Invocation, _: &mut Tx) {
     let key = inv.keys.get(1).copied();
     let conv = s.conv.clone();
     let cursor = current_stop(app, &s);
-    let following = following(app);
     if key.is_none_or(|k| k == Key::char('a')) {
         if let Some(stop) = cursor {
             toggle(app, stop);
@@ -675,10 +720,7 @@ fn fold(app: &mut App, inv: &Invocation, _: &mut Tx) {
                 _ => return,
             };
             c.folds.insert(stop.clone(), to);
-            // A fold that opens below the followed cursor keeps the cursor on it.
-            if following {
-                c.cursor = Some(stop);
-            }
+            select_stop(app, stop);
         }
     }
 }
@@ -692,17 +734,19 @@ fn toggle(app: &mut App, stop: Stop) {
     else {
         return;
     };
-    let newest = s.held.and_then(|h| h.newest());
-    let conv = s.conv.clone();
-    let c = app.screens.conversation.conv_mut(&conv);
-    if c.cursor.is_none() {
-        c.paused_at = newest;
-    }
+    let c = app.screens.conversation.conv_mut(&s.conv);
     c.folds.insert(stop.clone(), !open);
-    c.cursor = Some(stop.clone());
     c.composing = false;
     app.focus = crate::app::Focus::Stage;
-    app.screens.conversation.reveal = Some(Reveal::Into(stop));
+    select_stop(app, stop);
+}
+
+fn select_stop(app: &mut App, stop: Stop) {
+    if let Some(w) = walk(app)
+        && let Some(to) = w.stops.iter().position(|s| *s == stop)
+    {
+        set_cursor(app, &w, to);
+    }
 }
 
 /// `gd` in an owned conversation: its owner.
