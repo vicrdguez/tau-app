@@ -75,10 +75,11 @@ Automatic resends (the calls marked so in §2.1) follow one schedule per entry:
 
 ### 2.4 Starting a conversation: `create`, then `input`
 
-The start page's `⌘⏎` (`spec.md` §5.2) makes two calls, in order, each its own outbox entry:
+The start page's `⌘⏎` (`spec.md` §5.2) makes two calls, or three for a bare agent with a thinking level, in order, each its own outbox entry:
 
 1. `create {project, workflow}`, or `create {project, model}` for the bare agent (`calls.ts:249-305`). Its result is `{conversation}`. For a bare agent the server sets the model and the project's working directory (`calls.ts:261-266`); for a workflow, the working directory and whatever the workflow's entry sets, after it has checked the workflow's options (`calls.ts:287-303`).
-2. Only on `create`'s `result`: `input {project, conversation, text, requestId}`, with a new request ID, exactly as a composer sends it (`calls.ts:416-449`).
+2. Only on `create`'s `result`, for a bare agent thinking above `off`: `setModel {project, conversation, model, thinkingLevel}`. `create` takes no level, and an unset level is `off`. The `input` is held until `setModel` has a reply, done, refused or unknown, then goes (or waits for the connection, as inputs do): calls run on separate threads, so sent together the first turn could start before the level applies.
+3. Only on `create`'s `result`: `input {project, conversation, text, requestId}`, with a new request ID, exactly as a composer sends it (`calls.ts:416-449`).
 
 Before `create` the client checks the text: empty or white space sends nothing, and over 1 MiB sends nothing and echoes `Over 1 MiB · nothing was sent` (the body limit, `http.ts:11`), so a too-large `input` can't be refused after `create` has made the conversation. From the press until `create` replies or times out, the start page reads `starting…`, its text is read-only, and `⌘⏎`, `M-p` and `M-w` are off; auto-repeat never fires `⌘⏎`. So one press makes at most one `create`. If the stage has left the start page when the `result` comes, the conversation joins the sidebar and the `input` is sent; the stage stays where it is.
 
@@ -179,7 +180,7 @@ All calls of protocol 1 (`packages/host/src/calls.ts:162-616`), with what this c
 | `input` | `conversation`, `text`, `requestId`, `whenBusy?` | `{submission}` | composer, the start page (§2.4) |
 | `continue` | `conversation`, `requestId` | `{submission}` | `␣cc` |
 | `stop` | `conversation` | `{}` | `␣cx` |
-| `setModel` | `conversation`, `model`, `thinkingLevel?` (`off minimal low medium high xhigh max`, `calls.ts:151-159`) | `{}` | `␣cm`, `␣ct` |
+| `setModel` | `conversation`, `model`, `thinkingLevel?` (`off minimal low medium high xhigh max`, `calls.ts:151-159`) | `{}` | `␣cm`, `␣ct`, the start page's bare agent with a level (§2.4) |
 | `inbox` | (no project) | stream of open decisions | Home, the `◆` tag, the sidebar's decision marks, decision liveness |
 | `decision` | `decision` | `{decision, text, then?}`; `then` is the `then` task's state when answered (`calls.ts:505-537`) | Decision view, peek, earlier requests |
 | `answer` | `decision`, `basis`, `choice`, `annotations` | `{decision, repeated}`; no `then` (`calls.ts:563-570`) | readback `y` (`␣ad`, `␣ar`) |
@@ -322,7 +323,7 @@ Kept on this device per server URL, beside the outbox. It survives a restart, is
 | Places | in `places.json`: per place, its `filter` (Conversations `{project, state}`; Timeline, Faults and Metrics `{project}`; Home and Projects none) and its `cursor` (an object ID; on the Metrics board, a pin) | kept when you leave the place and across launches. A cursor whose object is gone moves to the nearest row |
 | Metrics pins | in `metrics.json`, beside `places.json`: `{"pins": [Chart…], "unpinned": Chart \| null}`. A Chart is `{"project", "metric", "filters"?: {attr: value}, "by"?: attr, "range": "1h" \| "24h" \| "7d", "plot"?: {"stat": "total" \| "count" \| "mean" \| "min" \| "max", "mark": "bars" \| "line" \| "band"}}`; an absent `plot` means the kind's default | pins in the order pinned, and never two equal charts; `unpinned` is the one chart left unpinned (`spec.md` §5.10). Optional fields take their defaults, so a file from an older client still loads. The file is read with a read that can fail: one that exists but can't be read is left untouched, never overwritten, and Metrics says `Pinned charts on this device couldn't be read.` In `--demo`, pins last for the session |
 | Last project | a project name | set when `create` from the start page succeeds |
-| Last workflow per project | per project, `{workflow}` or `{model}` for the bare agent | set with the last project |
+| Last workflow per project | per project, `{workflow}` or `{model}` for the bare agent, `provider/model:level` when it thinks above `off` | set with the last project |
 | Start page draft | `{text, project, workflow}` or `{text, project, model}`, or none | kept until `create` succeeds (§2.4) |
 
 The tabs and each list tab's filter of the previous design are gone. The rest of the device-local state is unchanged: composer and note drafts, the outbox (§2), the label cache (§5.1), hidden faults and failed runs, the since-you-left base, the jumplist (`spec.md` §3.3). The app opens on the start page (D11), so the last view shown is not kept.

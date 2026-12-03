@@ -8,7 +8,7 @@ use crate::model::Known;
 use crate::outbox::{AUTO_RESEND_WINDOW, DONE_LINGERS, NotSent, RESEND_DELAYS, Settlement, Write};
 use crate::wire::{
     AnswerResult, BODY_LIMIT, BindResult, DecisionRecord, DecisionStatus, DecisionView, InputMode,
-    input_body,
+    ThinkingLevel, input_body,
 };
 use serde_json::json;
 
@@ -81,7 +81,9 @@ impl Engine {
                         return Err(NotSent::ImageUnsupported);
                     };
                     if !self.server.models.value().is_some_and(|models| {
-                        models.iter().any(|m| m.model == *model && m.image_input)
+                        models
+                            .iter()
+                            .any(|m| m.model == model.model && m.image_input)
                     }) {
                         return Err(NotSent::ImageUnsupported);
                     }
@@ -89,10 +91,9 @@ impl Engine {
                 if probe.to_string().len() > BODY_LIMIT {
                     return Err(NotSent::TooLarge);
                 }
-                let id = self.begin_start(project, with, now)?;
-                if files.is_empty() {
-                    self.starts.insert(id, text);
-                } else {
+                let id = self.begin_start(project, &with, now)?;
+                self.starts.insert(id, Start { with, text });
+                if !files.is_empty() {
                     let entry = self.entry_mut(id).expect("added");
                     entry.pending_image_input = Some(probe);
                     entry.attachments = files;
@@ -106,10 +107,11 @@ impl Engine {
                 text,
                 image,
             } => {
-                let supported =
-                    self.server.models.value().is_some_and(|models| {
-                        models.iter().any(|m| m.model == model && m.image_input)
-                    });
+                let supported = self.server.models.value().is_some_and(|models| {
+                    models
+                        .iter()
+                        .any(|m| m.model == model.model && m.image_input)
+                });
                 if !supported {
                     return Err(NotSent::ImageUnsupported);
                 }
@@ -124,8 +126,10 @@ impl Engine {
                 if input.to_string().len() > BODY_LIMIT {
                     return Err(NotSent::TooLarge);
                 }
-                let id = self.begin_start(project, StartWith::Model(model), now)?;
+                let with = StartWith::Model(model);
+                let id = self.begin_start(project, &with, now)?;
                 self.entry_mut(id).expect("added").pending_image_input = Some(input);
+                self.starts.insert(id, Start { with, text });
                 self.send(id, now);
                 return Ok(id);
             }
@@ -221,7 +225,7 @@ impl Engine {
     fn begin_start(
         &mut self,
         project: Project,
-        with: StartWith,
+        with: &StartWith,
         now: Now,
     ) -> Result<WriteId, NotSent> {
         if self.outbox.starting() {
@@ -230,7 +234,7 @@ impl Engine {
         self.check_writes()?;
         let body = match with {
             StartWith::Workflow(w) => json!({ "project": project, "workflow": w }),
-            StartWith::Model(m) => json!({ "project": project, "model": m }),
+            StartWith::Model(m) => json!({ "project": project, "model": m.model }),
         };
         Ok(self.add(WriteCall::Create, body, true, now))
     }
@@ -270,6 +274,7 @@ impl Engine {
         );
         self.linger.remove(&id);
         self.starts.remove(&id);
+        self.held.remove(&id);
         self.effects.push(Effect::SaveOutbox);
     }
 
@@ -400,6 +405,7 @@ impl Engine {
                 );
                 self.linger.insert(id, now.mono.after(DONE_LINGERS));
                 self.after_done(&entry, result, now);
+                self.release(id, now);
             }
             Outcome::Refused(r)
                 if r.code == RefusalCode::Unauthorized && entry.call.resends().automatic =>
@@ -415,6 +421,7 @@ impl Engine {
                 self.starts.remove(&id);
                 self.after_refused(&entry, &r, now);
                 self.set_state(id, WriteState::Refused(r));
+                self.release(id, now);
             }
             Outcome::Unknown(reason) => {
                 self.starts.remove(&id);
@@ -422,7 +429,17 @@ impl Engine {
                 self.unknown_at.insert(id, seq);
                 let next = self.schedule(&entry, now);
                 self.set_state(id, WriteState::Unknown { reason, next });
+                self.release(id, now);
             }
+        }
+    }
+
+    /// A start's `setModel` has an outcome: its `input` goes now, or at the next connection.
+    fn release(&mut self, set_model: WriteId, now: Now) {
+        if let Some(input) = self.held.remove(&set_model)
+            && self.writes_on()
+        {
+            self.send_final(input, now);
         }
     }
 
@@ -532,9 +549,10 @@ impl Engine {
         );
     }
 
-    /// `create` gave a conversation: send the first input and forget lost text-only creates.
+    /// `create` gave a conversation: set the bare agent's thinking level, send the first input, and forget lost
+    /// text-only creates.
     fn started(&mut self, create: &OutboxEntry, result: &Value, now: Now) {
-        let text = self.starts.remove(&create.id).unwrap_or_default();
+        let start = self.starts.remove(&create.id);
         let (Some(project), Some(n)) = (create.project(), result["conversation"].as_u64()) else {
             return;
         };
@@ -558,9 +576,26 @@ impl Engine {
         for id in lost {
             self.forget(id, now);
         }
-        let with = match (create.body.get("workflow"), create.body.get("model")) {
-            (Some(w), _) => StartWith::Workflow(w.as_str().unwrap_or_default().to_owned()),
-            (_, m) => StartWith::Model(m.and_then(Value::as_str).unwrap_or_default().to_owned()),
+        let (with, text) = match start {
+            Some(Start { with, text }) => (with, text),
+            None => {
+                let with = match (create.body.get("workflow"), create.body.get("model")) {
+                    (Some(w), _) => StartWith::Workflow(w.as_str().unwrap_or_default().to_owned()),
+                    (_, m) => {
+                        StartWith::Model(m.and_then(Value::as_str).unwrap_or_default().into())
+                    }
+                };
+                (with, String::new())
+            }
+        };
+        let set_model = match &with {
+            StartWith::Model(m) if m.thinking != ThinkingLevel::Off => {
+                let body = json!({
+                    "project": project, "conversation": conv.id, "model": m.model, "thinkingLevel": m.thinking,
+                });
+                Some(self.add(WriteCall::SetModel, body, true, now))
+            }
+            _ => None,
         };
         let body = match self
             .entry_mut(create.id)
@@ -578,8 +613,15 @@ impl Engine {
         let input = self.add(WriteCall::Input, body, true, now);
         let files = std::mem::take(&mut self.entry_mut(create.id).expect("listed").attachments);
         self.entry_mut(input).expect("added").attachments = files;
+        let first = match set_model {
+            Some(set_model) => {
+                self.held.insert(set_model, input);
+                set_model
+            }
+            None => input,
+        };
         if self.writes_on() {
-            self.send_final(input, now);
+            self.send_final(first, now);
         }
         self.events.push(LinkEvent::Started {
             conv,
@@ -600,6 +642,7 @@ impl Engine {
             .outbox
             .entries
             .iter()
+            .filter(|e| !self.held.values().any(|input| *input == e.id))
             .filter_map(|e| match e.state {
                 WriteState::Waiting {
                     next: Next::AtConnection,

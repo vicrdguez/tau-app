@@ -1,6 +1,7 @@
 use super::*;
 use crate::{app::Focus, assets::carbon, content::line, frame::SidebarPlace, ui};
 use rune::{col, icon, row, text, text_input};
+use tau_client::wire::ModelChoice;
 
 pub(super) fn save(t: Theme, a: &App) -> Option<El> {
     let p = shown(a)?;
@@ -315,17 +316,26 @@ fn field(t: Theme, a: &App, f: &Field) -> El {
             },
         ));
         if f.schema["format"] == "model"
-            && let Some(name) = a
+            && let Some(choice) = f
+                .value
+                .as_ref()
+                .and_then(Value::as_str)
+                .map(ModelChoice::from)
+        {
+            let thinking = format!("thinking {}", choice.thinking.word());
+            let words = match a
                 .link
                 .server()
                 .models
                 .value()
                 .into_iter()
                 .flatten()
-                .find(|m| Some(m.model.as_str()) == f.value.as_ref().and_then(Value::as_str))
-                .map(|m| &m.name)
-        {
-            value = value.child(line(t, name, t.ty.ui_small, t.c.fg.alt));
+                .find(|m| m.model == choice.model)
+            {
+                Some(m) => format!("{} · {thinking}", m.name),
+                None => thinking,
+            };
+            value = value.child(line(t, &words, t.ty.ui_small, t.c.fg.alt));
         }
         value
     };

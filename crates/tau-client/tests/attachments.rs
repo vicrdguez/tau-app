@@ -115,6 +115,42 @@ fn refused_attachment_input_in_an_existing_conversation_can_retry() {
 }
 
 #[test]
+fn starting_with_files_sets_the_requested_thinking_level_before_the_first_input() {
+    let mut h = server();
+    h.e.write(
+        Write::StartAttachments {
+            project: "p".into(),
+            with: StartWith::Model("faux/echo:high".into()),
+            text: "compare".into(),
+            attachments: vec![snapshot()],
+        },
+        h.now,
+    )
+    .unwrap();
+    let (upload, _) = h.call(CallName::PutAttachment);
+    h.no_calls(CallName::Create);
+    h.done(upload, &json!({"id":ID}));
+    let (create, body) = h.call(CallName::Create);
+    assert_eq!(body, json!({"project":"p","model":"faux/echo"}));
+    h.done(create, &json!({"conversation":7}));
+    h.no_calls(CallName::Input);
+    let (set, body) = h.call(CallName::SetModel);
+    assert_eq!(
+        body,
+        json!({"project":"p","conversation":7,"model":"faux/echo","thinkingLevel":"high"})
+    );
+    h.done(set, &json!({}));
+    let (_, input) = h.call(CallName::Input);
+    assert_eq!(input["conversation"], 7);
+    assert_eq!(input["text"], "compare");
+    assert_eq!(
+        input["attachments"],
+        json!([{"id":ID,"name":"folder/a.txt"}])
+    );
+    h.no_calls(CallName::PutAttachment);
+}
+
+#[test]
 fn failed_upload_never_creates_a_conversation() {
     let mut h = server();
     let id =

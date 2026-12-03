@@ -87,7 +87,8 @@ run("conversation", [
     typing(1.9, str(workdir)), key(2.1, "Tab"),
     key(2.3, "Enter"), typing(2.5, "y"),
     key(4, "w", alt=True), typing(4.2, "Faux echo"), key(4.4, "Enter"),
-    typing(4.6, message), key(4.8, "Enter", cmd=True),
+    typing(4.6, "high"), key(4.8, "Enter"),
+    typing(5.0, message), key(5.2, "Enter", cmd=True),
 ], 10, [f"echo: {message}", "agent", "ui-proof"])
 
 png = state / "clipboard.png"

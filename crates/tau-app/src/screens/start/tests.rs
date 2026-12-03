@@ -246,6 +246,8 @@ fn workflow_model_refresh_keeps_the_filter_and_draft_and_selects_the_new_model()
     frame(&mut a);
     assert_eq!(a.float_edit().text, "GPT-6.2");
     key(&mut a, "<CR>");
+    assert_eq!(picker(&mut a).as_deref(), Some("Thinking"));
+    key(&mut a, "<Esc>");
     assert!(a.floats.is_empty());
     assert_eq!(
         a.screens.start.with,
@@ -326,7 +328,155 @@ fn workflow_picker_searches_models_in_the_same_list() {
         a.screens.start.with,
         Some(StartWith::Model("anthropic/claude-sonnet-4-5".into()))
     );
+    assert_eq!(picker(&mut a).as_deref(), Some("Thinking"));
+}
+
+fn selected(a: &mut App) -> Option<String> {
+    crate::screens::top_float::<Picker>(a).and_then(|p| p.selected.clone())
+}
+
+fn bare(a: &mut App, choice: &str) {
+    set_project(a, "notes-cli".into());
+    a.screens.start.with = Some(StartWith::Model(choice.into()));
+}
+
+#[test]
+fn a_new_bare_model_keeps_the_level_and_esc_keeps_the_model() {
+    let mut a = ready();
+    bare(&mut a, "anthropic/claude-sonnet-4-5:high");
+    key(&mut a, "<M-w>");
+    assert_eq!(
+        selected(&mut a).as_deref(),
+        Some("m:anthropic/claude-sonnet-4-5")
+    );
+    a.float_edit().replace_text("opus");
+    key(&mut a, "<CR>");
+    assert_eq!(
+        a.screens.start.with,
+        Some(StartWith::Model("anthropic/claude-opus-4-5:high".into()))
+    );
+    assert_eq!(picker(&mut a).as_deref(), Some("Thinking"));
+    assert_eq!(selected(&mut a).as_deref(), Some("high"));
+    a.float_edit().replace_text("low");
+    key(&mut a, "<CR>");
     assert!(a.floats.is_empty());
+    assert_eq!(
+        a.screens.start.with,
+        Some(StartWith::Model("anthropic/claude-opus-4-5:low".into()))
+    );
+    set_project(&mut a, "render-core".into());
+    a.screens.start.with = Some(StartWith::Model("anthropic/claude-opus-4-5:low".into()));
+    key(&mut a, "<M-w>");
+    a.float_edit().replace_text("w1");
+    key(&mut a, "<CR>");
+    assert!(a.floats.is_empty(), "a workflow has no level");
+    assert_eq!(a.screens.start.with, Some(StartWith::Workflow("w1".into())));
+    key(&mut a, "<M-w>");
+    a.float_edit().replace_text("haiku");
+    key(&mut a, "<CR>");
+    assert_eq!(selected(&mut a).as_deref(), Some("off"));
+}
+
+#[test]
+fn the_start_line_names_the_level_only_when_it_thinks() {
+    for (choice, name, words) in [
+        (
+            "anthropic/claude-sonnet-4-5:high",
+            "Workflow: bare agent, claude-sonnet-4-5, thinking high, Option-W",
+            Some("thinking high"),
+        ),
+        (
+            "anthropic/claude-sonnet-4-5",
+            "Workflow: bare agent, claude-sonnet-4-5, Option-W",
+            None,
+        ),
+    ] {
+        let mut a = ready();
+        bare(&mut a, choice);
+        let rt = window(a);
+        assert_eq!(named(&spoken(&rt), "start-workflow").name, name);
+        let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+        assert_eq!(
+            texts.iter().any(|t| t.contains("thinking")),
+            words.is_some(),
+            "{texts:?}"
+        );
+        if let Some(words) = words {
+            assert!(texts.iter().any(|t| t.contains(words)), "{texts:?}");
+        }
+    }
+}
+
+#[test]
+fn a_start_with_a_level_sets_it_and_remembers_it() {
+    let mut a = ready();
+    bare(&mut a, "anthropic/claude-sonnet-4-5:high");
+    a.screens.start.editor.edit.replace_text("task");
+    run(&mut a, "start.send");
+    let create = a.screens.start.pending.expect("create in flight");
+    assert_eq!(
+        a.link.outbox().get(create).unwrap().body,
+        serde_json::json!({"project": "notes-cli", "model": "anthropic/claude-sonnet-4-5"})
+    );
+    frame(&mut a);
+    assert_eq!(
+        a.screens.start.saved.last_with.get("notes-cli"),
+        Some(&StartWith::Model("anthropic/claude-sonnet-4-5:high".into()))
+    );
+    let calls: Vec<_> = a.link.outbox().entries().iter().map(|e| e.call).collect();
+    assert_eq!(
+        calls,
+        [WriteCall::Create, WriteCall::SetModel, WriteCall::Input]
+    );
+    let set = &a.link.outbox().entries()[1];
+    assert_eq!(set.body["thinkingLevel"], "high");
+    assert!(
+        a.link
+            .outbox()
+            .entries()
+            .iter()
+            .all(|e| matches!(e.state, WriteState::Done { .. })),
+        "{:?}",
+        a.link.outbox().entries()
+    );
+}
+
+#[test]
+fn a_draft_stored_before_levels_still_loads() {
+    let setup = testing::paired(false);
+    let mut a = App::launch(setup.link);
+    frame(&mut a);
+    a.link
+        .store()
+        .save(
+            "start.json",
+            &serde_json::json!({
+                "text": "old draft",
+                "project": "notes-cli",
+                "with": {"model": "anthropic/claude-opus-4-5"},
+                "last_project": "notes-cli",
+                "last_with": {"notes-cli": {"model": "anthropic/claude-opus-4-5"}},
+            }),
+        )
+        .unwrap();
+    a.screens.start = State::default();
+    a.show(Stage::Start);
+    assert_eq!(a.screens.start.editor.text(), "old draft");
+    assert_eq!(
+        a.screens.start.with,
+        Some(StartWith::Model(ModelChoice {
+            model: "anthropic/claude-opus-4-5".into(),
+            thinking: ThinkingLevel::Off,
+        }))
+    );
+    a.screens.start.with = Some(StartWith::Model("anthropic/claude-opus-4-5:max".into()));
+    persist(&mut a);
+    a.screens.start = State::default();
+    a.show(Stage::Start);
+    assert_eq!(
+        a.screens.start.with,
+        Some(StartWith::Model("anthropic/claude-opus-4-5:max".into()))
+    );
 }
 
 #[test]
@@ -395,17 +545,21 @@ fn clicks_alone_choose_a_project_and_a_workflow_and_start_keeping_the_draft() {
     click(&mut rt, "start-workflow");
     assert_eq!(picker(&mut rt.state).as_deref(), Some("Workflow"));
     click(&mut rt, "pick-m:anthropic/claude-opus-4-5");
+    assert_eq!(picker(&mut rt.state).as_deref(), Some("Thinking"));
+    click(&mut rt, "pick-medium");
     assert!(rt.state.floats.is_empty());
     assert_eq!(
         rt.state.screens.start.with,
-        Some(StartWith::Model("anthropic/claude-opus-4-5".into()))
+        Some(StartWith::Model("anthropic/claude-opus-4-5:medium".into()))
     );
     assert_eq!(draft(&rt.state), kept);
     click(&mut rt, "start-send");
     let id = rt.state.screens.start.pending.expect("a click starts it");
     let entry = rt.state.link.outbox().get(id).unwrap();
-    assert_eq!(entry.body["project"], "notes-cli");
-    assert_eq!(entry.body["model"], "anthropic/claude-opus-4-5");
+    assert_eq!(
+        entry.body,
+        serde_json::json!({"project": "notes-cli", "model": "anthropic/claude-opus-4-5"})
+    );
     assert_eq!(draft(&rt.state).0, kept.0);
 }
 
@@ -630,6 +784,22 @@ fn workflow_and_unadvertised_image_capability_block_start_without_dropping_the_d
 
 #[test]
 fn refusal_keeps_the_original_screenshot_and_acknowledgement_clears_it() {
+    fn await_input(a: &mut App, expected: impl Fn(&WriteState) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            frame(a);
+            if a.link
+                .outbox()
+                .entries()
+                .iter()
+                .any(|e| e.call == WriteCall::Input && expected(&e.state))
+            {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "input did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
     let setup = testing::paired(false);
     let mut a = App::launch(setup.link);
     frame(&mut a);
@@ -649,7 +819,9 @@ fn refusal_keeps_the_original_screenshot_and_acknowledgement_clears_it() {
     paste_png(&mut rt, RED_PNG);
     paste_png(&mut rt, BLUE_PNG);
     click(&mut rt, "start-send");
-    frame(&mut rt.state);
+    await_input(&mut rt.state, |state| {
+        matches!(state, WriteState::Refused(_))
+    });
     rt.invalidate();
     rt.frame(0.02);
     assert_eq!(rt.state.stage, Stage::Start);
@@ -666,7 +838,9 @@ fn refusal_keeps_the_original_screenshot_and_acknowledgement_clears_it() {
     );
     *setup.wire.input_reply.lock().unwrap() = None;
     click(&mut rt, "start-send");
-    frame(&mut rt.state);
+    await_input(&mut rt.state, |state| {
+        matches!(state, WriteState::Done { .. })
+    });
     assert!(matches!(
         rt.state.stage,
         Stage::Item(Item::Conversation { .. })

@@ -248,7 +248,7 @@ fn starts_a_bare_conversation(laptop: &mut Device) -> ConvRef {
     let text = "hello from the e2e test";
     laptop.write(Write::Start {
         project: "bare".into(),
-        with: StartWith::Model("faux/echo".into()),
+        with: StartWith::Model("faux/echo:high".into()),
         text: text.into(),
     });
     let conv = laptop.started();
@@ -257,6 +257,16 @@ fn starts_a_bare_conversation(laptop: &mut Device) -> ConvRef {
     laptop.until("the echo reply on the open stream", |d| {
         d.replies(&conv).contains(&echo)
     });
+    let agent = &laptop.link.server().transcripts[&conv]
+        .docs
+        .value()
+        .expect("the conversation's docs")
+        .agent;
+    assert_eq!(
+        (agent.model.as_deref(), agent.thinking_level.as_deref()),
+        (Some("faux/echo"), Some("high")),
+        "the start's level is set"
+    );
     let transcript = &laptop.link.server().transcripts[&conv];
     let inputs: Vec<_> = transcript
         .entries

@@ -12,6 +12,7 @@ use crate::{
     ui,
 };
 use tau_client::Write;
+use tau_client::wire::{ModelChoice, ThinkingLevel};
 
 pub(crate) fn open_options(a: &mut App, p: String, first: bool) {
     a.screens.project.first_error = first;
@@ -368,23 +369,43 @@ pub(super) fn edit(a: &mut App, inv: &Invocation, _: &mut Tx) {
     };
     if let Some(rows) = choices {
         let id = f.id.clone();
-        let selected = f
+        let subtitle = format!("for {} · {}", id.extension, id.key);
+        let current = f
             .value
-            .map(|v| if model { value_text(&v) } else { v.to_string() });
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(ModelChoice::from);
+        let selected = if model {
+            current.as_ref().map(|c| c.model.clone())
+        } else {
+            f.value.map(|v| v.to_string())
+        };
+        let thinking = current.map_or(ThinkingLevel::Off, |c| c.thinking);
         let mut picker = Picker::new(
             ScreenId::Project,
             if model { "Model" } else { "Choice" },
-            format!("for {} · {}", id.extension, id.key),
+            subtitle.clone(),
             crate::floats::Noun::new("choice", "choices"),
             rows,
             selected,
             Box::new(move |a, v| {
-                let value = if model {
-                    Value::String(v)
-                } else {
-                    serde_json::from_str(&v).unwrap_or(Value::Null)
+                if !model {
+                    let value = serde_json::from_str(&v).unwrap_or(Value::Null);
+                    a.screens.project.drafts.insert(id, value);
+                    return;
+                }
+                let draft = move |a: &mut App, thinking| {
+                    let choice = ModelChoice {
+                        model: v.clone(),
+                        thinking,
+                    };
+                    a.screens
+                        .project
+                        .drafts
+                        .insert(id.clone(), Value::String(choice.to_string()));
                 };
-                a.screens.project.drafts.insert(id, value);
+                draft(a, thinking);
+                start::thinking_picker(a, ScreenId::Project, subtitle, thinking, draft);
             }),
         );
         if model {

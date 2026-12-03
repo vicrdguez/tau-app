@@ -334,8 +334,16 @@ pub struct Engine {
     linger: BTreeMap<WriteId, Mono>,
     /// The sequence number when each write's outcome became unknown: a fresh inbox frame must come after it.
     unknown_at: BTreeMap<WriteId, u64>,
-    /// The start page's text, kept until its `create` answers and the `input` is made.
-    starts: BTreeMap<WriteId, String>,
+    /// The start page's choice and text, kept until its `create` answers and the `input` is made.
+    starts: BTreeMap<WriteId, Start>,
+    /// A start's `input`, by the `setModel` it waits for. Calls run on separate threads, so an input sent with its
+    /// `setModel` could start the first turn before the thinking level applies.
+    held: BTreeMap<WriteId, WriteId>,
+}
+
+struct Start {
+    with: StartWith,
+    text: String,
 }
 
 /// `Slot` ordered, for a stable map.
@@ -386,6 +394,7 @@ impl Engine {
             linger: BTreeMap::new(),
             unknown_at: BTreeMap::new(),
             starts: BTreeMap::new(),
+            held: BTreeMap::new(),
         };
         if let Some((url, device)) = setup.server {
             engine.server.url = Some(url);

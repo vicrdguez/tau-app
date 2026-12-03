@@ -4,7 +4,8 @@ use common::{PNG_BASE64, PNG_BYTES, fixture};
 use serde_json::json;
 use tau_client::PngSnapshot;
 use tau_client::wire::{
-    ModelInfo, Outcome, Paired, ProjectView, RefusalCode, Token, Unknown, parse_reply,
+    ModelChoice, ModelInfo, Outcome, Paired, ProjectView, RefusalCode, ThinkingLevel, Token,
+    Unknown, parse_reply,
 };
 
 #[test]
@@ -36,6 +37,62 @@ fn only_advertised_models_support_image_input() {
 
 fn body(v: &serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(v).unwrap()
+}
+
+#[test]
+fn a_model_choice_takes_its_level_after_the_last_colon() {
+    use ThinkingLevel::*;
+    for (text, model, thinking) in [
+        (
+            "anthropic/claude-sonnet-4-5",
+            "anthropic/claude-sonnet-4-5",
+            Off,
+        ),
+        (
+            "anthropic/claude-sonnet-4-5:high",
+            "anthropic/claude-sonnet-4-5",
+            High,
+        ),
+        ("ollama/llama3:8b", "ollama/llama3:8b", Off),
+        ("ollama/llama3:8b:max", "ollama/llama3:8b", Max),
+        ("x/y:bogus", "x/y:bogus", Off),
+        ("a/b:off", "a/b", Off),
+        ("a/b:minimal", "a/b", Minimal),
+    ] {
+        assert_eq!(
+            ModelChoice::from(text),
+            ModelChoice {
+                model: model.into(),
+                thinking
+            },
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_model_choice_is_written_with_a_suffix_only_when_it_thinks() {
+    let choice = |thinking| ModelChoice {
+        model: "a/b".into(),
+        thinking,
+    };
+    assert_eq!(choice(ThinkingLevel::Off).to_string(), "a/b");
+    assert_eq!(choice(ThinkingLevel::Xhigh).to_string(), "a/b:xhigh");
+    for level in ThinkingLevel::ALL {
+        assert_eq!(serde_json::to_value(level).unwrap(), json!(level.word()));
+        assert_eq!(
+            ModelChoice::from(choice(level).to_string().as_str()),
+            choice(level)
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(choice(ThinkingLevel::High)).unwrap(),
+        json!("a/b:high")
+    );
+    assert_eq!(
+        serde_json::from_value::<ModelChoice>(json!("a/b")).unwrap(),
+        choice(ThinkingLevel::Off)
+    );
 }
 
 #[test]

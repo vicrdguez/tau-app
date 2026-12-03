@@ -79,6 +79,14 @@ pub(super) fn all() -> Vec<Scene> {
             base(a);
             workflow_picker(a);
         }),
+        ("start-thinking-picker", |a| {
+            base(a);
+            set_project(a, "notes-cli".into());
+            a.screens.start.with =
+                Some(StartWith::Model("anthropic/claude-sonnet-4-5:high".into()));
+            workflow_picker(a);
+            crate::app::input::press(a, Key::plain(Code::Enter), false, &mut Tx::default());
+        }),
         ("start-starting", |a| {
             base(a);
             typed(a);
