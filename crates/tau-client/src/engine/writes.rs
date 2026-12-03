@@ -506,6 +506,9 @@ impl Engine {
                     self.projects_changed(now);
                 }
                 self.refresh_catalogue(now);
+                if let Some(p) = project {
+                    self.fetch_options(p, now);
+                }
             }
             WriteCall::SetModel => {}
         }
