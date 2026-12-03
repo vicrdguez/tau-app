@@ -103,6 +103,80 @@ fn inputs(a: &App) -> Vec<Value> {
 }
 
 #[test]
+fn a_file_draft_reopens_only_in_its_conversation_and_cannot_downgrade_to_text() {
+    let setup = crate::app::testing::paired(false);
+    let mut a = App::launch(setup.link);
+    let here = Stage::Item(conv("notes-cli", 4));
+    a.show(here.clone());
+    crate::app::link::settle(&mut a);
+    typed(&mut a, "read the snapshot");
+    apply_files(
+        &mut a,
+        vec![
+            tau_client::AttachmentSnapshot::from_bytes("src/main.rs".into(), &[0xff, 0x00])
+                .unwrap(),
+        ],
+    );
+    send(&mut a, InputMode::FollowUp);
+    assert!(inputs(&a).is_empty());
+    drop(a);
+
+    let mut a =
+        crate::app::testing::launch(setup.dir.path(), &crate::app::testing::fixture().url());
+    a.show(Stage::Item(conv("render-core", 4)));
+    let rt = window(a);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("src/main.rs"))
+    );
+    let mut a =
+        crate::app::testing::launch(setup.dir.path(), &crate::app::testing::fixture().url());
+    a.show(here);
+    let mut rt = window(a);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("src/main.rs"))
+    );
+    compose(&mut rt.state);
+    rt.invalidate();
+    rt.frame(0.02);
+    click(&mut rt, "composer-attachment-remove-0");
+    assert_eq!(composer_edit(&mut rt.state).text, "read the snapshot");
+}
+
+#[test]
+fn sending_two_files_as_follow_up_keeps_their_order_mode_and_conversation() {
+    let mut a = App::default();
+    crate::screens::start::scenes::fixture_with(&mut a, |f| {
+        let calls = f["server"]["discovery"]["reply"]["refused"]["calls"]
+            .as_array_mut()
+            .unwrap();
+        calls.extend(["putAttachment".into(), "getAttachment".into()]);
+    });
+    on_fixture(&mut a, Stage::Item(conv("notes-cli", 4)));
+    apply_files(
+        &mut a,
+        ["src/main", "assets/logo"]
+            .map(|name| {
+                tau_client::AttachmentSnapshot::from_bytes(name.into(), name.as_bytes()).unwrap()
+            })
+            .to_vec(),
+    );
+    send(&mut a, InputMode::FollowUp);
+    let writes = inputs(&a);
+    assert_eq!(writes.len(), 1);
+    let input = &writes[0];
+    assert_eq!(input["conversation"], 4);
+    assert_eq!(input["whenBusy"], "followUp");
+    assert_eq!(input["attachments"][0]["name"], "src/main");
+    assert_eq!(input["attachments"][1]["name"], "assets/logo");
+    send(&mut a, InputMode::FollowUp);
+    assert_eq!(inputs(&a), writes);
+}
+
+#[test]
 fn a_running_conversation_offers_stop_a_failed_one_continue_and_an_idle_one_nothing() {
     assert_eq!(
         segments_of(&at("notes-cli", 4)),

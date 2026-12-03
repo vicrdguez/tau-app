@@ -20,6 +20,9 @@
 //! - the readback's grid cuts a value with `…`: the note scope at 800 px above all, or the scope
 //!   moves anywhere but under the count, aligned to the values, with `K reads them` left above.
 
+#[path = "image_tests.rs"]
+mod images;
+
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -574,6 +577,7 @@ fn press(rt: &mut rune::Runtime<App>, seq: &str) {
     for key in parse_seq(seq).unwrap() {
         input::press(&mut rt.state, key, false, &mut Tx::default());
     }
+    rt.invalidate();
     rt.frame(0.02);
 }
 

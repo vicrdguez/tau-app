@@ -76,11 +76,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1796115983,
-        "narHash": "sha256-B7BI+OUaArzt5DA9JEw3BrDprljRZTKjWGW/ryzjMIk=",
+        "lastModified": 1796281716,
+        "narHash": "sha256-0pNSDLy9Aw264+dVLzklIa+b98gPGJRqkYoeZi5sW4U=",
         "owner": "vicrdguez",
         "repo": "tau",
-        "rev": "e794f73c6f3dc3c5876510ed4a53df657bdc5fa6",
+        "rev": "2895329ca2c4f8ec4d937709c0f6173a5f005f2d",
         "type": "github"
       },
       "original": {

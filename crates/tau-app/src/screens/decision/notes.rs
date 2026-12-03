@@ -5,16 +5,33 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
-use tau_client::DecisionRef;
 use tau_client::store::Store;
 use tau_client::wire::{Annotation, TextRange};
+use tau_client::{AttachmentRef, AttachmentSnapshot, DecisionRef};
 
 const FILE: &str = "decision-notes.json";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoteImage {
+    Captured(AttachmentSnapshot),
+    Recorded(AttachmentRef),
+}
+
+impl NoteImage {
+    pub fn reference(&self) -> AttachmentRef {
+        match self {
+            Self::Captured(s) => s.reference(),
+            Self::Recorded(r) => r.clone(),
+        }
+    }
+}
 
 /// One note: on a range of the basis (UTF-16 code units of `text`), or on the whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<NoteImage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Range<u64>>,
     /// The selection crossed markup or blocks and took the blocks it touched.
@@ -26,6 +43,7 @@ impl Draft {
     pub fn annotation(&self) -> Annotation {
         Annotation {
             text: self.text.clone(),
+            attachments: self.images.iter().map(NoteImage::reference).collect(),
             range: self.range.clone().map(|r| TextRange {
                 start: r.start,
                 end: r.end,
@@ -36,6 +54,12 @@ impl Draft {
     pub fn from_annotation(a: &Annotation) -> Draft {
         Draft {
             text: a.text.clone(),
+            images: a
+                .attachments
+                .iter()
+                .cloned()
+                .map(NoteImage::Recorded)
+                .collect(),
             range: a.range.as_ref().map(|r| r.start..r.end),
             widened: false,
         }
@@ -65,7 +89,7 @@ fn key(d: &DecisionRef) -> String {
 /// Passage notes in text order, then the note on the whole: the order the readback reads and
 /// the answer sends.
 fn ordered(mut drafts: Vec<Draft>) -> Vec<Draft> {
-    drafts.retain(|d| !d.text.trim().is_empty());
+    drafts.retain(|d| !d.text.trim().is_empty() || !d.images.is_empty());
     drafts.sort_by_key(|d| d.range.as_ref().map_or((1, 0, 0), |r| (0, r.start, r.end)));
     drafts
 }

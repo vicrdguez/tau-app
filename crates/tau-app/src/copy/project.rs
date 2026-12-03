@@ -1,10 +1,11 @@
 //! Writes that never left the device.
 use tau_client::outbox::NotSent;
 
-pub fn project_not_sent(reason: &NotSent, start: bool) -> Option<&'static str> {
+pub fn project_not_sent(reason: &NotSent, start: bool) -> Option<&str> {
     Some(match reason {
         NotSent::Empty | NotSent::Starting => return None,
         NotSent::TooLarge => "Over 1 MiB · nothing was sent",
+        NotSent::Attachments(message) => message,
         NotSent::ImageUnsupported => {
             "This server does not advertise image input for the selected model."
         }

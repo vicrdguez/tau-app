@@ -438,6 +438,74 @@ fn refused_first_image_input_survives_link_restart() {
 }
 
 #[test]
+fn uploader_starts_with_the_snapshot_already_on_disk_off_the_ui_thread() {
+    use tau_client::transport::{Deliver, Reply, StreamHandle};
+    use tau_client::{AttachmentSnapshot, OutboxEntry};
+    struct InspectUpload {
+        fixture: FixtureTransport,
+        store: Store,
+        observed: mpsc::Sender<(std::thread::ThreadId, Vec<u8>)>,
+    }
+    impl Transport for InspectUpload {
+        fn call(&self, target: &Target, request: Request, reply: Reply) {
+            if request.call == CallName::PutAttachment {
+                let rows: Vec<OutboxEntry> = self.store.load("outbox.json").unwrap();
+                self.observed
+                    .send((std::thread::current().id(), rows[0].attachments[0].bytes()))
+                    .unwrap();
+                reply(common::outcome(
+                    &json!({"refused":{"code":"bad_request","message":"invalid"}}),
+                ));
+            } else {
+                self.fixture.call(target, request, reply);
+            }
+        }
+        fn open(
+            &self,
+            target: &Target,
+            request: Request,
+            deliver: Deliver,
+        ) -> Box<dyn StreamHandle> {
+            self.fixture.open(target, request, deliver)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut value = Fixture::design().value().clone();
+    value["server"]["discovery"]["reply"]["refused"]["calls"] =
+        json!(["putAttachment", "getAttachment"]);
+    let fixture = Fixture::parse(&value.to_string()).unwrap();
+    let url = fixture.url();
+    let mut store = Store::at(dir.path().to_owned());
+    store.use_server(&url);
+    let config = LinkConfig {
+        dir: Some(dir.path().to_owned()),
+        secrets: Secrets::memory(),
+        clock: Arc::new(ManualClock::new(Now::default())),
+    };
+    let (observed, reports) = mpsc::channel();
+    let mut link = Link::with_transport(
+        config,
+        Arc::new(InspectUpload {
+            fixture: FixtureTransport::new(fixture),
+            store,
+            observed,
+        }),
+    );
+    link.pair(&url, "1234");
+    settle(&mut link);
+    link.write(Write::InputAttachments {
+        conv: ConvRef::new("notes-cli", 4),
+        text: "abc".into(),
+        mode: InputMode::Send,
+        attachments: vec![AttachmentSnapshot::from_bytes("a".into(), b"from draft").unwrap()],
+    })
+    .unwrap();
+    let (thread, bytes) = reports.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(bytes, b"from draft");
+    assert_ne!(thread, std::thread::current().id());
+}
+
+#[test]
 fn a_fresh_link_replays_image_pixels_in_a_transcript() {
     use tau_client::EntryId;
     use tau_client::shapes::{Content, EntryBody};

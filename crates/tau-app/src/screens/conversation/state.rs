@@ -17,7 +17,8 @@ use crate::editor::{Editor, Lines};
 
 #[derive(Default)]
 pub struct State {
-    convs: HashMap<ConvRef, Conv>,
+    pub(super) convs: HashMap<ConvRef, Conv>,
+    pub(super) attachments_loaded: bool,
     thumbnails: RefCell<Thumbnails>,
     /// The wall clock, pinned by scenes and tests to the fixture's `now`.
     pub clock: Option<Wall>,
@@ -48,6 +49,8 @@ pub enum Reveal {
 pub struct Conv {
     /// The composer's draft, kept when the view closes (`spec.md` §3.3).
     pub composer: Editor,
+    pub(super) files: crate::screens::start::files::Files,
+    pub(super) submission: Option<tau_client::WriteId>,
     /// The composer has the keys.
     pub composing: bool,
     /// Where the cursor rests; `None` follows the last stop (`spec.md` §5.5 "Follow").
@@ -63,6 +66,8 @@ impl Default for Conv {
     fn default() -> Self {
         Conv {
             composer: Editor::new("", Lines::Multi),
+            files: Default::default(),
+            submission: None,
             composing: false,
             cursor: None,
             folds: Folds::new(),

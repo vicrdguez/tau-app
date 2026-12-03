@@ -7,7 +7,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-binary, url, code, state = sys.argv[1:]
+from attachment_journeys import folder, followup, review
+
+binary, url, code, state = sys.argv[1:5]
+scope = sys.argv[5:]
+if scope not in ([], ["review"]):
+    raise SystemExit("Expected an optional journey name: review")
 state = Path(state)
 out = Path("target/snaps")
 out.mkdir(parents=True, exist_ok=True)
@@ -22,13 +27,13 @@ def typing(t, text):
     return {"t": t, "type": "type", "text": text, "every": 0.001}
 
 
-def check_picture(name):
+def check_picture(name, colors):
     pixels = subprocess.check_output([
         "magick", str(out / f"e2e-ui-{name}.png"), "-depth", "8", "rgb:-",
     ])
-    for color in (b"\xff\x00\xff", b"\x00\xff\x00"):
-        if color * 8 not in pixels:
-            raise SystemExit(f"{name}: capture does not contain both halves of the pasted image")
+    for color in colors:
+        if bytes.fromhex(color) * 8 not in pixels:
+            raise SystemExit(f"{name}: rendered image is missing color #{color}")
 
 
 def run(name, events, at, expected, *, picture=False, env=None):
@@ -59,7 +64,7 @@ def run(name, events, at, expected, *, picture=False, env=None):
         if not any(text in actual for actual in texts):
             raise SystemExit(f"{name}: tree does not show {text!r}; inspect {tree}")
     if picture:
-        check_picture(name)
+        check_picture(name, ("ff00ff", "00ff00") if picture is True else picture)
     print(f"e2e-ui {name}: passed", flush=True)
 
 
@@ -68,6 +73,10 @@ run("home", [
     key(0.2, "a", cmd=True), typing(0.3, url), key(0.4, "Tab"),
     typing(0.5, code), key(0.6, "Enter"),
 ], 3, ["Home", "ui → 127.0.0.1", "No projects yet"])
+
+if scope == ["review"]:
+    review(url, state, run, key, typing, os.environ.copy())
+    sys.exit(0)
 
 workdir = state / "project"
 workdir.mkdir()
@@ -78,7 +87,8 @@ run("conversation", [
     typing(1.9, str(workdir)), key(2.1, "Tab"),
     key(2.3, "Enter"), typing(2.5, "y"),
     key(4, "w", alt=True), typing(4.2, "Faux echo"), key(4.4, "Enter"),
-    typing(4.6, message), key(4.8, "Enter", cmd=True),
+    typing(4.6, "high"), key(4.8, "Enter"),
+    typing(5.0, message), key(5.2, "Enter", cmd=True),
 ], 10, [f"echo: {message}", "agent", "ui-proof"])
 
 png = state / "clipboard.png"
@@ -103,3 +113,7 @@ run("image-reopened", [
     typing(0.5, reader_code), key(0.6, "Enter"),
     key(3, "Escape"), typing(3.2, " oc"), key(4.2, "Enter"),
 ], 7, [reply, "agent"], env=reader, picture=True)
+
+followup(url, state, run, key, typing)
+folder(url, state, run, key, typing)
+review(url, state, run, key, typing, reader)

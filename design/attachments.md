@@ -1,10 +1,10 @@
 # File snapshots in chats and reviews
 
-**Proposal.** A person comparing two UIs should be able to paste the screenshot they saw. A workflow asking for a review should be able to show the mockup it wants reviewed. Neither should require the reviewer to copy a file into the selected project's repository.
+A chat attachment captures what a person shared. A published figure captures what a workflow asked someone to review. Neither requires the reviewer to copy a file into the selected project's repository.
 
 ## A copy, not access to a device
 
-An attachment is a snapshot of selected bytes. Editing or deleting the original does not change the snapshot. Selecting a client file does not grant the host access to its parent directory. For a folder, the proposed picker shows the files to include before copying anything. It does not mount or sync the folder.
+An attachment is a snapshot of selected bytes. Editing or deleting the original does not change the snapshot. Selecting a client file does not grant the host access to its parent directory. For a folder, the picker shows the files to include before copying anything. It does not mount or sync the folder.
 
 A host path in a prompt means something different. The agent may use its existing tools to read that location at the time of the request. Naming a path does not attach its contents or expand the role's permissions. The conversation still belongs to the selected project. A host path picker is not required to support snapshots.
 
@@ -30,4 +30,4 @@ Published snapshots have no time-based expiry. Keep them while their records rem
 2. **Images published with a review.** Publish a mockup, replace its source, and publish a revision. Reopen both after the worktree is gone. Each shows its own image. A missing source at publication must not produce a decision with a broken figure.
 3. **Images sent with review notes.** Attach a different screenshot to one passage, cancel readback, reopen, and submit. Verify the right note keeps the image and the receiving workflow gets those bytes. An answer retry must not create another attachment or move the image to a different note.
 
-Continuing chats, file selection, folder snapshots, and larger transfers extend this design. Live client filesystem access, a second working directory, and drawing on screenshots are outside it.
+The [snapshot delivery contract](attachment-delivery.md) extends the original inline transport with file and folder selection, continuing chats, and separate uploads. Live client filesystem access, a second working directory, and drawing on screenshots are outside this design.

@@ -2,6 +2,7 @@
 //! its commands and its floats. A screen family edits only its own file (or folder); the app
 //! reaches every family through [`Screen`] and the one table in [`of`].
 
+pub(crate) mod attach_files;
 pub mod connect;
 pub mod conversation;
 pub mod decision;

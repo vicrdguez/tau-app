@@ -54,11 +54,15 @@ The app shows what needs you (open decisions), what broke (failed runs and fault
 
 The app talks to a [tau](https://github.com/vicrdguez/tau) server over HTTP and server-sent events. tau's own docs define the protocol. Where this repository and tau disagree, tau wins.
 
-## Paste a screenshot into a new chat
+## Share a file or screenshot
 
-Choose a project and a bare agent whose model accepts images. Paste one screenshot into the new conversation composer. Add a caption if you want one. Use **Remove** to discard the screenshot, or press `⌘⏎` to start the chat. Other paired clients can see the image in the transcript without access to the source file.
+In a new or continuing chat, paste a screenshot or use the file or folder control. For a folder, review the relative filenames and confirm the selection. Tau copies those files into the draft. You can remove a copy without touching the original. Send the message to share the copies with the host. Sending a follow-up does not create another chat.
 
-The desktop keeps the unsent draft on this device. On send, the host keeps the PNG with the project's history, outside the working repository. The entire request must fit in 1 MiB, including the caption and base64 encoding. Older hosts without image support still accept text chats. Workflow documents and decision notes do not yet accept attachments. See the [snapshot design](design/attachments.md) for retention and the planned review flows.
+A host that supports snapshot uploads accepts up to 128 files and 16 MiB of original bytes in one submission. Only the upload has a larger request budget. The model receives the contents of text files and, if it accepts images, the pixels of static PNGs. Other binary files have a snapshot location on the host; interpreting them requires suitable tools. Selecting a folder does not give the host access to the device.
+
+In a workflow review, open a published figure to inspect it. When the workflow accepts image feedback, paste a screenshot into a passage note. Review the note and its image together before confirming the answer. W1 design reviews use this path. Ordinary Markdown image URLs do not load automatically.
+
+Unsent drafts stay on this device. Published snapshots stay with the project's history, outside its working repository, and have no time-based expiry. See [storage and retention](design/attachments.md) and the [transfer contract](design/attachment-delivery.md).
 
 ## Build and run
 

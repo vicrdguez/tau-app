@@ -127,14 +127,39 @@ pub fn confirm(app: &mut App, _: &Invocation, _: &mut rune::Tx) {
             };
             let basis = view.decision.basis;
             let annotations = app.screens.decision.notes.annotations(&d);
-            app.link
-                .write(Write::Answer {
+            let attachments: Vec<_> = app
+                .screens
+                .decision
+                .notes
+                .of(&d)
+                .iter()
+                .flat_map(|n| &n.images)
+                .filter_map(|img| match img {
+                    super::super::notes::NoteImage::Captured(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect();
+            let write = if attachments.is_empty() {
+                Write::Answer {
                     decision: d.clone(),
                     basis,
                     choice,
                     annotations,
-                })
-                .map(|id| (id, AnswerAction::Answer))
+                }
+            } else {
+                if let Some(reason) = super::super::images::blocked(app, &d) {
+                    app.say(reason);
+                    return;
+                }
+                Write::AnswerAttachments {
+                    decision: d.clone(),
+                    basis,
+                    choice,
+                    annotations,
+                    attachments,
+                }
+            };
+            app.link.write(write).map(|id| (id, AnswerAction::Answer))
         }
         Kind::AgainAfterFault(r) => app
             .link
@@ -158,8 +183,10 @@ pub fn confirm(app: &mut App, _: &Invocation, _: &mut rune::Tx) {
     }
 }
 
-fn not_sent(why: &NotSent) -> &'static str {
+fn not_sent(why: &NotSent) -> &str {
     match why {
+        NotSent::Attachments(reason) => reason,
+        NotSent::TooLarge => "Answer exceeds the server size limit · nothing was sent",
         NotSent::AnswerUnsettled => "an answer is waiting for a reply",
         NotSent::Revoked => "revoked · nothing is sent",
         NotSent::Refused => "refused by the server · nothing is sent",

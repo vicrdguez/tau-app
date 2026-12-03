@@ -29,7 +29,7 @@ pub(super) fn view(t: Theme, a: &App) -> El {
     let s = &a.screens.start;
     let stage_keys = a.focus == Focus::Stage && a.floats.is_empty();
     let active = stage_keys && !s.frozen();
-    let retry = super::retryable_image(a);
+    let retry = super::retryable_input(a);
     let insert = active && super::editor_mode(&s.editor) == crate::keys::Mode::Insert;
     let block = blocker(a);
     let mut edit = s.editor.edit.clone();
@@ -60,14 +60,14 @@ pub(super) fn view(t: Theme, a: &App) -> El {
         let words = if s.pending.is_some() {
             "starting…"
         } else {
-            "sending screenshot…"
+            "sending attachments…"
         };
         text(words).font(t.ty.ui_small).color(t.c.fg.alt)
     } else if !a.floats.is_empty() {
         rune::el().h(16.0)
     } else {
         let word = if retry {
-            "retry screenshot"
+            "retry attachments"
         } else {
             match block {
                 Blocker::Options(_) => "set its options",
@@ -113,28 +113,16 @@ pub(super) fn view(t: Theme, a: &App) -> El {
         )
         .radius(t.l.radius.surface)
         .child(input);
-    if let Some(draft) = &s.image {
-        let image = draft.preview(&a.images);
-        let preview =
-            super::super::screenshot::thumbnail(t, image, "start-image-preview", 144.0, 96.0);
-        let remove = ui::control(
-            text("Remove")
-                .font(t.ty.ui_small)
-                .color(if super::removable_image(a) {
-                    t.c.fg.default
-                } else {
-                    t.c.fg.muted
-                })
-                .px(8.0)
-                .h(24.0),
-            "Remove screenshot".into(),
-            super::removable_image(a),
-            super::remove_image,
-        )
-        .key("start-image-remove");
-        composer = composer.child(row().gap(8.0).center_y().child(preview).child(remove));
+    if !s.files.is_empty() {
+        composer = composer.child(s.files.view(
+            t,
+            a,
+            "start",
+            super::removable_files(a),
+            super::remove_file,
+        ));
         if let Blocker::ImageUnsupported(words) = block
-            && s.submitted_image.is_none()
+            && s.submitted.is_none()
         {
             composer = composer.child(
                 text(words)
@@ -144,7 +132,15 @@ pub(super) fn view(t: Theme, a: &App) -> El {
             );
         }
     }
-    let composer = composer.child(row().child(rune::spacer()).child(footer));
+    let mut controls = row().w_full().center_y();
+    if active {
+        controls = controls.child(crate::screens::attach_files::button(
+            t,
+            a,
+            super::apply_files,
+        ));
+    }
+    let composer = composer.child(controls.child(rune::spacer()).child(footer));
     let part = || row().center_y().gap(8.0);
     let project = |name: &str, body: El| {
         control(

@@ -15,6 +15,7 @@
 //! only through `Link::write` and `Link::retry`; the link refetches it by §5.6's rules.
 
 mod doc;
+mod images;
 mod margin;
 mod nav;
 pub(crate) mod notes;
@@ -168,7 +169,16 @@ impl Screen for Decision {
                 let url = nav::link(a);
                 crate::floats::open_url::confirm(a, url);
             }),
-            ("list.open", |_, _, _| {}),
+            ("list.open", |a, _, _| images::inspect_here(a)),
+            ("peek", |a, _, _| images::detail_here(a)),
+            ("peek.keys", |a, inv, _| {
+                if inv.keys.first().is_some_and(|k| {
+                    k.typed().is_some_and(|c| c == 'K' || c == 'q')
+                        || k.code == crate::keys::Code::Esc
+                }) {
+                    a.close_float();
+                }
+            }),
             ("fold.toggle", fold),
             ("toggle.details", |a, inv, tx| {
                 if inv.applies {
@@ -213,6 +223,9 @@ impl Screen for Decision {
     }
 
     fn keys(&self, app: &mut App, keys: &[Key], count: Option<u32>) -> bool {
+        if !app.floats.is_empty() {
+            return true;
+        }
         if app.screens.decision.editing.is_some() {
             reader::editor_key(app, keys, count)
         } else {
@@ -220,14 +233,15 @@ impl Screen for Decision {
         }
     }
 
-    fn room(&self, _: &App) -> Room {
-        Room::Lift(Some("decision-cursor".into()))
+    fn room(&self, app: &App) -> Room {
+        Room::Lift((app.scope().ctx != Ctx::Peek).then(|| "decision-cursor".into()))
     }
 
     fn shown(&self, app: &mut App) {
         if shown(app).is_none() {
             return;
         }
+        app.screens.decision.thumbnails.get_mut().clear();
         app.screens.decision.notes.load(app.link.store());
         fetch_earlier(app);
         app.screens.decision.reveal = true;

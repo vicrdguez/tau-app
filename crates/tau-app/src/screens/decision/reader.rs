@@ -351,13 +351,16 @@ pub fn whole(app: &mut App) {
 
 /// The draft whose passage holds the cursor, else one starting in the cursor's block.
 fn under_cursor(app: &App, d: &DecisionRef) -> Option<usize> {
+    note_at_cursor(app, d, app.screens.decision.notes.of(d))
+}
+
+pub(super) fn note_at_cursor(app: &App, d: &DecisionRef, notes: &[Draft]) -> Option<usize> {
     let doc = doc(app, d)?;
     let text = &record(app, d)?.text;
     let Cursor::Text(at) = cursor(app, d)? else {
         return None;
     };
     let block = doc.block_of(at);
-    let notes = app.screens.decision.notes.of(d);
     let bytes = |n: &Draft| {
         let r = n.range.clone()?;
         Some(byte_of(text, r.start as usize)?..byte_of(text, r.end as usize)?)
@@ -490,38 +493,41 @@ pub fn editor_key(app: &mut App, keys: &[Key], count: Option<u32>) -> bool {
     true
 }
 
-/// Leaves the note editor for the view, keeping what was typed as the draft (none if empty).
-pub fn finish(app: &mut App) {
-    let Some(e) = app.screens.decision.editing.take() else {
-        return;
-    };
-    let text = e.editor.text().trim_end().to_string();
-    let range = match &e.anchor {
-        Anchor::Whole => None,
-        Anchor::Range { range, .. } => Some(range.clone()),
-    };
-    let widened = matches!(e.anchor, Anchor::Range { widened: true, .. });
+/// Save the editor's text and images together. Pasting saves immediately, even for a new
+/// image-only note that has not yet left Insert.
+pub(super) fn save_edit(app: &mut App, update: impl FnOnce(&mut Vec<super::notes::NoteImage>)) {
     let s = &mut app.screens.decision;
+    let Some(e) = s.editing.as_mut() else { return };
+    let (range, widened) = match &e.anchor {
+        Anchor::Whole => (None, false),
+        Anchor::Range { range, widened } => (Some(range.clone()), *widened),
+    };
+    let d = &e.decision;
+    let mut all = s.notes.of(d).to_vec();
+    let existing = all.iter().position(|n| n.range == range);
+    let mut note = existing.map(|i| all.remove(i)).unwrap_or_else(|| Draft {
+        range: range.clone(),
+        widened,
+        text: String::new(),
+        images: vec![],
+    });
+    note.text = e.editor.text().trim_end().to_owned();
+    update(&mut note.images);
+    let keep = !note.text.trim().is_empty() || !note.images.is_empty();
     let store = app.link.store();
-    let mut all = s.notes.of(&e.decision).to_vec();
-    match (e.draft, text.trim().is_empty()) {
-        (Some(i), true) if i < all.len() => {
-            all.remove(i);
-            s.notes.set(&e.decision, all, store);
+    if keep && existing.is_none() {
+        s.notes.add(d, note, store);
+    } else {
+        if keep {
+            all.push(note);
         }
-        (Some(i), false) if i < all.len() => {
-            all[i].text = text;
-            s.notes.set(&e.decision, all, store);
-        }
-        (_, false) => s.notes.add(
-            &e.decision,
-            Draft {
-                text,
-                range,
-                widened,
-            },
-            store,
-        ),
-        _ => {}
+        s.notes.set(d, all, store);
     }
+    e.draft = s.notes.of(d).iter().position(|n| n.range == range);
+}
+
+/// Leaves the note editor for the view, keeping its draft.
+pub fn finish(app: &mut App) {
+    save_edit(app, |_| {});
+    app.screens.decision.editing = None;
 }

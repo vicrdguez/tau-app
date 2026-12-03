@@ -123,12 +123,12 @@ in
       }
       trap cleanup EXIT
       server_env=$(TAU_STATE=$state TAU_BIN=${tau.tau}/bin/tau TAU_FAUX=1 \
-        TAU_EXTENSIONS="w2=${tau.extension-w2}" tools/e2e/run-server.sh 0 observer)
+        TAU_FAUX_SCRIPT="$state/faux-script.json" TAU_EXTENSIONS="w1=${tau.extension-w1} w2=${tau.extension-w2}" tools/e2e/run-server.sh 0 observer)
       eval "$server_env"
       code=$(HOME="$state" "$TAU_BIN" device pair ui | sed -n 's/^Pairing code: //p')
       export TAU_CLIENT_DIR="$state/client" TAU_TOKEN_DIR="$state/tokens"
-      export TAU_BIN
-      python tools/e2e/ui.py "$PWD/target/debug/tau-app" "$TAU_URL" "$code" "$state"
+      export TAU_BIN TAU_TOKEN PYTHONDONTWRITEBYTECODE=1
+      python tools/e2e/ui.py "$PWD/target/debug/tau-app" "$TAU_URL" "$code" "$state" "$@"
     '';
     dev = ''exec cargo run -p tau-app -- "$@"'';
     fmt = ''

@@ -5,7 +5,7 @@ use rune::{Color, El, col, text};
 use crate::theme::Theme;
 
 use super::outline::outline;
-use super::render::{Flow, Mark, Render};
+use super::render::{Figure, Flow, Mark, Render};
 use super::source::{Ink, prepare};
 
 /// A note's passage, in UTF-8 bytes of the original source. Active notes use the darker tint.
@@ -78,6 +78,14 @@ impl Markdown<'_> {
     }
 
     pub fn build(self) -> El {
+        self.render(None)
+    }
+
+    pub(crate) fn figures(self, draw: &Figure<'_>) -> El {
+        self.render(Some(draw))
+    }
+
+    fn render(self, figure: Option<&Figure<'_>>) -> El {
         let t = self.theme;
         let prepared = prepare(self.source);
         let mut marks = prepared
@@ -145,6 +153,7 @@ impl Markdown<'_> {
         let body = Render {
             t,
             src: &prepared.text,
+            figure,
             marks,
             peek: self.peek,
             streaming: self.streaming,

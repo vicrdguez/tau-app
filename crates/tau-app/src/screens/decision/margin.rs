@@ -8,7 +8,7 @@ use super::state::{Anchor, Editing};
 use crate::app::{App, input};
 use crate::assets::carbon;
 use crate::theme::Theme;
-use crate::ui::{Scope, container, hint};
+use crate::ui::{container, hint};
 
 /// Notes stack this far apart.
 pub const GAP: f32 = 12.0;
@@ -101,7 +101,8 @@ pub fn note(t: Theme, state: &str, mine: bool, body: &str) -> El {
 
 /// The note being typed: the container with a coral edge while it has the caret in Insert, its
 /// head, the text with the caret, and `Esc jk leave Insert` inside at the bottom right.
-pub fn editing(t: Theme, scope: Scope, e: &Editing, keys: bool) -> El {
+pub fn editing(t: Theme, app: &App, e: &Editing, keys: bool) -> El {
+    let scope = app.scope();
     let head = match &e.anchor {
         Anchor::Whole => "note on the whole",
         Anchor::Range { widened: true, .. } => "note on the whole paragraph",
@@ -115,6 +116,7 @@ pub fn editing(t: Theme, scope: Scope, e: &Editing, keys: bool) -> El {
         .color(t.c.fg.default)
         .on_edit(|a: &mut App| a.screens.decision.edit_mut())
         .on_input_key(input::on_field_key)
+        .on_input_paste(super::images::paste)
         .label("Note")
         .key("decision-note");
     let inserting = keys && e.inserting();
@@ -144,6 +146,21 @@ pub fn editing(t: Theme, scope: Scope, e: &Editing, keys: bool) -> El {
                     ),
             )
             .child(field.w_full().mt(3.0))
+            .children(
+                e.draft
+                    .and_then(|i| app.screens.decision.notes.of(&e.decision).get(i))
+                    .into_iter()
+                    .flat_map(|n| {
+                        super::images::note_images(t, app, &e.decision, n, "note-image", true)
+                    }),
+            )
+            .children(
+                (keys && super::images::blocked(app, &e.decision).is_none()).then(|| {
+                    text("Paste a screenshot")
+                        .font(t.ty.ui_small)
+                        .color(t.c.fg.muted)
+                }),
+            )
             .child(foot),
     )
     .px(14.0)
