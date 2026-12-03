@@ -30,7 +30,7 @@ Notation: `␣` is the leader (Space). `⏎` Enter. `C-x` Ctrl-x, `M-x` Option-x
 | Server | `SERVER` | coral | `␣os`, the server line, the `Server` row | `Esc`, `q` | `j k` scroll |
 | Peek | `PEEK` | coral | `K` on a list row under a 1000 px stage, or on an open item | `K`, `q`, `Esc` | `j k` move the cursor under it, `⏎` opens |
 
-The badge is the bottom bar's first segment: square, 26 px tall, Iosevka 11/14 600 tracked +0.08 em on `surface.cursor.side`, with a 2 px left edge in the mode's colour. Cursor shapes: block (Normal), bar (Insert), underline (Operator-pending), none (Readback). Every float that takes the keys names its own mode, never `NORMAL`: the pickers (palette, find, project, workflow, model, thinking, filter, and the Metrics pickers) and the bind and add-extension checklists are `COMMAND`; the bind float's text fields are `INSERT`; the readback, send-again, the not-recorded reply and Confirm are `READBACK`; the outbox is `OUTBOX`, the Server float `SERVER`, the peek float `PEEK`. The sidebar and which-key are not modes: the badge stays `NORMAL`, and which-key shows the pending keys.
+The badge is the bottom bar's first segment: square, 26 px tall, Iosevka 11/14 600 tracked +0.08 em on `surface.cursor.side`, with a 2 px left edge in the mode's colour. Cursor shapes: block (Normal), bar (Insert), underline (Operator-pending), none (Readback). Every float that takes the keys names its own mode, never `NORMAL`: the pickers (palette, find, project, workflow, model, thinking, filter, and the Metrics pickers) and the Bind, Add, and Remove checklists are `COMMAND`; the bind float's text fields are `INSERT`; the readback, send-again, the not-recorded reply and Confirm are `READBACK`; the outbox is `OUTBOX`, the Server float `SERVER`, the peek float `PEEK`. The sidebar and which-key are not modes: the badge stays `NORMAL`, and which-key shows the pending keys.
 
 ## 3. Contexts and focus
 
@@ -54,10 +54,10 @@ global
 │  └─ start        the start page's composer
 └─ hint
 picker             palette, find, project, workflow, model, thinking, filter, the Metrics pickers
-bind               the bind float's two text fields, and the bind and add-extension checklists
+bind               the bind float's two text fields, and the Bind, Add, and Remove checklists
 readback           the answer readback, send again
 reply              the not-recorded reply
-confirm            before bind, addExtensions and pairing over plain HTTP
+confirm            before Bind, Add, Remove, and pairing over plain HTTP
 outbox             the outbox float
 server             the Server float
 peek               the K float
@@ -129,7 +129,7 @@ commands:  n next decision   . find anything   ; commands   y yank to clipboard
 | `␣a` ◇ answer | `d` answer this decision · `r` send the answer again |
 | `␣c` conversation | `n` new conversation (the start page) · `x` stop the run · `c` continue a failed run · `m` switch model · `t` thinking level · `f` queue as follow-up |
 | `␣o` open | `h` home · `c` conversations · `t` timeline · `f` faults · `p` projects · `m` metrics · `s` server and streams |
-| `␣p` project | `b` bind a project · `a` add extensions · `o` this project's options · `f` filter this place, or a chart's project |
+| `␣p` project | `b` bind a project · `a` add extensions · `r` remove extensions · `o` this project's options · `f` filter this place, or a chart's project |
 | `␣m` this view | decision: `n` note on paragraph or selection · `w` note on the whole basis. project: `s` save option drafts (`:w`) · `r` reset field to default. metrics: `n` new chart. chart: `p` pin · `m` metric · `r` range · `g` split · `f` keep only · `t` plot |
 | `␣r` recover | `u` outbox · `t` retry the call, same body · `c` reconnect now · `p` pair again |
 | `␣t` toggle | `f` follow the run · `s` basis as source text · `h` show hidden failures · `b` sidebar · `d` details panel |
@@ -176,8 +176,8 @@ Every bottom float is one component (`../spec.md` §6), and one that takes the k
 
 - `:` takes ex names from the table (`:w`, `:answer`, `:theme`, `:bind`). `Tab` completes; Up/Down walk the history.
 - **Palette** (`␣;`, `⌘K`): every command as `desc · :ex · keys`, with `◇` on answers; one that can't run here is listed with the reason. Choosing an answer command opens its readback.
-- **Pickers** (`␣.`, `M-p` and `M-w` on the start page, `␣cm`, `␣ct`, `␣pf`, `␣pa` when no view names a project, and the Metrics pickers `␣mn`, `␣mm`, `␣mr`, `␣mg`, `␣mf`, `␣mt`): `C-j C-k` move, `C-n C-p` page the preview, `⏎` chooses, and in the start page's and option fields' pickers a press on a row chooses it; `Esc C-c` cancel. Results freeze once you move. Group heads (Settings, the Metrics pickers) are never selectable, and the cursor skips them. Every picker is one step: `M-w` lists the workflows and the models together; a Metrics picker makes one choice and closes.
-- **The bind and add-extension checklists** (`bind.keys`): `j k`, `C-j C-k`, `C-n C-p` and Down Up move, `␣` ticks or unticks the row under the cursor, `⏎` goes on to Confirm, `Esc C-c` cancel. `Tab` and `S-Tab` walk the bind float's regions (name, working directory, extensions), wrapping, and never tick.
+- **Pickers** (`␣.`, `M-p` and `M-w` on the start page, `␣cm`, `␣ct`, `␣pf`, `␣pa` and `␣pr` when the project rule leaves no project selected, and the Metrics pickers `␣mn`, `␣mm`, `␣mr`, `␣mg`, `␣mf`, `␣mt`): `C-j C-k` move, `C-n C-p` page the preview, `⏎` chooses, and in the start page's and option fields' pickers a press on a row chooses it; `Esc C-c` cancel. Results freeze once you move. Group heads (Settings, the Metrics pickers) are never selectable, and the cursor skips them. Every picker is one step: `M-w` lists the workflows and the models together; a Metrics picker makes one choice and closes.
+- **The Bind, Add, and Remove checklists** (`bind.keys`): `j k`, `C-j C-k`, `C-n C-p` and Down Up move, `␣` ticks or unticks the row under the cursor, `⏎` goes on to Confirm, `Esc C-c` cancel. `Tab` and `S-Tab` walk the bind float's regions (name, working directory, extensions), wrapping, and never tick. They do nothing in Add and Remove.
 - **The bottom bar** (26 px, always there) holds the badge, pending keys, the echo and the save state; while the sidebar is hidden, the count tags and abnormal server state at its right end. The echo is the last transient message: it never repeats the bar and prints no key chips. Anything the user must act on is a notice band, never only an echo. `:messages` keeps the history.
 
 ## 9. Printed keys

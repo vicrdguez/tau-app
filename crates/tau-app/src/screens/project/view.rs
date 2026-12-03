@@ -252,13 +252,15 @@ pub(super) fn view(t: Theme, a: &App) -> El {
                 )),
         );
     }
-    doc = doc.child(
-        text("An extension can't be removed from a project.")
-            .font(t.ty.prose_small)
-            .color(t.c.fg.alt)
-            .pl(40.0)
-            .mt(8.0),
-    );
+    if project.extensions.is_empty() {
+        doc = doc.child(
+            text("No extensions.")
+                .font(t.ty.prose_small)
+                .color(t.c.fg.alt)
+                .pl(40.0)
+                .mt(8.0),
+        );
+    }
     let mut extension = String::new();
     for f in fields(a, p) {
         if extension != f.id.extension {

@@ -62,6 +62,10 @@ pub enum Write {
         project: Project,
         extensions: Vec<String>,
     },
+    RemoveExtensions {
+        project: Project,
+        extensions: Vec<String>,
+    },
     Answer {
         decision: DecisionRef,
         basis: EntryId,
@@ -131,6 +135,7 @@ pub enum WriteCall {
     SetOptions,
     Bind,
     AddExtensions,
+    RemoveExtensions,
     Answer,
     Create,
 }
@@ -161,7 +166,7 @@ impl WriteCall {
         let (automatic, retry) = match self {
             WriteCall::Input | WriteCall::Continue => (true, Yes),
             WriteCall::SetModel | WriteCall::SetOptions => (true, NotRestored),
-            WriteCall::Bind | WriteCall::AddExtensions => (true, Yes),
+            WriteCall::Bind | WriteCall::AddExtensions | WriteCall::RemoveExtensions => (true, Yes),
             WriteCall::Answer | WriteCall::Create | WriteCall::Stop => (false, No),
         };
         Resends { automatic, retry }

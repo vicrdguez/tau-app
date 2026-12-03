@@ -44,7 +44,7 @@ Every write call (tier `write` or `decide` in `keymap.toml`) is written to the *
 |---|---|---|
 | `input`, `continue` | resends the same body on the schedule of §2.2 | same request ID: the server returns the first submission (`docs/core/host.md:55`) |
 | `setModel`, `setOptions` | resends the same body on the schedule of §2.2, but never after a restart of the client: a restored entry reads `may not have been applied · set it again` and `␣rt` is off for it | the same value comes back (`host.md` table, "A resend"); after a restart another device or the workflow may have set a newer value |
-| `bind`, `addExtensions` | resends the same body on the schedule of §2.2 | `bind` returns `repeated: true` (`projects.ts:211-214`); the same names change nothing |
+| `bind`, `addExtensions`, `removeExtensions` | resends the same body on the schedule of §2.2 | `bind` returns `repeated: true` (`projects.ts:211-214`). Adding an already-bound name or removing an absent name changes nothing. |
 | `answer` | **never by the outbox.** The entry reads `? answer · render-core · Review the design #2 · no reply · open the decision to send it again` (the stored decision ID, `w1:3:design#2`, when the title is not held), and `␣rt` is off for it; `⏎` on it opens that decision. §2.3 | an equal resend after a fault starts the `then` task again (`docs/core/primitives.md:138`), so only the human sends it, through the readback (`spec.md` §5.7) |
 | `create` | **never automatically**, and its `input` is not sent (§2.4). `␣rt` is off for it: the start page keeps the text, and `⌘⏎` there tries again. Entry: `No reply · a conversation may have been created · try again from the start page` | a retried `create` makes a second conversation, an accepted limit (`docs/core/README.md`, "Accepted limits") |
 | `stop` | **never**. Entry: `No reply · the run may have stopped` | a second `stop` ends whatever runs then (`host.md:56`) |
@@ -170,7 +170,8 @@ All calls of protocol 1 (`packages/host/src/calls.ts:162-616`), with what this c
 | `models` | (no project) | `items: {model, name}` | model pickers, `model` option fields, the start page's bare agent |
 | `projects` | (no project) | `items: {project, workdir, extensions, missing}` | Home, Projects, project pickers, the start page |
 | `bind` | `workdir`, `extensions` (may be empty, `docs/core/host.md:73`) | `{project, repeated}` | bind float |
-| `addExtensions` | `extensions` | `{project}` | add-extensions picker |
+| `addExtensions` | `extensions` | `{project}` | Add extensions |
+| `removeExtensions` | `extensions` (array of names; absent names are ignored) | `{project}` | Remove extensions |
 | `options` | | `items: {extension, schema, value, errors}`; a secret's value is `true` (`options.ts:71-77`) | Project view, the start page (missing options) |
 | `setOptions` | `extension`, `patch` (`null` resets a key, `options.ts:93`) | `{value}` | Project view `:w` |
 | `create` | `workflow` or `model` | `{conversation}` (`calls.ts:249-305`) | the start page (§2.4) |

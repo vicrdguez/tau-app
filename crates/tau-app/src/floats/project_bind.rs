@@ -4,7 +4,7 @@ use crate::{
     assets::carbon,
     content::line,
     editor::{Editor, Lines},
-    keys::{Ctx, Mode},
+    keys::{Ctx, Mode as KeyMode},
     screens::{ScreenFloat, ScreenId},
     theme::Theme,
     ui::{self, Badge, Scope, Shell},
@@ -17,13 +17,18 @@ pub enum Part {
     Directory,
     Extensions,
 }
+pub enum Mode {
+    Bind,
+    Add(String),
+    Remove(String),
+}
 pub struct Extension {
     pub name: String,
-    pub workflow: bool,
+    pub kind: &'static str,
     pub checked: bool,
 }
 pub struct Bind {
-    pub project: Option<String>,
+    pub mode: Mode,
     pub name: Editor,
     pub directory: Editor,
     pub part: Part,
@@ -33,14 +38,13 @@ pub struct Bind {
     pub error: Option<(Part, String)>,
 }
 impl Bind {
-    pub fn new(project: Option<String>, extensions: Vec<Extension>) -> Self {
-        let part = if project.is_some() {
-            Part::Extensions
-        } else {
-            Part::Name
+    pub fn new(mode: Mode, extensions: Vec<Extension>) -> Self {
+        let part = match mode {
+            Mode::Bind => Part::Name,
+            Mode::Add(_) | Mode::Remove(_) => Part::Extensions,
         };
         Self {
-            project,
+            mode,
             name: Editor::inserting("", Lines::Single),
             directory: Editor::inserting("", Lines::Single),
             part,
@@ -72,12 +76,12 @@ impl ScreenFloat for Bind {
         if self.part == Part::Extensions {
             Scope {
                 ctx: Ctx::Bind,
-                mode: Mode::Command,
+                mode: KeyMode::Command,
             }
         } else {
             Scope {
                 ctx: Ctx::Bind,
-                mode: Mode::Insert,
+                mode: KeyMode::Insert,
             }
         }
     }
@@ -98,7 +102,7 @@ impl ScreenFloat for Bind {
     fn view(&self, t: Theme, a: &App) -> El {
         let active = matches!(a.floats.last(), Some((crate::floats::Float::Screen(_), _)));
         let mut body = col().w_full().gap(8.0);
-        if self.project.is_none() {
+        if matches!(self.mode, Mode::Bind) {
             for (label, part, ed) in [
                 ("name", Part::Name, &self.name),
                 ("working directory", Part::Directory, &self.directory),
@@ -175,11 +179,7 @@ impl ScreenFloat for Bind {
                     .color(t.c.fg.alt),
                 )
                 .child(line(t, &e.name, t.ty.mono, t.c.fg.default).w(84.0))
-                .child(
-                    text(if e.workflow { "workflow" } else { "tool" })
-                        .font(t.ty.ui)
-                        .color(t.c.fg.alt),
-                );
+                .child(text(e.kind).font(t.ty.ui).color(t.c.fg.alt));
             checklist = checklist.child(
                 ui::float_row(
                     t,
@@ -196,20 +196,16 @@ impl ScreenFloat for Bind {
             );
         }
         body = body.child(ui::kv_list(t, "extensions", checklist));
+        let (title, subtitle, verb) = match &self.mode {
+            Mode::Bind => ("Bind a project", None, "bind"),
+            Mode::Add(p) => ("Add extensions", Some(format!("to {p}")), "add"),
+            Mode::Remove(p) => ("Remove extensions", Some(format!("from {p}")), "remove"),
+        };
         let scope = self.scope();
         let hints = if self.part == Part::Extensions {
             vec![
                 ui::float_hint(t, scope, &["<Space>"], "toggle"),
-                ui::float_hint(
-                    t,
-                    scope,
-                    &["<CR>"],
-                    if self.project.is_some() {
-                        "add"
-                    } else {
-                        "bind"
-                    },
-                ),
+                ui::float_hint(t, scope, &["<CR>"], verb),
                 ui::float_hint(t, scope, &["<Esc>"], "cancel"),
             ]
         } else {
@@ -222,15 +218,8 @@ impl ScreenFloat for Bind {
             t,
             Shell {
                 tag: None,
-                title: ui::title(
-                    t,
-                    if self.project.is_some() {
-                        "Add extensions"
-                    } else {
-                        "Bind a project"
-                    },
-                ),
-                subtitle: self.project.as_ref().map(|p| format!("to {p}")),
+                title: ui::title(t, title),
+                subtitle,
                 meta: None,
                 body,
                 input: None,

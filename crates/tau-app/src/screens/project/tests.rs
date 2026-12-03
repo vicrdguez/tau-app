@@ -312,6 +312,74 @@ fn add_extensions_excludes_bound_extensions_and_requires_confirm() {
     );
 }
 
+#[test]
+fn remove_extensions_lists_bound_names_and_sends_only_confirmed_choices() {
+    let mut a = ready();
+    crate::screens::start::scenes::fixture_with(&mut a, |v| {
+        let project = &mut v["calls"]["projects"]["result"]["items"][2];
+        project["extensions"] = json!(["websearch", "w1", "retired"]);
+        project["missing"] = json!(["retired"]);
+    });
+    crate::app::testing::settle(&mut a.link);
+    keys(&mut a, "<Space>pr");
+    assert_eq!(
+        bind_float(&mut a)
+            .extensions
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>(),
+        ["websearch", "w1", "retired"]
+    );
+    keys(&mut a, "<Tab><S-Tab><CR>");
+    assert!(ticked(&mut a).is_empty());
+    assert!(a.link.outbox().entries().is_empty());
+
+    keys(&mut a, "j<Space>j<Space><CR>");
+    assert_eq!(
+        confirm_sentence(&a),
+        "Remove w1, retired from render-core? Its conversations stop using their tools, and their unfinished tasks wait until you add them back."
+    );
+    assert!(a.link.outbox().entries().is_empty());
+    keys(&mut a, "n");
+    assert!(a.link.outbox().entries().is_empty());
+
+    keys(&mut a, "k<Space><CR>");
+    assert_eq!(
+        confirm_sentence(&a),
+        "Remove retired from render-core? Its conversations stop using its tools, and its unfinished tasks wait until you add it back."
+    );
+    keys(&mut a, "y");
+    let [entry] = a.link.outbox().entries() else {
+        panic!("expected one removal");
+    };
+    assert_eq!(
+        serde_json::to_value(entry.call).unwrap(),
+        "removeExtensions"
+    );
+    assert_eq!(
+        entry.body,
+        json!({"project": "render-core", "extensions": ["retired"]})
+    );
+}
+
+#[test]
+fn remove_extensions_can_pick_a_project_and_reports_an_empty_one() {
+    let mut a = App::default();
+    a.live = true;
+    a.show(Stage::Place(Place::Projects));
+    crate::app::testing::settle(&mut a.link);
+    run(&mut a, "project.remove");
+    assert_eq!(picker(&mut a).unwrap().0, "Project");
+    a.float_edit().replace_text("notes-cli");
+    keys(&mut a, "<CR>");
+    assert!(a.floats.is_empty());
+    assert_eq!(
+        a.messages.last().map(String::as_str),
+        Some("notes-cli has no extensions to remove.")
+    );
+    assert!(a.link.outbox().entries().is_empty());
+}
+
 // How Bind's keys could fail (spec §6):
 // - Tab or S-Tab in the checklist ticks a row, or doesn't go on to a field, or doesn't wrap;
 // - S-Tab from name doesn't wrap to the checklist;
@@ -669,6 +737,23 @@ fn project_list_opens_by_identity_and_counts_use_the_polls() {
 /// place says only `No projects yet`, or prints `␣pb` muted, or its chip and words do nothing
 /// when pressed or open something other than Bind; Home and Projects say it differently.
 #[test]
+fn the_extensions_group_says_when_a_project_has_none() {
+    let texts = |p: &str| {
+        let mut a = App::default();
+        crate::screens::start::scenes::base(&mut a);
+        a.show(Stage::Item(Item::Project(p.into())));
+        crate::app::testing::settle(&mut a.link);
+        let rt = crate::app::testing::window(a);
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+    };
+    assert!(texts("notes-cli").iter().any(|s| s == "No extensions."));
+    assert!(!texts("render-core").iter().any(|s| s == "No extensions."));
+}
+
+#[test]
 fn with_no_projects_home_and_projects_offer_a_pressable_bind() {
     for place in [Place::Home, Place::Projects] {
         let mut a = App::default();
@@ -692,8 +777,9 @@ fn with_no_projects_home_and_projects_offer_a_pressable_bind() {
         rt.pointer_up(x, y);
         rt.frame(0.02);
         assert!(
-            crate::screens::top_float::<crate::floats::project_bind::Bind>(&mut rt.state)
-                .is_some_and(|f| f.project.is_none()),
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Bind a project")),
             "{place:?}: the press opens Bind"
         );
     }

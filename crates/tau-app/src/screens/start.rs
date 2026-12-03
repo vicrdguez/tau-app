@@ -704,6 +704,17 @@ pub(crate) enum ProjectPurpose {
     Start,
     Options,
     Add,
+    Remove,
+}
+impl ProjectPurpose {
+    pub(crate) fn choose(self, a: &mut App, p: String) {
+        match self {
+            Self::Start => set_project(a, p),
+            Self::Options => super::project::open_options(a, p, false),
+            Self::Add => super::project::add(a, p),
+            Self::Remove => super::project::remove(a, p),
+        }
+    }
 }
 pub(crate) fn project_picker(a: &mut App, purpose: ProjectPurpose) {
     if matches!(purpose, ProjectPurpose::Start) && a.screens.start.frozen() {
@@ -734,6 +745,7 @@ pub(crate) fn project_picker(a: &mut App, purpose: ProjectPurpose) {
         ProjectPurpose::Start => (ScreenId::Start, "for the new conversation"),
         ProjectPurpose::Options => (ScreenId::Project, "to set options"),
         ProjectPurpose::Add => (ScreenId::Project, "to add extensions"),
+        ProjectPurpose::Remove => (ScreenId::Project, "to remove extensions"),
     };
     a.open_float(Float::Screen(Box::new(Picker::new(
         owner,
@@ -742,11 +754,7 @@ pub(crate) fn project_picker(a: &mut App, purpose: ProjectPurpose) {
         crate::floats::Noun::new("project", "projects"),
         rows,
         current,
-        Box::new(move |a, p| match purpose {
-            ProjectPurpose::Start => set_project(a, p),
-            ProjectPurpose::Options => super::project::open_options(a, p, false),
-            ProjectPurpose::Add => super::project::add(a, p),
-        }),
+        Box::new(move |a, p| purpose.choose(a, p)),
     ))));
 }
 /// The seven thinking levels, after a model is chosen on the start page or in a model option (`spec.md` §6).

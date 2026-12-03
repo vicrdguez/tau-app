@@ -21,7 +21,7 @@ The UI owns one `Link`.
 | Server | `pair(url, code)`, `forget_server()` |
 
 `Write` has one arm per write call: `Input {conv, text, mode}`, `Continue`, `Stop`, `SetModel`, `SetOptions`,
-`Bind`, `AddExtensions`, `Answer`, and `Start {project, with: Workflow | Model, text}`, which makes `create` and,
+`Bind`, `AddExtensions`, `RemoveExtensions`, `Answer`, and `Start {project, with: Workflow | Model, text}`, which makes `create` and,
 only on its result, `input`.
 
 `Server` holds most fetched data as `Known::NotYet`, `Known::Have {value, at}` or `Known::Gone {message}`, so

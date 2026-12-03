@@ -5,7 +5,7 @@ use crate::{
     editor::Lines,
     floats::{
         Confirm,
-        project_bind::{Bind, Extension, Part},
+        project_bind::{Bind, Extension, Mode as BindMode, Part},
         project_picker::{Choice, Picker},
     },
     screens::{ScreenFloat, ScreenId, top_float},
@@ -18,33 +18,66 @@ pub(crate) fn open_options(a: &mut App, p: String, first: bool) {
     a.screens.project.first_error = first;
     a.show(Stage::Item(Item::Project(p)));
 }
-pub(super) fn choose_project(a: &mut App, adding: bool) {
+pub(super) fn choose_project(a: &mut App, purpose: start::ProjectPurpose) {
     if let Some(p) = start::named_project(a) {
-        if adding {
-            add(a, p)
-        } else {
-            open_options(a, p, false)
-        }
+        purpose.choose(a, p);
     } else {
-        start::project_picker(
-            a,
-            if adding {
-                start::ProjectPurpose::Add
-            } else {
-                start::ProjectPurpose::Options
-            },
-        );
+        start::project_picker(a, purpose);
     }
 }
 pub(crate) fn bind(a: &mut App) {
     a.link.refresh_catalogue();
     let es = extensions(a, None);
-    a.open_float(Float::Screen(Box::new(Bind::new(None, es))));
+    a.open_float(Float::Screen(Box::new(Bind::new(BindMode::Bind, es))));
 }
 pub(crate) fn add(a: &mut App, p: String) {
     a.link.refresh_catalogue();
     let es = extensions(a, Some(&p));
-    a.open_float(Float::Screen(Box::new(Bind::new(Some(p), es))));
+    a.open_float(Float::Screen(Box::new(Bind::new(BindMode::Add(p), es))));
+}
+pub(crate) fn remove(a: &mut App, p: String) {
+    a.link.refresh_catalogue();
+    let server = a.link.server();
+    let Some(project) = server
+        .projects
+        .value()
+        .into_iter()
+        .flatten()
+        .find(|view| view.project.as_str() == p)
+    else {
+        a.say(format!("Can't find {p} in the projects list."));
+        return;
+    };
+    if project.extensions.is_empty() {
+        a.say(format!("{p} has no extensions to remove."));
+        return;
+    }
+    let extensions = project
+        .extensions
+        .iter()
+        .map(|name| {
+            let kind = if project.missing.contains(name) {
+                "missing on the server"
+            } else {
+                server
+                    .extensions
+                    .value()
+                    .into_iter()
+                    .flatten()
+                    .find(|e| &e.name == name)
+                    .map_or("", |e| if e.workflow { "workflow" } else { "tool" })
+            };
+            Extension {
+                name: name.clone(),
+                kind,
+                checked: false,
+            }
+        })
+        .collect();
+    a.open_float(Float::Screen(Box::new(Bind::new(
+        BindMode::Remove(p),
+        extensions,
+    ))));
 }
 fn extensions(a: &App, p: Option<&str>) -> Vec<Extension> {
     let bound = p.and_then(|p| {
@@ -64,7 +97,7 @@ fn extensions(a: &App, p: Option<&str>) -> Vec<Extension> {
         .filter(|e| !bound.is_some_and(|p| p.extensions.contains(&e.name)))
         .map(|e| Extension {
             name: e.name.clone(),
-            workflow: e.workflow,
+            kind: if e.workflow { "workflow" } else { "tool" },
             checked: false,
         })
         .collect()
@@ -99,13 +132,10 @@ pub(super) fn bind_keys(a: &mut App, inv: &Invocation, _: &mut Tx) {
         }
     }
 }
-/// `Tab` and `S-Tab`: the next or previous of the float's regions, wrapping. Bind has the name,
-/// the working directory and the checklist; Add extensions only the checklist.
 fn next_part(f: &mut Bind, back: bool) {
-    let parts: &[Part] = if f.project.is_some() {
-        &[Part::Extensions]
-    } else {
-        &[Part::Name, Part::Directory, Part::Extensions]
+    let parts: &[Part] = match f.mode {
+        BindMode::Bind => &[Part::Name, Part::Directory, Part::Extensions],
+        BindMode::Add(_) | BindMode::Remove(_) => return,
     };
     let at = parts.iter().position(|p| *p == f.part).unwrap_or(0);
     let by = if back { parts.len() - 1 } else { 1 };
@@ -148,65 +178,78 @@ pub(super) fn checklist_key(a: &mut App, k: Key) {
 fn confirm(a: &mut App) {
     let f = top_float::<Bind>(a).unwrap();
     let extensions = f.selected();
-    let (write, sentence, yes) = if let Some(p) = &f.project {
-        if extensions.is_empty() {
-            return;
-        }
-        (
+    if extensions.is_empty() && !matches!(f.mode, BindMode::Bind) {
+        return;
+    }
+    let names = extensions.join(", ");
+    let (write, sentence, yes) = match &f.mode {
+        BindMode::Add(p) => (
             Write::AddExtensions {
                 project: p.as_str().into(),
-                extensions: extensions.clone(),
-            },
-            format!(
-                "Add {} to {p}? An extension can't be removed from a project.",
-                extensions.join(", ")
-            ),
-            "adds",
-        )
-    } else {
-        let p = f.name.text().trim();
-        let dir = f.directory.text().trim();
-        let valid = !p.is_empty()
-            && p.len() <= 63
-            && p.bytes()
-                .enumerate()
-                .all(|(i, b)| b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && b == b'-'));
-        if !valid {
-            f.error = Some((
-                Part::Name,
-                "Use 1–63 lowercase letters, digits or hyphens; begin with a letter or digit."
-                    .into(),
-            ));
-            f.part = Part::Name;
-            return;
-        }
-        if !dir.starts_with('/') {
-            f.error = Some((
-                Part::Directory,
-                "Use an absolute path on the server.".into(),
-            ));
-            f.part = Part::Directory;
-            return;
-        }
-        let sentence = if extensions.is_empty() {
-            format!(
-                "Bind {p} with no extensions? Its conversations get the coding tools only. A project can't be unbound; extensions can be added later but never removed."
-            )
-        } else {
-            format!(
-                "Bind {p} with {}? A project can't be unbound and an extension can't be removed.",
-                extensions.join(", ")
-            )
-        };
-        (
-            Write::Bind {
-                project: p.into(),
-                workdir: dir.into(),
                 extensions,
             },
-            sentence,
-            "binds",
-        )
+            format!("Add {names} to {p}?"),
+            "adds",
+        ),
+        BindMode::Remove(p) => {
+            let (whose, back) = if extensions.len() == 1 {
+                ("its", "it")
+            } else {
+                ("their", "them")
+            };
+            (
+                Write::RemoveExtensions {
+                    project: p.as_str().into(),
+                    extensions,
+                },
+                format!(
+                    "Remove {names} from {p}? Its conversations stop using {whose} tools, and {whose} unfinished tasks wait until you add {back} back."
+                ),
+                "removes",
+            )
+        }
+        BindMode::Bind => {
+            let p = f.name.text().trim();
+            let dir = f.directory.text().trim();
+            let valid = !p.is_empty()
+                && p.len() <= 63
+                && p.bytes().enumerate().all(|(i, b)| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && b == b'-')
+                });
+            if !valid {
+                f.error = Some((
+                    Part::Name,
+                    "Use 1–63 lowercase letters, digits or hyphens; begin with a letter or digit."
+                        .into(),
+                ));
+                f.part = Part::Name;
+                return;
+            }
+            if !dir.starts_with('/') {
+                f.error = Some((
+                    Part::Directory,
+                    "Use an absolute path on the server.".into(),
+                ));
+                f.part = Part::Directory;
+                return;
+            }
+            let sentence = if extensions.is_empty() {
+                format!(
+                    "Bind {p} with no extensions? Its conversations get the coding tools only. A project can't be unbound."
+                )
+            } else {
+                format!("Bind {p} with {names}? A project can't be unbound.")
+            };
+            (
+                Write::Bind {
+                    project: p.into(),
+                    workdir: dir.into(),
+                    extensions,
+                },
+                sentence,
+                "binds",
+            )
+        }
     };
     a.open_float(Float::Confirm(Confirm {
         sentence,

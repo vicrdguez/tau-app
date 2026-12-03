@@ -179,12 +179,25 @@ impl FixtureTransport {
                 }
                 Outcome::Done(json!({ "value": value }))
             }
-            CallName::Bind | CallName::AddExtensions => {
+            CallName::Bind | CallName::AddExtensions | CallName::RemoveExtensions => {
                 let known = f["calls"]["projects"]["result"]["items"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .find(|p| p["project"] == project);
+                if request.call == CallName::RemoveExtensions {
+                    let Some(mut view) = known.cloned() else {
+                        return no_project();
+                    };
+                    if let Some(removed) = body["extensions"].as_array() {
+                        for field in ["extensions", "missing"] {
+                            if let Some(names) = view[field].as_array_mut() {
+                                names.retain(|name| !removed.contains(name));
+                            }
+                        }
+                    }
+                    return Outcome::Done(json!({ "project": view }));
+                }
                 let mut view = known.cloned().unwrap_or_else(|| json!({"project": project, "workdir": body["workdir"], "extensions": [], "missing": []}));
                 let mut extensions: Vec<Value> =
                     view["extensions"].as_array().cloned().unwrap_or_default();

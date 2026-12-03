@@ -35,10 +35,10 @@ start = "editor"                   # the start page's composer
 hint = "global"
 # Floats that take the keys: each a root of its own, so nothing of global passes (no leader, no :, no ⌘K under them).
 picker = ""                        # palette, find, project, workflow (with the models), model, thinking, filter
-bind = ""                          # the bind float's two text fields (Insert) and the bind and add-extension checklists (Command)
+bind = ""                          # Bind's text fields (Insert) and the Bind, Add, and Remove checklists (Command)
 readback = ""                      # the answer readback and send-again
 reply = ""                         # the not-recorded reply an answer readback turns into
-confirm = ""                       # the y/n float before bind, addExtensions and pairing over plain HTTP
+confirm = ""                       # the y/n float before Bind, Add, Remove, and plain-HTTP pairing
 outbox = ""                        # the outbox float
 server = ""                        # the Server float
 peek = ""                          # the K float over a list or an open item
@@ -924,8 +924,19 @@ tier = "write"
 kind = "command"
 ctx = ["global"]
 wire = ["addExtensions"]
-note = "The project the current view names, else the last one used on this device, else the picker asks first. A checklist of the server's extensions not in the project (Space ticks), then a y/n confirm: an extension can't be removed."
+note = "The project the current view names, else the last one used on this device, else the picker asks first. A checklist of the server's extensions not in the project (Space ticks), then a y/n confirm."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>pa" }]
+
+[[command]]
+id = "project.remove"
+ex = "remove-extensions"
+desc = "remove extensions"
+tier = "write"
+kind = "command"
+ctx = ["global"]
+wire = ["removeExtensions"]
+note = "The project the current view names, else the last one used on this device, else the picker asks first. A checklist of the project's extensions, including missing ones (Space ticks), then a y/n confirm."
+keys = [{ mode = "n", ctx = "global", seq = "<leader>pr" }]
 
 [[command]]
 id = "project.options"
@@ -1028,7 +1039,7 @@ desc = "retry the call, same body"
 tier = "write"
 kind = "command"
 ctx = ["outbox", "conversation", "project"]
-wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions"]
+wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions"]
 note = "The outbox entry under the cursor, or the view's unknown outcome: the exact stored body and request ID. Never an answer: an answer entry reads 'open the decision to send it again' (␣ar there). Never a create either: the start page keeps its text and Cmd-Enter there tries again. setModel and setOptions entries restored after a restart can't be retried; set the value again where it lives."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>rt" }, { mode = "ob", ctx = "outbox", seq = "<leader>rt" }]
 
@@ -1102,7 +1113,7 @@ desc = "confirm or cancel"
 tier = "local"
 kind = "modal"
 ctx = ["confirm"]
-note = "The bind, add-extension and plain-HTTP pairing confirm. y goes on; n, Esc, q cancel. The badge reads READBACK in its plain form (not the answer's solid coral)."
+note = "The confirm float for Bind, Add, Remove, and plain-HTTP pairing. y goes on; n, Esc, q cancel. The badge reads READBACK in its plain form (not the answer's solid coral)."
 keys = [{ mode = "rb", ctx = "confirm", seq = "y" }, { mode = "rb", ctx = "confirm", seq = "n" },
         { mode = "rb", ctx = "confirm", seq = "<Esc>" }, { mode = "rb", ctx = "confirm", seq = "q" }]
 
