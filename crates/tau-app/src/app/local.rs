@@ -37,7 +37,9 @@ pub fn load(app: &mut App) {
     for (id, text, cursor) in saved.conversations {
         let c = app.screens.conversation.conv_mut(&id);
         c.composer.edit.replace_text(text);
-        c.cursor = cursor;
+        if let Some(stop) = cursor {
+            c.follow.hold(Some(stop), None);
+        }
     }
     for (id, cursor) in saved.decisions {
         app.screens.decision.page(&id).cursor = cursor;

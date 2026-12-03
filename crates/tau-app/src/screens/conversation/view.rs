@@ -75,7 +75,10 @@ impl Draw<'_> {
     fn fold_line(&self, stop: &Stop, el: El, fill: Option<rune::Color>) -> El {
         let target = stop.clone();
         self.band_on(stop, el, fill)
-            .on_press(move |a: &mut App| super::toggle(a, target.clone()))
+            .on_press_tx(move |a: &mut App, tx| {
+                super::toggle(a, target.clone());
+                super::flush(a, tx);
+            })
     }
 
     /// The cursor keeps a row's own fill.
@@ -132,7 +135,7 @@ pub fn page(t: Theme, app: &App) -> El {
             s.at.unwrap_or_else(|| st.now())
         },
     };
-    let following = conv.is_none_or(|c| c.cursor.is_none());
+    let following = conv.is_none_or(|c| c.follow.on());
     let ride = cursor
         .as_ref()
         .filter(|_| !following && app.float_drawn())
@@ -159,7 +162,12 @@ pub fn page(t: Theme, app: &App) -> El {
         )
         .child(transcript(&cx, &s, &items, following, ride))
         .child(stack(t, app, &s, &model, keys && composing).pl(GUTTER));
-    row().w_full().h_full().pl(left).child(column)
+    row()
+        .key(format!("conversation-{}-{}", s.conv.project, s.conv.id))
+        .w_full()
+        .h_full()
+        .pl(left)
+        .child(column)
 }
 
 /// `provider/model` → `model`, as the facts line and the caption name it.
@@ -305,7 +313,7 @@ fn transcript(cx: &Draw, s: &Shown, items: &[Item], following: bool, ride: Optio
     if let Some(inset) = ride {
         doc = doc.sticky_bottom(inset);
     }
-    col()
+    let viewport = col()
         .key(TRANSCRIPT)
         .w_full()
         .mt(t.l.title_block.after)
@@ -314,7 +322,13 @@ fn transcript(cx: &Draw, s: &Shown, items: &[Item], following: bool, ride: Optio
         .scroll(ScrollSpec {
             stick_bottom: following,
         })
-        .child(doc)
+        .child(doc);
+    if s.docs.is_some() {
+        let conv = s.conv.clone();
+        viewport.on_at_bottom(move |a: &mut App, at| super::at_end(a, &conv, at))
+    } else {
+        viewport
+    }
 }
 
 fn item_el(cx: &Draw, item: &Item) -> El {
@@ -919,27 +933,36 @@ fn tool_line(
 fn stack(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El {
     let mut c = col().w_full().pt(14.0).pb(16.0);
     let conv = app.screens.conversation.conv(&s.conv);
-    if let (Some(paused), Some(h)) = (conv.and_then(|c| c.paused_at), s.held) {
-        let new = h
-            .entries
-            .range(EntryId(paused.0 + 1)..)
-            .filter(|(_, e)| !matches!(e.body, tau_client::shapes::EntryBody::ToolResult { .. }))
-            .count();
-        if new > 0 {
-            c = c.child(
-                row()
-                    .center_y()
-                    .gap(4.0)
-                    .px(LANE)
-                    .mb(10.0)
-                    .child(
-                        text(format!("{new} new"))
-                            .font(t.ty.ui_small)
-                            .color(t.c.fg.alt),
-                    )
-                    .child(icon(&carbon::ARROW_DOWN, 12.0).color(t.c.fg.alt)),
-            );
-        }
+    if let Some(state::Follow::Off { since, .. }) = conv.map(|c| &c.follow) {
+        let new = since.zip(s.held).map_or(0, |(id, h)| {
+            h.entries
+                .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded))
+                .filter(|(_, e)| {
+                    !matches!(e.body, tau_client::shapes::EntryBody::ToolResult { .. })
+                })
+                .count()
+        });
+        let label = if new == 0 {
+            "↓ latest".into()
+        } else {
+            format!("{new} new ↓")
+        };
+        let badge = crate::ui::control(
+            text(label).font(t.ty.ui_small).color(t.c.fg.alt),
+            "Follow latest".into(),
+            app.floats.is_empty(),
+            |a, tx| {
+                super::resume(a);
+                if a.theme().motion.on {
+                    a.screens.conversation.reveal = None;
+                    tx.scroll_to_bottom(TRANSCRIPT);
+                } else {
+                    super::flush(a, tx);
+                }
+            },
+        )
+        .key("conv-latest");
+        c = c.child(row().w_full().justify_end().px(LANE).mb(10.).child(badge));
     }
     if let Some(docs) = s.docs
         && !docs.queue.is_empty()

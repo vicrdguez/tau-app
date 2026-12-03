@@ -291,11 +291,15 @@ impl Screen for Decision {
         }
         changed |= readback::poll(app, now);
         fetch_earlier(app);
+        self.reveal(app, tx);
+        changed
+    }
+
+    fn reveal(&self, app: &mut App, tx: &mut Tx) {
         if app.screens.decision.reveal && shown(app).is_some() {
             app.screens.decision.reveal = false;
             tx.scroll_into_view("decision-cursor");
         }
-        changed
     }
 }
 

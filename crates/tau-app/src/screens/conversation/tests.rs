@@ -381,6 +381,103 @@ fn the_cursor_opens_on_the_last_stop_with_follow_on_and_k_pauses_it() {
     assert!(following(&a));
 }
 
+fn reader_window() -> rune::Runtime<App> {
+    let mut a = at("notes-cli", 4);
+    a.window = [800.0, 500.0];
+    let mut rt = crate::app::testing::window_at(a, [800.0, 500.0]);
+    rt.on_key = Some(input::on_key);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.02);
+    rt
+}
+
+fn reader_key(rt: &mut rune::Runtime<App>, ch: &str) {
+    rt.key(KeyEvent {
+        key: rune::Key::Text(ch.into()),
+        mods: Default::default(),
+    });
+    rt.frame(0.02);
+}
+
+fn wheel(rt: &mut rune::Runtime<App>, dy: f32) {
+    let viewport = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(view::TRANSCRIPT))
+        .unwrap()
+        .rect;
+    rt.wheel(
+        viewport[0] + viewport[2] / 2.,
+        viewport[1] + viewport[3] / 2.,
+        dy,
+    );
+    rt.frame(0.02);
+}
+
+#[test]
+fn g_lands_on_the_frame_of_the_key() {
+    let mut rt = reader_window();
+    wheel(&mut rt, 600.);
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(false));
+    reader_key(&mut rt, "G");
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(true));
+    rt.frame(0.02);
+    assert!(following(&rt.state));
+}
+
+#[test]
+fn the_wheel_releases_a_held_cursor_at_the_end_and_the_badge_resumes_from_above() {
+    let mut rt = reader_window();
+    reader_key(&mut rt, "k");
+    wheel(&mut rt, 600.);
+    rt.frame(0.02);
+    assert!(!following(&rt.state));
+    wheel(&mut rt, -6000.);
+    for _ in 0..3 {
+        rt.frame(0.02);
+    }
+    assert!(following(&rt.state));
+    wheel(&mut rt, 600.);
+    rt.frame(0.02);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("↓ latest"))
+    );
+    click(&mut rt, "conv-latest");
+    for _ in 0..60 {
+        rt.frame(0.02);
+    }
+    assert_eq!(rt.scroll_at_bottom(view::TRANSCRIPT), Some(true));
+    assert!(following(&rt.state));
+}
+
+#[test]
+fn switching_conversations_ignores_the_old_wheel_report_and_restores_a_held_stop() {
+    let mut rt = reader_window();
+    reader_key(&mut rt, "g");
+    reader_key(&mut rt, "g");
+    let saved = cursor(&rt.state).unwrap();
+    rt.update(|a, _| a.show(Stage::Item(conv("render-core", 3))));
+    rt.frame(0.02);
+    assert!(following(&rt.state));
+    rt.update(|a, _| a.show(Stage::Item(conv("notes-cli", 4))));
+    for _ in 0..4 {
+        rt.frame(0.02);
+    }
+    assert_eq!(cursor(&rt.state), Some(saved.clone()));
+    let rect = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let stop = rect(&saved.key());
+    let view = rect(view::TRANSCRIPT);
+    assert!(stop[1] >= view[1] - 1. && stop[1] + stop[3] <= view[1] + view[3] + 1.);
+}
+
 #[test]
 fn tool_and_message_motions_stop_on_their_objects() {
     let mut a = at("notes-cli", 4);
@@ -428,7 +525,11 @@ fn enter_toggles_each_foldable_and_keeps_the_cursor_on_it() {
         assert!(!rows.is_empty());
         for (stop, _) in rows {
             let conv = shown_conv(&a).unwrap();
-            a.screens.conversation.conv_mut(&conv).cursor = Some(stop.clone());
+            a.screens
+                .conversation
+                .conv_mut(&conv)
+                .follow
+                .hold(Some(stop.clone()), None);
             for expected in [false, true] {
                 keys(&mut a, "<CR>");
                 assert_eq!(cursor(&a), Some(stop.clone()));
@@ -693,6 +794,50 @@ fn moving_tracks_folds_and_unsent_inputs_but_not_the_cursor() {
     assert_eq!(Conversation.moving(&a), folded, "typing lands");
     keys(&mut a, "<D-CR>");
     assert_ne!(Conversation.moving(&a), folded);
+}
+
+#[test]
+fn reopening_a_saved_stop_counts_only_new_messages_in_its_badge() {
+    use crate::app::testing::{paired, settle};
+    use tau_client::engine::StreamEvent;
+    use tau_client::sse::Frame;
+
+    let setup = paired(false);
+    let mut a = App::launch(setup.link);
+    a.screens
+        .conversation
+        .conv_mut(&ConvRef::new("notes-cli", 4))
+        .follow
+        .hold(Some(Stop::Head(EntryId(9))), None);
+    on_fixture(&mut a, Stage::Item(conv("notes-cli", 4)));
+    a.window = [800., 500.];
+    let mut rt = crate::app::testing::window_at(a, [800., 500.]);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.02);
+    let badge = |rt: &rune::Runtime<App>, label: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(label))
+    };
+    assert!(badge(&rt, "↓ latest"));
+
+    let fixture = tau_client::Fixture::design();
+    let updates = &fixture.value()["streams"]["open notes-cli #4"]["later"];
+    let ops = [2, 3]
+        .into_iter()
+        .flat_map(|i| updates[i]["ops"].as_array().unwrap().iter().cloned())
+        .collect();
+    setup
+        .wire
+        .deliver_to_all(StreamEvent::Frame(Frame::Ops(ops)));
+    settle(&mut rt.state.link);
+    rt.invalidate();
+    rt.frame(0.02);
+    assert_eq!(cursor(&rt.state), Some(Stop::Head(EntryId(9))));
+    assert!(
+        badge(&rt, "1 new ↓"),
+        "the new input counts, its preceding tool result does not"
+    );
 }
 
 #[test]

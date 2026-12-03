@@ -119,7 +119,7 @@ pub fn press(app: &mut App, key: Key, repeat: bool, tx: &mut Tx) -> bool {
         }
     }
     let scope = app.scope();
-    match app.keys.press(
+    let handled = match app.keys.press(
         app.settings.keymap,
         scope.mode,
         scope.ctx,
@@ -158,7 +158,11 @@ pub fn press(app: &mut App, key: Key, repeat: bool, tx: &mut Tx) -> bool {
             }
             taken
         }
+    };
+    if let Some(screen) = screens::holder(app) {
+        screens::get(screen).reveal(app, tx);
     }
+    handled
 }
 
 /// Keys no command took, for the region that has them: a screen family's (its page or its float),
