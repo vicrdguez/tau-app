@@ -10,6 +10,8 @@
 // back, so a test can (re)write the file at any time, e.g. just before an `input`:
 //   "some text"                              -> a text answer
 //   {"tool": "record_forecast", "arguments": {...}}  -> a tool call (stopReason toolUse)
+//   {"blocks":[{"thinking":"Plan"}, {"text":"Answer"}, {"tool":"read","arguments":{...}}]}
+// Streams the blocks in order; a tool call ends the message with toolUse.
 // An empty or missing file falls back to echo.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,6 +21,8 @@ import {
 	createModels,
 	fauxAssistantMessage,
 	fauxProvider,
+	fauxText,
+	fauxThinking,
 	fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -50,6 +54,14 @@ const answer = (context) => {
 	const step = nextStep();
 	if (step === undefined) return fauxAssistantMessage(echo(context));
 	if (typeof step === "string") return fauxAssistantMessage(step);
+	if (Array.isArray(step.blocks)) {
+		const blocks = step.blocks.map((b) => {
+			if (typeof b.thinking === "string") return fauxThinking(b.thinking);
+			if (typeof b.text === "string") return fauxText(b.text);
+			return fauxToolCall(b.tool, b.arguments ?? {});
+		});
+		return fauxAssistantMessage(blocks, { stopReason: blocks.some((b) => b.type === "toolCall") ? "toolUse" : "stop" });
+	}
 	if (step.expectImage) {
 		const content = context.messages.findLast((m) => m.role === "user")?.content;
 		const matches = Array.isArray(content) && content.some((block) => block.type === "image"

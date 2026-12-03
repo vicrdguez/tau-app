@@ -601,15 +601,51 @@ fn system_reset_and_compaction_are_quiet_chrome_lines() {
 }
 
 #[test]
+fn thinking_steps_only_use_complete_headings_outside_fences_or_each_paragraphs_first_sentence() {
+    assert_eq!(
+        steps(
+            "**First**\ninline **no**\n~~~md\n# Skip\n~~~\n__Second__\n# Third ###\n\n**unfinished\n```\n**No**"
+        ),
+        ["First", "Second", "Third"]
+    );
+    assert_eq!(
+        steps("A first\nline. Next sentence.\n \nCheck 1.5 seconds! More.\n\n```\n# Noise\n```"),
+        ["A first line.", "Check 1.5 seconds!"]
+    );
+    assert!(steps("   \n\n").is_empty());
+}
+
+#[test]
+fn working_phase_uses_the_running_slot_then_the_last_block_then_the_attempt() {
+    let mut doc = running(json!([]));
+    let words = |doc: &Value| phase(&Docs::parse(doc).live).map(|p| p.to_string());
+    assert_eq!(words(&idle()), None);
+    assert_eq!(words(&doc).as_deref(), Some("waiting for the model"));
+    doc["pi.live"]["generation"] = json!({"attempt":2});
+    assert_eq!(words(&doc).as_deref(), Some("retrying · attempt 2"));
+    for (block, expected) in [
+        (json!({"type":"thinking","thinking":"step"}), "thinking"),
+        (json!({"type":"text","text":"answer"}), "writing"),
+        (call("c", "bash", json!({})), "calling bash"),
+    ] {
+        doc["pi.live"]["generation"]["message"] =
+            json!({"content":[{"type":"text","text":"earlier"},block]});
+        assert_eq!(words(&doc).as_deref(), Some(expected));
+    }
+    doc["pi.live"]["tools"] = json!([{"name":"read"},{"name":"write"}]);
+    assert_eq!(words(&doc).as_deref(), Some("running read · +1 more"));
+}
+
+#[test]
 fn the_live_generation_follows_the_entries_and_is_no_stop() {
     let docs = json!({"pi.live": {"run": {"taskId": 8, "turns": 3}, "generation": {"attempt": 1,
         "message": {"role": "assistant", "model": "claude-opus-4-5",
-            "content": [{"type": "text", "text": "Two facts"}]}}}});
+            "content": [{"type":"thinking","thinking":"Plan"}, {"type":"text","text":"Two facts"}, {"type":"thinking","thinking":"Check"}]}}}});
     let h = held(vec![user(1, "go", None)], docs);
     let items = build_all(&h);
     assert!(matches!(
         items.last(),
-        Some(Item::Writing { text, model }) if text == "Two facts" && model == "claude-opus-4-5"
+        Some(Item::Writing { blocks, model }) if blocks == &[Content::Thinking("Plan".into()), Content::Text("Two facts".into()), Content::Thinking("Check".into())] && model == "claude-opus-4-5"
     ));
     assert_eq!(
         stops(&items).last(),

@@ -26,6 +26,23 @@ pub struct State {
     pub reveal: Option<Reveal>,
     /// The running count last drawn, so `poll` redraws only when it reads differently.
     pub ticked: Option<String>,
+    pub(super) pulse: Pulse,
+}
+
+pub(super) struct Pulse {
+    pub glyph: rune::LiveText,
+    pub elapsed: rune::LiveText,
+    pub verb: &'static str,
+}
+
+impl Default for Pulse {
+    fn default() -> Self {
+        Self {
+            glyph: rune::LiveText::new("✦"),
+            elapsed: rune::LiveText::new(""),
+            verb: "",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -160,6 +177,18 @@ pub struct Shown<'a> {
     /// When its documents last came.
     pub at: Option<Wall>,
     pub owner: Option<ConversationId>,
+}
+
+impl Shown<'_> {
+    pub fn run_age(&self, now: Wall) -> Option<std::time::Duration> {
+        let first = self.docs?.live.run.as_ref()?.first?;
+        let at = match &self.held?.entries.get(&first)?.body {
+            EntryBody::User { timestamp, .. } => (*timestamp)?,
+            EntryBody::Assistant(m) => m.timestamp?,
+            _ => return None,
+        };
+        Some(crate::time::between(Wall(at), now))
+    }
 }
 
 pub fn shown(app: &App) -> Option<Shown<'_>> {

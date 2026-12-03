@@ -415,35 +415,31 @@ fn item_el(cx: &Draw, item: &Item) -> El {
                 .child(cx.band(&Stop::Head(*head), h))
                 .child(body)
         }
-        Item::Writing { model, text: src } => {
-            let mut h = row()
+        Item::Writing { model, blocks } => {
+            use tau_client::shapes::Block;
+            let mut draft = col()
                 .w_full()
-                .center_y()
-                .gap(6.0)
-                .px(LANE)
-                .py(4.0)
-                .mb(1.0)
-                .child(speaker(&carbon::BOT, t.c.fg.muted, 0.0))
-                .child(text("agent").font(t.ty.ui_small).color(t.c.fg.alt))
-                .child(text("·").font(t.ty.ui_small).color(t.c.fg.muted))
-                .child(text("writing").font(t.ty.ui_small).color(t.c.fg.alt));
-            if short_model(model) != cx.model && !model.is_empty() {
-                h = h.child(
-                    text(short_model(model))
-                        .font(t.ty.ui_small)
-                        .color(t.c.fg.alt),
-                );
+                .mb(AFTER_MESSAGE)
+                .child(agent_head(cx, model, None).key("conv-live-head"));
+            for (i, block) in blocks.iter().enumerate() {
+                let last = i + 1 == blocks.len();
+                let body = match block {
+                    Block::Thinking(src) => {
+                        thinking(cx, src, src.split_whitespace().count(), None, last)
+                    }
+                    Block::Text(src) => row().w_full().px(LANE).child(
+                        markdown(t, src)
+                            .streaming(last)
+                            .hang(LANE)
+                            .build()
+                            .max_w(t.read.measure)
+                            .grow(1.0),
+                    ),
+                    Block::ToolCall { .. } => continue,
+                };
+                draft = draft.child(body.mt(if i == 0 { 0. } else { AFTER_BLOCK }));
             }
-            col().w_full().mb(AFTER_MESSAGE).child(h).child(
-                row().w_full().px(LANE).child(
-                    markdown(t, src)
-                        .streaming(true)
-                        .hang(LANE)
-                        .build()
-                        .max_w(t.read.measure)
-                        .grow(1.0),
-                ),
-            )
+            draft
         }
         Item::Failure { reason, detail } => {
             let mut c = col().w_full().mt(4.0).mb(22.0).child(
@@ -701,35 +697,10 @@ fn turn_parts(cx: &Draw, parts: &[Part]) -> El {
                 words,
                 text: src,
                 open,
-            } => {
-                let mut f = col()
-                    .key(format!("{}-row", stop.key()))
-                    .clip_rounded(0.0)
-                    .w_full()
-                    .child(
-                        cx.fold_line(
-                            stop,
-                            row().w_full().h(16.0).center_y().px(LANE).child(
-                                text(format!("thinking · {words} words"))
-                                    .font(t.ty.ui_small)
-                                    .color(t.c.fg.muted),
-                            ),
-                            None,
-                        ),
-                    );
-                if *open {
-                    f = f.child(
-                        row()
-                            .key(format!("{}-body", stop.key()))
-                            .transition(Transition::opacity().springs(Motion::pair(t.motion.page)))
-                            .w_full()
-                            .px(LANE)
-                            .mt(4.0)
-                            .child(prose(t, src, LANE)),
-                    );
-                }
-                (f, AFTER_BLOCK)
-            }
+            } => (
+                thinking(cx, src, *words, Some((stop, *open)), false),
+                AFTER_BLOCK,
+            ),
             Part::Tool(r) => (tool(cx, r), AFTER_ROW),
             Part::Fold { stop, rows, open } => {
                 let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
@@ -768,6 +739,71 @@ fn turn_parts(cx: &Draw, parts: &[Part]) -> El {
         after = Some(below);
     }
     c
+}
+
+fn thinking(
+    cx: &Draw,
+    src: &str,
+    words: usize,
+    fold: Option<(&Stop, bool)>,
+    streaming: bool,
+) -> El {
+    let t = cx.t;
+    let header = row().w_full().h(16.).center_y().px(LANE).child(
+        text(format!("thinking · {words} words"))
+            .font(t.ty.ui_small)
+            .color(t.c.fg.muted),
+    );
+    let mut body = col().w_full();
+    match fold {
+        Some((stop, open)) => {
+            body = body
+                .key(format!("{}-row", stop.key()))
+                .clip_rounded(0.)
+                .child(cx.fold_line(stop, header, None));
+            if open {
+                let note = markdown(t, src)
+                    .hang(LANE)
+                    .paint([crate::content::Paint {
+                        range: 0..src.len(),
+                        fg: Some(t.c.fg.muted),
+                        bg: rune::Color::TRANSPARENT,
+                    }])
+                    .build()
+                    .max_w(t.read.measure);
+                return body.child(
+                    row()
+                        .key(format!("{}-body", stop.key()))
+                        .transition(Transition::opacity().springs(Motion::pair(t.motion.page)))
+                        .w_full()
+                        .px(LANE)
+                        .mt(4.)
+                        .child(note),
+                );
+            }
+        }
+        None => body = body.child(header),
+    }
+    let labels = super::transcript::steps(src);
+    let earlier = labels.len().saturating_sub(5);
+    let mut tree = col().w_full().px(LANE);
+    if earlier > 0 {
+        tree = tree.child(
+            text(format!("… {earlier} earlier"))
+                .font(t.ty.ui_small)
+                .color(t.c.fg.muted),
+        );
+    }
+    for (i, label) in labels.iter().enumerate().skip(earlier) {
+        let prefix = match (i + 1 == labels.len(), streaming) {
+            (false, _) => "├─ ·",
+            (true, true) => "└─ •",
+            (true, false) => "└─ ·",
+        };
+        tree =
+            tree.child(line(t, &format!("{prefix} {label}"), t.ty.mono_small, t.c.fg.alt).w_full());
+    }
+    body.child(tree)
 }
 
 fn row_tint(t: Theme, outcome: Outcome) -> Color {
@@ -929,10 +965,73 @@ fn tool_line(
         )
 }
 
-/// The column's foot: `12 new ↓`, the queue, the unsent rows and the composer.
-fn stack(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El {
-    let mut c = col().w_full().pt(14.0).pb(16.0);
-    let conv = app.screens.conversation.conv(&s.conv);
+const VERBS: [&str; 16] = [
+    "Sautéing…",
+    "Cooking…",
+    "Ionizing…",
+    "Zigzagging…",
+    "Razzle-dazzling…",
+    "Photosynthesizing…",
+    "Nucleating…",
+    "Brewing…",
+    "Combobulating…",
+    "Boogieing…",
+    "Befuddling…",
+    "Alchemizing…",
+    "Conjuring…",
+    "Baking…",
+    "Simmering…",
+    "Blanching…",
+];
+
+pub(super) fn verb(task: tau_client::TaskId, motion: bool, now: Wall) -> &'static str {
+    let turn = if motion {
+        now.0.div_euclid(4000) as u64
+    } else {
+        0
+    };
+    VERBS[task.0.wrapping_add(turn) as usize % VERBS.len()]
+}
+
+fn working(t: Theme, app: &App, s: &Shown) -> Option<El> {
+    let st = &app.screens.conversation;
+    let conv = st.conv(&s.conv);
+    let mut bar = row()
+        .key("conv-working-line")
+        .w_full()
+        .center_y()
+        .gap(5.)
+        .px(LANE)
+        .mb(10.);
+    let phase = s.docs.and_then(|d| super::transcript::phase(&d.live));
+    if let Some((run, phase)) = s.docs.and_then(|d| d.live.run.as_ref()).zip(phase) {
+        let now = if s.up { st.now() } else { s.at? };
+        let word = verb(run.task, t.motion.on, now);
+        let glyph = text("✦").font(t.ty.mono).color(t.c.state.stale).w(16.);
+        bar = bar
+            .child(if s.up && t.motion.on {
+                glyph.live_text(&st.pulse.glyph)
+            } else {
+                glyph
+            })
+            .child(text(word).font(t.ty.ui_small).color(t.c.fg.default))
+            .child(line(t, &format!("· {phase}"), t.ty.ui_small, t.c.fg.alt).shrink());
+        if let Some(age) = s.run_age(now) {
+            let count = text(time::span(age))
+                .font(t.ty.mono_small)
+                .color(t.c.fg.muted)
+                .w(76.);
+            bar = bar
+                .child(text("·").font(t.ty.ui_small).color(t.c.fg.muted))
+                .child(if s.up && !st.pulse.verb.is_empty() {
+                    count.live_text(&st.pulse.elapsed)
+                } else {
+                    count
+                });
+        }
+    } else if conv.is_none_or(|c| c.follow.on()) {
+        return None;
+    }
     if let Some(state::Follow::Off { since, .. }) = conv.map(|c| &c.follow) {
         let new = since.zip(s.held).map_or(0, |(id, h)| {
             h.entries
@@ -962,8 +1061,17 @@ fn stack(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El {
             },
         )
         .key("conv-latest");
-        c = c.child(row().w_full().justify_end().px(LANE).mb(10.).child(badge));
+        bar = bar.child(spacer()).child(badge);
     }
+    Some(bar)
+}
+
+fn stack(t: Theme, app: &App, s: &Shown, model: &str, composing: bool) -> El {
+    let mut c = col()
+        .w_full()
+        .pt(14.0)
+        .pb(16.0)
+        .children(working(t, app, s));
     if let Some(docs) = s.docs
         && !docs.queue.is_empty()
     {
