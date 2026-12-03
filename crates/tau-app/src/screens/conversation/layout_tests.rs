@@ -3,9 +3,12 @@
 //! - a line starts off the text axis X0: the title or its facts line, a header, prose, a record,
 //!   a chrome line, a tool row's mark, opened output, a run-failure line, a queued or unsent row,
 //!   the composer's caption or text;
-//! - a box (your message, a tool row's tint or cursor band, opened output, the run-failure head,
-//!   a record's band, the composer) is not 16 px wider than the text column on each side, so
+//! - a box (your message, a tool card or its header band, the run-failure head, a record's
+//!   band, the composer) is not 16 px wider than the text column on each side, so
 //!   boxes differ in width or text inside one leaves the axis;
+//! - a tool card loses its state tint across the header and body, becomes indistinguishable
+//!   from another state, or covers the cursor bar;
+//! - a long unbroken line in opened input or output is clipped instead of wrapped;
 //! - a code block in bare prose doesn't hang to the box edge or its code leaves the axis, or one
 //!   in your message hangs past its container;
 //! - the cursor's coral bar leaves the box's left edge;
@@ -21,10 +24,12 @@
 use std::collections::HashMap;
 
 use rune::{ElementInfo, Runtime};
-use tau_client::{EntryId, Fixture, Link};
+use tau_client::{ConvRef, EntryId, Fixture, Link};
 
 use crate::app::{App, Stage, scenes, testing};
 use crate::open::Item as OpenItem;
+
+use super::transcript::Stop;
 
 #[test]
 fn a_fresh_device_draws_the_screenshot_received_in_the_transcript() {
@@ -303,7 +308,21 @@ fn every_box_spans_the_box_edge() {
                 continue;
             }
             boxes += 1;
-            if yours(d, e) {
+            if e.key.as_deref().is_some_and(|k| {
+                k.starts_with("conv-tool-") && (k.ends_with("-input") || k.ends_with("-output"))
+            }) && d.ancestors(e).any(|a| {
+                a.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("conv-tool-") && k.ends_with("-row"))
+                    && near(a.rect[0], d.edge)
+                    && near(right(a), d.right)
+            }) {
+                assert!(
+                    l > d.edge && r < d.right,
+                    "{}: tool section is not inset",
+                    d.name
+                );
+            } else if yours(d, e) {
                 assert!(
                     l >= d.edge && l <= d.edge + 1.0 && r <= d.right && r >= d.right - 1.0,
                     "{}: a band in your message spans it inside its hairline, not {l}..{r}",
@@ -365,6 +384,92 @@ fn a_code_block_hangs_in_bare_prose_and_keeps_the_text_width_in_your_message() {
         }
     });
     assert!(hung > 0 && inset > 0, "seen: {hung} hung, {inset} inset");
+}
+
+#[test]
+fn opened_tool_input_and_output_wrap_unbroken_lines() {
+    let command = format!("printf %s {}Z", "x".repeat(599));
+    let output = format!("{}Z", "x".repeat(599));
+    let mut fixture = Fixture::design().value().clone();
+    fixture["streams"]["open render-core #3"]["first"]["ops"][0][1]["entries"] = serde_json::json!([
+        {"id": 4, "conversationId": 3, "kind": "pi.assistant", "model": [{
+            "role": "assistant", "content": [{
+                "type": "toolCall", "id": "wrap", "name": "bash", "arguments": {"command": command}
+            }], "model": "test", "stopReason": "toolUse", "timestamp": 1000
+        }]},
+        {"id": 5, "conversationId": 3, "kind": "pi.tool-result", "model": [{
+            "role": "toolResult", "toolCallId": "wrap", "toolName": "bash",
+            "content": [{"type": "text", "text": output}], "isError": false
+        }]}
+    ]);
+    let mut app = App::default();
+    app.link = Link::fixture(Fixture::parse(&fixture.to_string()).unwrap());
+    scenes::on_fixture(
+        &mut app,
+        Stage::Item(OpenItem::Conversation {
+            project: "render-core".into(),
+            id: 3,
+        }),
+    );
+    app.screens
+        .conversation
+        .conv_mut(&ConvRef::new("render-core", 3))
+        .folds
+        .insert(Stop::Tool("wrap".into()), true);
+    let d = Drawn::new("long tool text", app, [800.0, 982.0]);
+    let line_height = d.rt.state.theme().ty.mono_output.line_height;
+    let lookup = |key: &str| {
+        d.in_column()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    for (section, expected) in [("input", command), ("output", output)] {
+        let block = lookup(&format!("conv-tool-wrap-{section}"));
+        let ink = d.ink_in(block).last().expect("the code");
+        assert_eq!(ink.text.as_deref(), Some(expected.as_str()));
+        assert!(near(ink.rect[0], d.x0) && right(ink) <= d.x1 + 0.5);
+        assert!(ink.rect[3] >= 2.0 * line_height, "{section} did not wrap");
+        assert!(block.rect[0] > d.edge && right(block) < d.right);
+    }
+    let header = lookup("conv-tool-wrap");
+    let card = lookup("conv-tool-wrap-row");
+    assert!(near(card.rect[0], d.edge) && near(right(card), d.right));
+    assert!(card.fill.g > card.fill.r && card.fill.r > card.fill.b);
+    assert_eq!(header.fill, card.fill);
+    let output = lookup("conv-tool-wrap-output");
+    assert!(output.rect[1] + output.rect[3] < card.rect[1] + card.rect[3]);
+}
+
+#[test]
+fn tool_headers_keep_their_outcome_tint_when_selected() {
+    let d = Drawn::new(
+        "conversation-streaming",
+        scene("conversation-streaming"),
+        SIZES[0],
+    );
+    let headers: Vec<_> = d
+        .in_column()
+        .filter(|e| {
+            e.role == "button"
+                && e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("conv-tool-") || k.starts_with("conv-fold-"))
+        })
+        .collect();
+    let theme = d.rt.state.theme();
+    for word in ["ok", "failed", "running"] {
+        let header = headers
+            .iter()
+            .find(|h| d.ink_in(h).any(|e| e.text.as_deref() == Some(word)))
+            .unwrap_or_else(|| panic!("missing {word} row"));
+        let tint = header.fill;
+        assert_eq!(tint.a, 1.0, "{word} row is untinted");
+        match word {
+            "ok" => assert!(tint.g > tint.r && tint.r > tint.b),
+            "failed" => assert_eq!(tint, theme.c.tint.row_fail),
+            _ => assert!((tint.r - tint.b).abs() < 0.025),
+        }
+    }
 }
 
 #[test]

@@ -61,6 +61,18 @@ const BULLETS: [&str; 3] = ["•", "◦", "▪"];
 const ITEM_GAP: f32 = 4.0;
 const QUOTE_PAD: f32 = 12.0;
 
+pub(crate) fn code(t: Theme, lang: Option<&str>, src: &str, font: TextStyle) -> El {
+    code_prefix(t, lang, src, font, src.len())
+}
+
+fn code_prefix(t: Theme, lang: Option<&str>, src: &str, font: TextStyle, coloured: usize) -> El {
+    let spans = syntax(t).spans(&rune_kit::syntax::highlight(lang, &src[..coloured]), 0);
+    rich(src.to_string(), spans)
+        .font(font)
+        .color(t.c.fg.default)
+        .wrap_anywhere()
+}
+
 impl Render<'_> {
     pub fn blocks(&self, nodes: &[Node], flow: Flow) -> El {
         let mut c = col().w_full().min_w(0.0);
@@ -184,14 +196,16 @@ impl Render<'_> {
         let hang = if flow.inset == 0.0 { self.hang } else { 0.0 };
         let t = self.t;
         let m = &t.l.markdown;
-        let (code, marks) = self.local(cut);
-        let code = code.strip_suffix('\n').unwrap_or(&code).to_string();
-        let coloured = if self.streaming && tail {
-            code.rfind('\n').map_or(0, |at| at + 1)
+        let (mut code, marks) = self.local(cut);
+        if code.ends_with('\n') {
+            code.pop();
+        }
+        let body = if self.streaming && tail {
+            let end = code.rfind('\n').map_or(0, |at| at + 1);
+            code_prefix(t, lang, &code, f.code, end)
         } else {
-            code.len()
+            self::code(t, lang, &code, f.code)
         };
-        let spans = syntax(t).spans(&rune_kit::syntax::highlight(lang, &code[..coloured]), 0);
         let highlights = marks
             .into_iter()
             .flat_map(|(ranges, m)| {
@@ -218,17 +232,12 @@ impl Render<'_> {
         } else {
             ([20.0, m.code_padding[0]], m.code_padding[1], 10.0)
         };
-        let body = rich(code, spans)
-            .font(f.code)
-            .color(t.c.fg.default)
-            .wrap_anywhere()
-            .text_highlights(highlights);
         let body = col()
             .pl(pad_x - m.code_rule)
             .pr(pad_x)
             .pt(pad_y[0])
             .pb(pad_y[1])
-            .child(body);
+            .child(body.text_highlights(highlights));
         let mut frame = row()
             .role("code")
             .mx(-hang)

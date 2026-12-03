@@ -63,7 +63,14 @@ colour_group!(Kind {
 });
 colour_group!(Text { ok = "ok", failed = "failed" });
 colour_group!(Content { h1 = "h1", h2 = "h2", strong = "strong" });
-colour_group!(Tint { human = "human", row_fail = "row_fail", note_range = "note_range", note_active = "note_active" });
+colour_group!(Tint {
+    human = "human",
+    row_ok = "row_ok",
+    row_run = "row_run",
+    row_fail = "row_fail",
+    note_range = "note_range",
+    note_active = "note_active"
+});
 
 #[derive(Deserialize)]
 struct RawPalette {

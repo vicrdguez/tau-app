@@ -3,6 +3,8 @@
 //! - a variant reads another variant's colours, or a token reads the wrong key;
 //! - a colour missing from one variant, or a malformed one, parses as a default (black)
 //!   instead of failing loudly;
+//! - a tool's state tint leaves its header text below 4.5:1 in a palette;
+//! - an ok or running tool card's fill sits too close to the page to read as its state;
 //! - switching variant changes type or layout, so the page reflows;
 //! - a type style loses its family, size, line height, weight or tracking;
 //! - a family other than the two bundled ones slips through;
@@ -122,6 +124,47 @@ fn metrics_band_stays_visible_on_the_stage_and_under_the_cursor() {
             assert!(
                 ratio >= floor,
                 "{variant:?}: band on {name} is {ratio:.2}:1, below {floor}:1"
+            );
+        }
+    }
+}
+
+#[test]
+fn tool_tints_keep_header_text_readable_in_every_palette() {
+    let design: serde_json::Value = serde_json::from_str(EMBEDDED).unwrap();
+    for (name, variant) in [
+        ("ember", Variant::Ember),
+        ("ember-soft", Variant::EmberSoft),
+        ("ember-light", Variant::EmberLight),
+    ] {
+        let p = tokens().palette(variant);
+        for tint in ["row_ok", "row_run", "row_fail"] {
+            let fill = design["variants"][name]["tint"][tint]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name} is missing {tint}"));
+            let bg = hex(fill).luminance();
+            for fg in [p.fg.default, p.fg.alt, p.fg.muted, p.text.ok] {
+                let fg = fg.luminance();
+                let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                assert!(ratio >= 4.5, "{name} {tint} has {ratio:.2}:1 contrast");
+            }
+        }
+    }
+}
+
+#[test]
+fn ok_and_running_tool_cards_reach_the_cue_step_on_the_page() {
+    let design: serde_json::Value = serde_json::from_str(EMBEDDED).unwrap();
+    let floor = design["tau"]["fill_cue_min"]["ratio"].as_f64().unwrap() as f32;
+    for variant in [Variant::Ember, Variant::EmberSoft, Variant::EmberLight] {
+        let p = tokens().palette(variant);
+        let page = p.surface.read.luminance();
+        for (name, tint) in [("row_ok", p.tint.row_ok), ("row_run", p.tint.row_run)] {
+            let fill = tint.luminance();
+            let ratio = (fill.max(page) + 0.05) / (fill.min(page) + 0.05);
+            assert!(
+                ratio >= floor,
+                "{variant:?}: {name} on surface.read is {ratio:.3}:1, below {floor}:1"
             );
         }
     }

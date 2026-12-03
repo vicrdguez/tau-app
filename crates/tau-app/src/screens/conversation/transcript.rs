@@ -83,8 +83,9 @@ pub struct ToolRow {
     pub name: String,
     /// The arguments as one line: a command, a query, a path, else the JSON.
     pub args: String,
-    /// The full arguments when the summary loses fields or lines, or exceeds the row width.
+    /// The full source, or the arguments when the summary omits information.
     pub input: Option<String>,
+    pub lang: Option<&'static str>,
     pub outcome: Outcome,
     /// The `timestamp` of the message that made the call, for a running row's count (D12).
     pub started: Option<i64>,
@@ -213,12 +214,23 @@ pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
             .get(&stop)
             .copied()
             .unwrap_or(outcome == Outcome::Running);
-        let (args, input) = summary(args);
+        let (args, input, lang) = if let Some((src, lang)) = source_arg(name, args) {
+            let first = src.lines().find(|line| !line.trim().is_empty());
+            (
+                first.unwrap_or_default().to_string(),
+                Some(src.to_string()),
+                Some(lang),
+            )
+        } else {
+            let (args, input) = summary(args);
+            (args, input, None)
+        };
         ToolRow {
             call: call.to_string(),
             name: name.to_string(),
             args,
             input,
+            lang,
             outcome,
             started,
             output,
@@ -404,6 +416,17 @@ fn texts(id: EntryId, content: usize, source: &str) -> Vec<Text> {
             source: source.to_string(),
         })
         .collect()
+}
+
+const SOURCE: &[(&str, &str, &str)] = &[
+    ("codemode", "code", "javascript"),
+    ("bash", "command", "bash"),
+];
+
+fn source_arg<'a>(name: &str, args: &'a Value) -> Option<(&'a str, &'static str)> {
+    let args = args.as_object().filter(|args| args.len() == 1)?;
+    let &(_, field, lang) = SOURCE.iter().find(|(tool, _, _)| *tool == name)?;
+    Some((args.get(field)?.as_str()?, lang))
 }
 
 // The narrowest tool row shows about this many characters.

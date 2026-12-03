@@ -17,7 +17,7 @@ use super::state::{self, Shown, composer_edit, current_stop, shown};
 use super::transcript::{Body, Item, Outcome, Part, Stop, Text, ToolRow};
 use crate::app::{App, Focus, commands, input};
 use crate::assets::carbon;
-use crate::content::{line, markdown};
+use crate::content::{code, line, markdown};
 use crate::copy;
 use crate::editor::EditMode;
 use crate::screens::{NOTHING_RECEIVED, screenshot};
@@ -78,7 +78,7 @@ impl Draw<'_> {
             .on_press(move |a: &mut App| super::toggle(a, target.clone()))
     }
 
-    /// The same over a row with a fill of its own (the failed tint), which the cursor keeps.
+    /// The cursor keeps a row's own fill.
     fn band_on(&self, stop: &Stop, el: El, fill: Option<rune::Color>) -> El {
         let el = el.key(stop.key());
         if self.cursor != Some(stop) {
@@ -737,7 +737,7 @@ fn turn_parts(cx: &Draw, parts: &[Part]) -> El {
                                 None,
                                 *open,
                             ),
-                            None,
+                            Some(row_tint(t, Outcome::Ok)),
                         ),
                     );
                 if *open {
@@ -756,7 +756,15 @@ fn turn_parts(cx: &Draw, parts: &[Part]) -> El {
     c
 }
 
-/// One tool row and, when open, its full input and output in sunken containers.
+fn row_tint(t: Theme, outcome: Outcome) -> Color {
+    match outcome {
+        Outcome::Running | Outcome::NoResult => t.c.tint.row_run,
+        Outcome::Ok => t.c.tint.row_ok,
+        Outcome::Failed => t.c.tint.row_fail,
+    }
+}
+
+/// One tool card on its state's tint and, when open, its full input and output inside it.
 fn tool(cx: &Draw, r: &ToolRow) -> El {
     let t = cx.t;
     let lead = match r.outcome {
@@ -779,13 +787,15 @@ fn tool(cx: &Draw, r: &ToolRow) -> El {
         count,
         r.open,
     );
-    let tint = (r.outcome == Outcome::Failed).then_some(t.c.tint.row_fail);
+    let tint = row_tint(t, r.outcome);
     let mut c = col()
         .key(format!("{}-row", stop.key()))
         .transition(Transition::opacity().springs(Motion::pair(t.motion.page)))
-        .clip_rounded(0.0)
+        .fill(tint)
+        .radius(t.l.radius.pill)
+        .clip_rounded(t.l.radius.pill)
         .w_full()
-        .child(cx.fold_line(&stop, row_el, tint));
+        .child(cx.fold_line(&stop, row_el, Some(tint)));
     if let Some(out) = r.shown_output() {
         let both = r.input.is_some() && !out.is_empty();
         if let Some(input) = &r.input {
@@ -793,6 +803,7 @@ fn tool(cx: &Draw, r: &ToolRow) -> El {
                 t,
                 format!("{}-input", stop.key()),
                 input,
+                r.lang,
                 both.then_some("input"),
             ));
         }
@@ -801,6 +812,7 @@ fn tool(cx: &Draw, r: &ToolRow) -> El {
                 t,
                 format!("{}-output", stop.key()),
                 &out,
+                None,
                 both.then_some("output"),
             ));
         }
@@ -808,16 +820,24 @@ fn tool(cx: &Draw, r: &ToolRow) -> El {
     c
 }
 
-fn tool_block(t: Theme, key: String, source: &str, label: Option<&str>) -> El {
+fn tool_block(t: Theme, key: String, source: &str, lang: Option<&str>, label: Option<&str>) -> El {
+    let inset = 8.0;
+    let body = match lang {
+        Some(lang) => code(t, Some(lang), source, t.ty.mono_output),
+        None => text(source.to_string())
+            .font(t.ty.mono_output)
+            .color(t.c.fg.alt)
+            .wrap_anywhere(),
+    };
     col()
         .key(key)
         .transition(Transition::opacity().springs(Motion::pair(t.motion.page)))
-        .w_full()
+        .mx(inset)
         .mt(AFTER_ROW)
         .mb(4.0)
         .pt(9.0)
         .pb(10.0)
-        .px(INSIDE)
+        .px(INSIDE - inset)
         .fill(t.c.surface.sunken)
         .border(1.0, t.c.border.hairline)
         .border_layout()
@@ -829,12 +849,7 @@ fn tool_block(t: Theme, key: String, source: &str, label: Option<&str>) -> El {
                 .color(t.c.fg.muted)
                 .mb(4.0)
         }))
-        .child(
-            text(source.to_string())
-                .font(t.ty.mono_output)
-                .color(t.c.fg.alt)
-                .min_w(0.0),
-        )
+        .child(body.min_w(0.0))
 }
 
 /// A tool row's line: mark, name, arguments cut with `…`, then the outcome word, the count slot

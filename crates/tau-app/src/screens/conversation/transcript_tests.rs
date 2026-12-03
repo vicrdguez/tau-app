@@ -15,6 +15,8 @@
 //! - `za` on a row or a fold does nothing, or opening a fold hides its rows' own stops;
 //! - a tool input loses extra fields or multiline strings, duplicates a complete summary,
 //!   loses JSON field order, or treats an empty object as hidden input;
+//! - codemode or bash source appears as escaped JSON, previews a blank line, hides a short
+//!   script, or drops extra arguments when the call is not a sole source string;
 //! - a thinking block reads the wrong number of words;
 //! - a record with no string `data.text` gets a body, or loses `by a task`;
 //! - `pi.system` reads other than `tools: …`; `pi.reset` and `pi.compaction` vanish;
@@ -387,6 +389,50 @@ fn tool_input_preserves_only_what_the_summary_loses() {
 }
 
 #[test]
+fn source_calls_preview_the_first_nonblank_line_and_keep_the_entire_script() {
+    for (name, field, src, preview) in [
+        (
+            "codemode",
+            "code",
+            "\n  \nconst a = 1;\nreturn a + 41;",
+            "const a = 1;",
+        ),
+        ("codemode", "code", "return 42;", "return 42;"),
+        ("bash", "command", "printf '%s' ok", "printf '%s' ok"),
+        ("codemode", "code", "", ""),
+    ] {
+        let h = held(
+            vec![agent(1, json!([call("c", name, json!({(field): src}))]))],
+            idle(),
+        );
+        let row = first_tool(&build_all(&h));
+        assert_eq!(row.args, preview, "{name}");
+        assert_eq!(row.input.as_deref(), Some(src), "{name}");
+    }
+}
+
+#[test]
+fn source_like_arguments_with_extras_or_the_wrong_shape_keep_json() {
+    for (name, args, expected) in [
+        (
+            "codemode",
+            json!({"code": "return 42;", "extra": 7}),
+            "{\n  \"code\": \"return 42;\",\n  \"extra\": 7\n}",
+        ),
+        ("codemode", json!({"code": 42}), "{\n  \"code\": 42\n}"),
+        (
+            "custom",
+            json!({"code": "return 42;"}),
+            "{\n  \"code\": \"return 42;\"\n}",
+        ),
+    ] {
+        let h = held(vec![agent(1, json!([call("c", name, args)]))], idle());
+        let row = first_tool(&build_all(&h));
+        assert_eq!(row.input.as_deref(), Some(expected), "{name}");
+    }
+}
+
+#[test]
 fn long_single_line_arguments_remain_readable() {
     for (command, expanded) in [
         ("x".repeat(48), false),
@@ -396,7 +442,7 @@ fn long_single_line_arguments_remain_readable() {
         let h = held(
             vec![agent(
                 1,
-                json!([call("c", "bash", json!({"command": command}))]),
+                json!([call("c", "custom", json!({"command": command}))]),
             )],
             idle(),
         );
