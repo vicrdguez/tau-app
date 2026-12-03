@@ -324,6 +324,7 @@ impl Screen for Conversation {
             tx.wake_after(Duration::from_secs_f64((due - now).max(0.0)));
         }
         changed |= ed.tick(now);
+        changed |= tick_work(app, now, tx);
         let count = running_count(app);
         if let Some((text, step)) = &count {
             tx.wake_after(*step);
@@ -363,6 +364,10 @@ fn at_end(app: &mut App, conv: &tau_client::ConvRef, at: bool) {
     let Some(s) = shown(app).filter(|s| &s.conv == conv && s.docs.is_some()) else {
         return;
     };
+    // A float moves the transcript edge under a stationary reader.
+    if app.float_drawn() {
+        return;
+    }
     let newest = s.held.and_then(|h| h.newest());
     let follow = &mut app.screens.conversation.conv_mut(conv).follow;
     match (at, &*follow) {
@@ -786,6 +791,36 @@ fn peek(app: &mut App, _: &Invocation, _: &mut Tx) {
         subtitle,
         json: serde_json::to_string_pretty(&data).unwrap_or_default(),
     })));
+}
+
+fn tick_work(app: &mut App, now: f64, tx: &mut Tx) -> bool {
+    const FRAMES: [&str; 6] = ["·", "✦", "✧", "✶", "✧", "✦"];
+    let Some(s) = shown(app).filter(|s| s.up) else {
+        return false;
+    };
+    let Some(run) = s.docs.and_then(|d| d.live.run.as_ref()) else {
+        return false;
+    };
+    let wall = app.screens.conversation.now();
+    let motion = app.theme().motion.on;
+    let verb = view::verb(run.task, motion, wall);
+    let age = s.run_age(wall);
+    let pulse = &mut app.screens.conversation.pulse;
+    if motion {
+        let ms = (now * 1000.) as u64;
+        pulse.glyph.set(FRAMES[(ms / 100) as usize % FRAMES.len()]);
+        tx.wake_after(Duration::from_millis(100 - ms % 100));
+    }
+    if let Some(age) = age {
+        pulse.elapsed.set(time::span(age));
+        if !motion {
+            let step = if age.as_secs() < 10 { 100 } else { 1000 };
+            tx.wake_after(Duration::from_millis(step - age.as_millis() as u64 % step));
+        }
+    }
+    let changed = pulse.verb != verb;
+    pulse.verb = verb;
+    changed
 }
 
 /// The first running row's count and how soon it next reads differently, while the view's

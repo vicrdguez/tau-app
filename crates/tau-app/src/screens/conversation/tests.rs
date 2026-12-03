@@ -877,6 +877,29 @@ fn space_tf_toggles_follow() {
 }
 
 #[test]
+fn a_live_thought_draws_the_last_five_steps_in_order_and_the_working_phase() {
+    let mut a = App::default();
+    crate::screens::start::scenes::fixture_with(&mut a, |f| {
+        let live = &mut f["streams"]["open notes-cli #4"]["first"]["ops"][0][1]["docs"]["pi.live"];
+        live["tools"] = serde_json::json!([]);
+        live["generation"] = serde_json::json!({"message":{"content":[
+            {"type":"text","text":"Before my check"},
+            {"type":"thinking","thinking":"**One**\n**Two**\n**Three**\n**Four**\n**Five**\n**Six**"}
+        ]}});
+    });
+    on_fixture(&mut a, Stage::Item(conv("notes-cli", 4)));
+    let rt = window(a);
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for expected in ["… 1 earlier", "├─ · Two", "└─ • Six"] {
+        assert!(
+            texts.iter().any(|line| line == expected),
+            "missing {expected}"
+        );
+    }
+    assert!(texts.iter().any(|line| line == "· thinking"));
+}
+
+#[test]
 fn the_view_names_the_conversation_it_shows() {
     let a = at("render-core", 5);
     let s = shown(&a).expect("shown");
@@ -899,7 +922,8 @@ fn while_the_open_stream_is_down_writes_read_off_and_the_count_stops() {
     // Scenes freeze the link after setup; this test watches the stream end, so it pumps.
     a.live = true;
     assert!(shown(&a).unwrap().up);
-    assert!(running_count(&a).is_some(), "a live run counts");
+    let _ = view::page(a.theme(), &a);
+    assert!(running_count(&a).is_some(), "the drawn tool counts");
     wire.end_every_stream(EndReason::Failed);
     crate::app::link::pump(&mut a, &mut Tx::default());
     let s = shown(&a).unwrap();

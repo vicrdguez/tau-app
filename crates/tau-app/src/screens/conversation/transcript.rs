@@ -165,7 +165,7 @@ pub enum Item {
     /// `pi.live.generation`: the message being written.
     Writing {
         model: String,
-        text: String,
+        blocks: Vec<Content>,
     },
     Failure {
         reason: String,
@@ -379,21 +379,116 @@ fn fold_ok_rows(parts: &mut Vec<Part>, folds: &Folds) {
     *parts = out;
 }
 
+pub enum Phase<'a> {
+    Waiting,
+    Retry(u64),
+    Thinking,
+    Writing,
+    Calling(&'a str),
+    Running(&'a str, usize),
+}
+
+impl std::fmt::Display for Phase<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Waiting => f.write_str("waiting for the model"),
+            Self::Retry(n) => write!(f, "retrying · attempt {n}"),
+            Self::Thinking => f.write_str("thinking"),
+            Self::Writing => f.write_str("writing"),
+            Self::Calling(name) => write!(f, "calling {name}"),
+            Self::Running(name, 0) => write!(f, "running {name}"),
+            Self::Running(name, more) => write!(f, "running {name} · +{more} more"),
+        }
+    }
+}
+
+pub fn phase(live: &Live) -> Option<Phase<'_>> {
+    live.run.as_ref()?;
+    if let Some((first, more)) = live.tools.split_first() {
+        return Some(Phase::Running(&first.name, more.len()));
+    }
+    let generation = live.generation.as_ref();
+    Some(
+        match generation
+            .and_then(|g| g.message.as_ref())
+            .and_then(|m| m.blocks.last())
+        {
+            Some(Content::Thinking(_)) => Phase::Thinking,
+            Some(Content::Text(_)) => Phase::Writing,
+            Some(Content::ToolCall { name, .. }) => Phase::Calling(name),
+            None => match generation.map(|g| g.attempt) {
+                Some(n) if n > 1 => Phase::Retry(n),
+                _ => Phase::Waiting,
+            },
+        },
+    )
+}
+
+pub fn steps(text: &str) -> Vec<String> {
+    let mut headings = Vec::new();
+    let mut paragraphs = Vec::new();
+    let mut paragraph = Vec::new();
+    let mut fence = None;
+    for line in text.lines().map(str::trim).chain([""]) {
+        let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'));
+        let width = line.chars().take_while(|c| Some(*c) == marker).count();
+        if let Some((mark, n)) = fence {
+            if marker == Some(mark) && width >= n && line[width..].trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if width >= 3 || line.is_empty() {
+            fence = marker.map(|m| (m, width));
+            if !paragraph.is_empty() {
+                paragraphs.push(paragraph.join(" "));
+                paragraph.clear();
+            }
+            continue;
+        }
+        let bold = ["**", "__"].into_iter().find_map(|mark| {
+            line.strip_prefix(mark)?
+                .strip_suffix(mark)
+                .filter(|s| !s.contains(mark))
+        });
+        let hashes = line.bytes().take_while(|&b| b == b'#').count();
+        let heading = (1..=6).contains(&hashes) && line[hashes..].starts_with(char::is_whitespace);
+        let atx = heading.then(|| {
+            let title = line[hashes..].trim();
+            let bare = title.trim_end_matches('#');
+            if bare.ends_with(char::is_whitespace) {
+                bare
+            } else {
+                title
+            }
+        });
+        if let Some(title) = bold.or(atx).map(str::trim).filter(|s| !s.is_empty()) {
+            headings.push(title.to_owned());
+        }
+        paragraph.push(line);
+    }
+    if !headings.is_empty() {
+        return headings;
+    }
+    for p in &mut paragraphs {
+        if let Some(end) = p.char_indices().find_map(|(i, c)| {
+            let end = i + c.len_utf8();
+            (matches!(c, '.' | '!' | '?') && p[end..].starts_with(char::is_whitespace))
+                .then_some(end)
+        }) {
+            p.truncate(end);
+        }
+    }
+    paragraphs
+}
+
 /// What follows the entries: the message being written, then a run failure or a stop.
 fn tail(live: &Live) -> Vec<Item> {
     let mut out = Vec::new();
     if let Some(m) = live.generation.as_ref().and_then(|g| g.message.as_ref()) {
-        let text: Vec<&str> = m
-            .blocks
-            .iter()
-            .filter_map(|b| match b {
-                Content::Text(t) => Some(t.as_str()),
-                _ => None,
-            })
-            .collect();
         out.push(Item::Writing {
             model: m.model.clone(),
-            text: text.join("\n\n"),
+            blocks: m.blocks.clone(),
         });
     }
     match (live.state(), &live.run_failure) {

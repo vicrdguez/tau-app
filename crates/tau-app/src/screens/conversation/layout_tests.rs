@@ -597,9 +597,9 @@ fn a_speaker_mark_stands_in_the_gutter_by_each_message_header() {
             speakers += 1;
         }
         if let Some(live) = d
-            .ink()
-            .into_iter()
-            .find(|e| e.text.as_deref() == Some("writing"))
+            .in_column()
+            .find(|e| e.key.as_deref() == Some("conv-live-head"))
+            .and_then(|head| d.ink_in(head).find(|e| e.text.as_deref() == Some("agent")))
         {
             one(live, agent, "the robot");
             speakers += 1;
