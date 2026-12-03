@@ -214,6 +214,13 @@ impl Engine {
                 WriteCall::AddExtensions,
                 json!({ "project": project, "extensions": extensions }),
             ),
+            Write::RemoveExtensions {
+                project,
+                extensions,
+            } => (
+                WriteCall::RemoveExtensions,
+                json!({ "project": project, "extensions": extensions }),
+            ),
         };
         self.check_writes()?;
         let id = self.add(call, body, false, now);
@@ -487,7 +494,7 @@ impl Engine {
                     self.fetch_options(p, now);
                 }
             }
-            WriteCall::Bind | WriteCall::AddExtensions => {
+            WriteCall::Bind | WriteCall::AddExtensions | WriteCall::RemoveExtensions => {
                 if let Some(view) = serde_json::from_value::<BindResult>(result)
                     .ok()
                     .map(|b| b.project)
@@ -800,6 +807,7 @@ fn write_call_name(call: WriteCall) -> CallName {
         WriteCall::SetOptions => CallName::SetOptions,
         WriteCall::Bind => CallName::Bind,
         WriteCall::AddExtensions => CallName::AddExtensions,
+        WriteCall::RemoveExtensions => CallName::RemoveExtensions,
         WriteCall::Answer => CallName::Answer,
         WriteCall::Create => CallName::Create,
     }

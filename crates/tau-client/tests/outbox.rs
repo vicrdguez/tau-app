@@ -116,6 +116,11 @@ fn the_resend_table() {
         (WriteCall::SetOptions, true, NotRestored),
         (WriteCall::Bind, true, Yes),
         (WriteCall::AddExtensions, true, Yes),
+        (
+            serde_json::from_value(json!("removeExtensions")).unwrap(),
+            true,
+            Yes,
+        ),
         (WriteCall::Answer, false, No),
         (WriteCall::Create, false, No),
         (WriteCall::Stop, false, No),
@@ -211,6 +216,35 @@ fn restored(call: &str, body: Value) -> OutboxEntry {
         "state": {"Unknown": {"reason": "Timeout", "next": "Manual"}}
     }))
     .unwrap()
+}
+
+#[test]
+fn a_restored_removal_can_be_retried_and_updates_the_project() {
+    let body = json!({"project": "render-core", "extensions": ["w1"]});
+    let mut h = Harness::new(Setup {
+        outbox: vec![restored("removeExtensions", body.clone())],
+        ..Harness::setup()
+    });
+    h.connect();
+    let id = h.e.outbox().entries()[0].id;
+    h.e.retry(id, h.now).unwrap();
+    let removal = serde_json::from_value(json!("removeExtensions")).unwrap();
+    let (call, sent) = h.call(removal);
+    assert_eq!(removal.path(), "removeExtensions");
+    assert_eq!(sent, body);
+    let project = json!({"project": "render-core", "workdir": "/home/vrod/src/render",
+        "extensions": ["websearch"], "missing": []});
+    h.done(call, &json!({"project": project}));
+    let updated =
+        h.e.server()
+            .projects
+            .value()
+            .unwrap()
+            .iter()
+            .find(|p| p.project.as_str() == "render-core")
+            .unwrap();
+    assert_eq!(updated.extensions, ["websearch"]);
+    h.call(CallName::Projects);
 }
 
 #[test]

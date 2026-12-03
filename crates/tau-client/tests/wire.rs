@@ -212,7 +212,7 @@ fn every_fixture_refusal_reads_with_its_fields() {
     };
     assert_eq!(r.code, RefusalCode::UnknownCall);
     let calls = r.calls();
-    assert_eq!(calls.len(), 24);
+    assert_eq!(calls.len(), 25);
     for name in ["telemetry", "metrics", "traces", "trace"] {
         assert!(calls.iter().any(|call| call == name), "missing {name}");
     }

@@ -1384,7 +1384,7 @@ fixture = {
         "url": "https://tau.tail4e2f.ts.net",
         "note": "The server listens on 127.0.0.1:6283; this URL is Tailscale Serve in front of it, started with `tau --allow-host tau.tail4e2f.ts.net`.",
         "protocolHeader": {"Tau-Protocol": "1"},
-        "discovery": {"request": "POST /v1/ {}", "reply": {"refused": {"calls": ["extensions", "models", "projects", "bind", "addExtensions", "options", "setOptions", "create", "conversations", "open", "history", "input", "continue", "stop", "setModel", "inbox", "decision", "answer", "timeline", "faults", "telemetry", "metrics", "traces", "trace"], "code": "unknown_call", "message": "This server has no call /v1/."}}},
+        "discovery": {"request": "POST /v1/ {}", "reply": {"refused": {"calls": ["extensions", "models", "projects", "bind", "addExtensions", "removeExtensions", "options", "setOptions", "create", "conversations", "open", "history", "input", "continue", "stop", "setModel", "inbox", "decision", "answer", "timeline", "faults", "telemetry", "metrics", "traces", "trace"], "code": "unknown_call", "message": "This server has no call /v1/."}}},
         "adminDeviceList": "laptop\tpaired 2026-11-02T08:14:51.000Z\nphone\tpaired 2026-11-02T08:20:07.000Z\n",
         "adminDeviceListNote": "Output of `tau device list` on the server's machine. No client call lists devices; the client knows only its own name, from its token, and other names from `by` on answered decisions."
     },
