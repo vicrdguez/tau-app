@@ -7,13 +7,14 @@
 //! `isError` and `pi.live.tools`, never from what the output says.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde_json::Value;
 use tau_client::model::Transcript as Held;
 use tau_client::shapes::{
     AssistantMessage, Block as Content, Content as UserContent, ConversationState, EntryBody, Live,
 };
-use tau_client::{EntryId, TaskId};
+use tau_client::{EntryId, TaskId, Wall};
 
 /// Where the cursor can rest. Each names the object it stands on, so it survives new frames
 /// (`grammar.md` §7).
@@ -154,6 +155,7 @@ pub enum Item {
         at: Option<i64>,
         model: String,
         parts: Vec<Part>,
+        took: Option<Duration>,
     },
     /// An entry of any other kind; `body` is `data.text` when it is a string.
     Record {
@@ -180,7 +182,7 @@ pub type Folds = HashMap<Stop, bool>;
 /// The transcript's items, top to bottom.
 pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
     let live = held.docs.value().map(|d| &d.live);
-    let run_live = live.is_some_and(|l| l.run.is_some());
+    let run_live = live.is_some_and(|l| l.state() == ConversationState::Running);
     let mut results: HashMap<&str, (bool, &str)> = HashMap::new();
     for e in held.entries.values() {
         if let EntryBody::ToolResult {
@@ -239,7 +241,7 @@ pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
     };
 
     let mut items = Vec::new();
-    let mut in_turn = false;
+    let mut input_at = None;
     let mut gap = held.gap.clone();
     for (id, e) in &held.entries {
         if gap.as_ref().is_some_and(|g| *id > g.max) {
@@ -259,34 +261,40 @@ pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
         match &e.body {
             EntryBody::ToolResult { .. } => continue,
             EntryBody::Assistant(m) => {
-                if !in_turn {
+                let message = message_parts(*id, m, folds, &tool);
+                if let Some(Item::Turn {
+                    at, parts, took, ..
+                }) = items.last_mut()
+                {
+                    parts.extend(message);
+                    *took = turn_time(input_at.unwrap_or(*at), m);
+                } else {
                     items.push(Item::Turn {
                         head: *id,
                         at: m.timestamp,
                         model: m.model.clone(),
-                        parts: Vec::new(),
+                        parts: message,
+                        took: turn_time(input_at.unwrap_or(m.timestamp), m),
                     });
-                    in_turn = true;
                 }
-                if let Some(Item::Turn { parts, .. }) = items.last_mut() {
-                    parts.extend(message_parts(*id, m, folds, &tool));
-                }
-                continue;
             }
-            EntryBody::User { content, timestamp } => items.push(Item::Input {
-                head: *id,
-                at: *timestamp,
-                body: content
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(c, part)| match part {
-                        UserContent::Text(s) => {
-                            texts(*id, c, s).into_iter().map(Body::Text).collect()
-                        }
-                        UserContent::Image { .. } => vec![Body::Image(c)],
-                    })
-                    .collect(),
-            }),
+            EntryBody::User { content, timestamp } => {
+                input_at = Some(*timestamp);
+                items.push(Item::Input {
+                    head: *id,
+                    at: *timestamp,
+                    body: content
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(c, part)| match part {
+                            UserContent::Text(s) => {
+                                texts(*id, c, s).into_iter().map(Body::Text).collect()
+                            }
+                            UserContent::Image { .. } => vec![Body::Image(c)],
+                        })
+                        .collect(),
+                });
+            }
             EntryBody::System { added, .. } => {
                 items.push(chrome(format!("tools: {}", added.join(", ")), None))
             }
@@ -303,10 +311,21 @@ pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
                 body: text.as_ref().map(|t| texts(*id, 0, t)),
             }),
         }
-        in_turn = false;
     }
     if gap.is_some() {
         items.push(Item::Gap);
+    }
+    if run_live {
+        for item in items.iter_mut().rev() {
+            match item {
+                Item::Input { .. } => break,
+                Item::Turn { took, .. } => {
+                    *took = None;
+                    break;
+                }
+                _ => {}
+            }
+        }
     }
     for item in &mut items {
         if let Item::Turn { parts, .. } = item {
@@ -317,6 +336,16 @@ pub fn build(held: &Held, folds: &Folds) -> Vec<Item> {
         items.extend(tail(live));
     }
     items
+}
+
+fn turn_time(start: Option<i64>, last: &AssistantMessage) -> Option<Duration> {
+    if !matches!(last.stop_reason.as_str(), "stop" | "length") {
+        return None;
+    }
+    let end = last
+        .timestamp?
+        .checked_add_unsigned(last.duration_ms.unwrap_or(0))?;
+    Some(crate::time::between(Wall(start?), Wall(end)))
 }
 
 fn message_parts(

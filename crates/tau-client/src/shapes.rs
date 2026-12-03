@@ -66,6 +66,7 @@ pub struct AssistantMessage {
     pub provider: String,
     pub model: String,
     pub timestamp: Option<i64>,
+    pub duration_ms: Option<u64>,
     pub stop_reason: String,
     pub error_message: Option<String>,
 }
@@ -318,6 +319,7 @@ fn assistant(message: &Value) -> AssistantMessage {
         provider: text_of(message, "provider"),
         model: text_of(message, "model"),
         timestamp: message["timestamp"].as_i64(),
+        duration_ms: message["durationMs"].as_u64(),
         stop_reason: text_of(message, "stopReason"),
         error_message: message["errorMessage"].as_str().map(str::to_owned),
     }
