@@ -49,8 +49,8 @@ replace = '{ mode = "i", ctx = "note", seq = "<leader>x" }'
 [[mutant]]
 name = "retry sends an answer (the old ␣rt)"
 rule = "KL4g"
-find = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions"]'
-replace = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "answer"]'
+find = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions"]'
+replace = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions", "answer"]'
 
 [[mutant]]
 name = "the sidebar's close key without its shadow"

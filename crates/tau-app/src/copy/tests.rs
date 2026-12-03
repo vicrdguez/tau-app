@@ -337,6 +337,12 @@ fn outbox_states_and_retry_rules() {
         (WriteCall::Bind, "bind", "no reply", true),
         (WriteCall::AddExtensions, "add extensions", "no reply", true),
         (
+            serde_json::from_value(json!("removeExtensions")).unwrap(),
+            "remove extensions",
+            "no reply",
+            true,
+        ),
+        (
             WriteCall::Answer,
             "answer",
             "no reply · open the decision to send it again",

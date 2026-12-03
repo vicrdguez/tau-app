@@ -108,6 +108,7 @@ fn call_word(call: WriteCall) -> &'static str {
         WriteCall::SetOptions => "set options",
         WriteCall::Bind => "bind",
         WriteCall::AddExtensions => "add extensions",
+        WriteCall::RemoveExtensions => "remove extensions",
         WriteCall::Answer => "answer",
         WriteCall::Create => "create",
     }
@@ -122,6 +123,7 @@ pub(super) fn call_name(call: WriteCall) -> CallName {
         WriteCall::SetOptions => CallName::SetOptions,
         WriteCall::Bind => CallName::Bind,
         WriteCall::AddExtensions => CallName::AddExtensions,
+        WriteCall::RemoveExtensions => CallName::RemoveExtensions,
         WriteCall::Answer => CallName::Answer,
         WriteCall::Create => CallName::Create,
     }

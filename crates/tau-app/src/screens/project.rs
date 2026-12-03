@@ -23,7 +23,7 @@ use tau_client::outbox::{WriteCall, WriteState};
 use tau_client::wire::{FieldError, OptionsItem, RunState};
 use tau_client::{LinkEvent, WriteId};
 
-pub(crate) use actions::{add, bind, open_options};
+pub(crate) use actions::{add, bind, open_options, remove};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct FieldKey {
     pub project: String,
@@ -276,9 +276,14 @@ impl Screen for Project {
     fn globals(&self) -> Vec<(&'static str, Handler)> {
         vec![
             ("project.bind", |a, _, _| bind(a)),
-            ("project.add", |a, _, _| actions::choose_project(a, true)),
+            ("project.add", |a, _, _| {
+                actions::choose_project(a, start::ProjectPurpose::Add)
+            }),
+            ("project.remove", |a, _, _| {
+                actions::choose_project(a, start::ProjectPurpose::Remove)
+            }),
             ("project.options", |a, _, _| {
-                actions::choose_project(a, false)
+                actions::choose_project(a, start::ProjectPurpose::Options)
             }),
         ]
     }
