@@ -1,0 +1,4 @@
+[
+	{ "id": "lint", "argv": ["/nix/var/nix/profiles/default/bin/nix", "run", ".#lint"], "timeoutMs": 1200000 },
+	{ "id": "test", "argv": ["/nix/var/nix/profiles/default/bin/nix", "run", ".#test"], "timeoutMs": 2400000 }
+]
