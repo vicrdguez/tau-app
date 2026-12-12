@@ -1,0 +1,27 @@
+[
+  {"path":"/calls/conversations render-core (two pages)/pages/0/result/items/1/name", "value":"Export the event log"},
+  {"path":"/calls/conversations render-core (two pages)/pages/1/result/items/2/name", "value":"Event log retention"},
+  {"path":"/calls/conversations render-core (two pages)/pages/1/result/items/2/owner", "value":{"conversationId":3,"taskId":20}},
+  {"path":"/streams/open render-core #3/first/ops/0/1/name", "value":"Export the event log"},
+  {"path":"/streams/open render-core #7/first/ops/0/1/name", "value":"Event log retention"},
+  {"path":"/streams/open render-core #3/later", "value":[{"ops":[["s",["name"],"NDJSON event log export"]]}]},
+  {"path":"/calls/input replay notes-cli #4", "value":{
+    "note":"The server with tau-faux returned submission 19 both times for the identical request in allocated conversation 12. Remapped to fixture conversation 4 and entry 24 (entry 18 is already a tool result).",
+    "request":{
+      "project":"notes-cli",
+      "conversation":4,
+      "text":"Use node:test's snapshot support for the TOML fixtures.",
+      "requestId":"r-01JCVB0P4Q8Z",
+      "whenBusy":"followUp"
+    },
+    "result":{"submission":{
+      "id":19,
+      "conversationId":4,
+      "requestId":"client:laptop:r-01JCVB0P4Q8Z",
+      "type":"input",
+      "status":"placed",
+      "entry":24
+    }}
+  }},
+  {"path":"/calls/decision/render-core~1w1:3:design#2/result/text", "op":"append", "value":"\n\n## Export path\n\n```mermaid\nflowchart LR\n  A[Event log] --> B[NDJSON]\n  B --> C[Reader]\n```\n\n```mermaid\nflowchart LR\n  A --> )\n```\n"}
+]

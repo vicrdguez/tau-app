@@ -37,6 +37,26 @@
           };
           toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
           assets = import ./nix/assets.nix { inherit pkgs root; };
+          go = import ./nix/go-toolchain.nix { inherit pkgs; };
+          goRelease = import ./nix/go.nix {
+            inherit
+              pkgs
+              go
+              assets
+              root
+              ;
+          };
+          goCommands = import ./nix/go-commands.nix {
+            inherit
+              pkgs
+              go
+              toolchain
+              assets
+              goRelease
+              ;
+            tau = tau.packages.${system};
+          };
+          goTest = import ./nix/go-test.nix { inherit pkgs go assets; };
           release = import ./nix/package.nix {
             inherit
               pkgs
@@ -71,6 +91,10 @@
             toolchain
             assets
             commands
+            go
+            goCommands
+            goRelease
+            goTest
             release
             launchers
             ;
@@ -84,21 +108,32 @@
     {
       apps = lib.mapAttrs (
         _: s:
-        (lib.mapAttrs (name: command: app "${command}/bin/${name}") s.commands.apps)
+        (lib.mapAttrs (name: command: app "${command}/bin/${name}") (
+          s.commands.apps // s.goCommands // { go-test = s.goTest; }
+        ))
         // {
           default = app "${s.launchers.default}/bin/tau";
           demo = app "${s.launchers.demo}/bin/demo";
         }
       ) perSystem;
-      devShells = lib.mapAttrs (_: s: { default = s.commands.shell; }) perSystem;
+      devShells = lib.mapAttrs (_: s: {
+        default = s.commands.shell.overrideAttrs (old: {
+          nativeBuildInputs = old.nativeBuildInputs ++ [
+            s.go
+            s.pkgs.gopls
+          ];
+        });
+      }) perSystem;
       packages = lib.mapAttrs (
         _: s:
         {
           inherit (s) assets;
           default = s.release.package;
+          app-go = s.goRelease.package;
         }
         // lib.optionalAttrs s.pkgs.stdenv.isDarwin {
           app = s.release.bundle;
+          bundle-go = s.goRelease.bundle;
         }
       ) perSystem;
       checks = lib.mapAttrs (
@@ -106,6 +141,17 @@
         import ./nix/checks.nix {
           inherit (s) pkgs release;
           inherit root;
+        }
+        // {
+          go = import ./nix/go-check.nix {
+            inherit (s)
+              pkgs
+              go
+              goRelease
+              assets
+              ;
+            inherit root;
+          };
         }
       ) perSystem;
       formatter = lib.mapAttrs (_: s: s.pkgs.nixfmt) perSystem;

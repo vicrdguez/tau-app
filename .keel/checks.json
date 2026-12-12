@@ -1,4 +1,5 @@
 [
 	{ "id": "lint", "argv": ["/nix/var/nix/profiles/default/bin/nix", "run", ".#lint"], "timeoutMs": 1200000 },
-	{ "id": "test", "argv": ["/nix/var/nix/profiles/default/bin/nix", "run", ".#test"], "timeoutMs": 2400000 }
+	{ "id": "test", "argv": ["/nix/var/nix/profiles/default/bin/nix", "run", ".#test"], "timeoutMs": 2400000 },
+	{ "id": "go", "argv": ["/nix/var/nix/profiles/default/bin/nix", "run", ".#go-test"], "timeoutMs": 2400000 }
 ]
