@@ -36,7 +36,7 @@ func TestMarkdownNativeBlocks(t *testing.T) {
 	}
 }
 
-func TestFS4MarkdownEscapesAndOriginalCopy(t *testing.T) {
+func TestFS4MarkdownEscapesAndPreservesSource(t *testing.T) {
 	hostile := "a\u202eb\u202cc\u200bd\x07e"
 	src := hostile + "\n\n```txt\n" + hostile + "\n```\n\n" +
 		"<div>" + hostile + "</div>\n\n" +
@@ -74,10 +74,6 @@ func TestFS4MarkdownEscapesAndOriginalCopy(t *testing.T) {
 	if got := tt.Clipboard(); strings.ContainsAny(got, "\u202e\u202c\u200b\x07") || !strings.Contains(got, escaped) ||
 		!strings.Contains(got, "zU+202EqU+200Br") || !strings.Contains(got, "after 😀 exact") {
 		t.Errorf("native Copy as Markdown didn't preserve the visible escapes: %q", got)
-	}
-	view.CopySource()
-	if got := tt.Clipboard(); got != src {
-		t.Errorf("Copy Source lost original text: %q", got)
 	}
 }
 
@@ -126,9 +122,8 @@ func TestFS4MarkdownNativeTableHoverConfirmAndCopy(t *testing.T) {
 			if got := tt.Clipboard(); strings.ContainsAny(got, "\u202e\u202c\u200b") || !strings.Contains(got, "hover") {
 				t.Errorf("selected table copy = %q, want safe text", got)
 			}
-			view.CopySource()
-			if got := tt.Clipboard(); got != src {
-				t.Errorf("Copy Source = %q, want %q", got, src)
+			if got := view.Source(); got != src {
+				t.Errorf("original source = %q, want %q", got, src)
 			}
 		})
 	}
@@ -197,7 +192,7 @@ func TestMarkdownLinksAskForConfirmationAndImagesStayInert(t *testing.T) {
 	if err := tt.Click("table link"); err != nil {
 		t.Fatal(err)
 	}
-	if !view.ConfirmAt(MarkdownPoint{0, 2}) {
+	if !view.ConfirmBlock(0) {
 		t.Fatal("gx did not find the prose link")
 	}
 	if !slices.Equal(confirmed, []string{link, link, link}) || len(tt.OpenedURLs()) != 0 {
@@ -301,10 +296,6 @@ func TestMarkdownClipsAnUnfinishedFenceWithoutChangingSource(t *testing.T) {
 				t.Fatal("clipping changed the original source or visible block count")
 			} else if tc.kind == MarkdownBasis && blocks[1].Range != (MarkdownRange{len(head), len(head) + len(fence)}) {
 				t.Errorf("Decision note range = %+v, want the original whole fence, not a new boundary at the clip", blocks[1].Range)
-			}
-			view.CopySource()
-			if tt.Clipboard() != src {
-				t.Error("Copy Source did not include the clipped tail")
 			}
 		})
 	}

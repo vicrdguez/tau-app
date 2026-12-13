@@ -283,7 +283,7 @@ func TestWriteRuntimeDiskFailureDoesNotDispatch(t *testing.T) {
 	l.noWire()
 }
 
-func TestWriteRuntimeUnsupportedReceiptAndRefusedDraft(t *testing.T) {
+func TestWriteRuntimeUnsupportedCallAndRefusedHostedAttachmentDraft(t *testing.T) {
 	l := liveWrites(t, false, "putAttachment", "getAttachment", "input")
 	l.inbox(emptyInbox)
 	if !l.m.Capabilities.PutAttachment || !l.m.Capabilities.GetAttachment {
@@ -298,17 +298,31 @@ func TestWriteRuntimeUnsupportedReceiptAndRefusedDraft(t *testing.T) {
 	if writeRow(t, &l.m, id, client.WriteRefused).Refusal.Code != "unknown_call" {
 		t.Fatal("unsupported call should be a typed refusal")
 	}
-	upload := sendWrite(t, l.c, client.PutAttachment{Project: "p", MIME: "text/plain", Bytes: "snapshot"})
-	x := l.take("putAttachment")
-	snapshot := snapshotID("snapshot", "txt")
-	x.reply <- ackAttachment(snapshot)
-	l.posted()()
-	if row := writeRow(t, &l.m, upload, client.WriteDone); row.Attachment != client.SnapshotID(snapshot) {
-		t.Fatalf("missing upload receipt: %+v", row)
+	file := snapshot(t, "p", "a.txt", "snapshot")
+	publication := sendWrite(t, l.c, client.InputWrite{Conv: writeConv, Text: "publish this", Snapshots: []client.AttachmentSnapshot{file}})
+	upload := l.take("putAttachment")
+	if upload.body != `{"project":"p","mimeType":"text/plain","data":"c25hcHNob3Q="}` {
+		t.Fatalf("wrong upload: %s", upload.body)
 	}
-	input := client.InputWrite{Conv: writeConv, Text: "retain the original", Attachments: []client.SnapshotRef{{ID: client.SnapshotID(snapshot), Name: "a.txt"}}}
+	digest := snapshotID("snapshot", "txt")
+	upload.reply <- ackAttachment(digest)
+	published := l.take("input")
+	want := fmt.Sprintf(`"attachments":[{"id":%q,"name":"a.txt"}]`, digest)
+	if !strings.Contains(published.body, want) || strings.Contains(published.body, "c25hcHNob3Q=") {
+		t.Fatalf("submission must send the uploaded reference, not its bytes: %s", published.body)
+	}
+	published.reply <- inputDone
+	l.posted()()
+	if row := writeRow(t, &l.m, publication, client.WriteDone); row.Submission != 43 {
+		t.Fatalf("missing submission receipt: %+v", row)
+	}
+	input := client.InputWrite{Conv: writeConv, Text: "retain the original", Attachments: []client.SnapshotRef{file.Ref()}}
 	id = sendWrite(t, l.c, input)
-	l.take("getAttachment").reply <- `{"result":{"mimeType":"text/plain","data":"c25hcHNob3Q="}}`
+	lookup := l.take("getAttachment")
+	if want := fmt.Sprintf(`{"project":"p","id":%q}`, digest); lookup.body != want {
+		t.Fatalf("hosted attachment lookup = %s, want %s", lookup.body, want)
+	}
+	lookup.reply <- `{"result":{"mimeType":"text/plain","data":"c25hcHNob3Q="}}`
 	y := l.take("input")
 	y.reply <- `{"refused":{"code":"bad_request","message":"bad input","errors":[{"path":"text","message":"blocked"}]}}`
 	l.posted()()
@@ -322,6 +336,45 @@ func TestWriteRuntimeUnsupportedReceiptAndRefusedDraft(t *testing.T) {
 		t.Fatal("opening the draft did not consume the refusal")
 	}
 	l.noWire()
+}
+
+func TestWriteRuntimeRestoredStandaloneUploadRetryChecksReceipt(t *testing.T) {
+	for _, tc := range []struct{ name, data, state string }{
+		{"matching hash", "abc", client.WriteDone},
+		{"wrong hash", "other", client.WriteRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := liveWrites(t, true, "putAttachment")
+			l.inbox(emptyInbox)
+			l.c.Close()
+			const id = "w-old-upload"
+			const body = `{"project":"p","mimeType":"text/plain","data":"YWJj"}`
+			saved := fmt.Sprintf(`{"device":"device","rows":[{"id":%q,"call":"putAttachment","state":"sending","at":{"Millis":%d,"Present":true},"attempt":1,"body":%q}]}`, id, l.now.UnixMilli(), body)
+			if err := l.server.Write(local.Outbox, []byte(saved)); err != nil {
+				t.Fatal(err)
+			}
+			l.reopenAttachmentSession()
+			l.inbox(emptyInbox)
+			if row := writeRow(t, &l.m, id, client.WriteUnknown); !row.CanRetry || row.RetryMode != client.RetryManual {
+				t.Fatalf("restored upload is not manually retryable: %+v", row)
+			}
+			l.noWire()
+			if err := l.c.Retry(id); err != nil {
+				t.Fatal(err)
+			}
+			x := l.take("putAttachment")
+			if x.body != body {
+				t.Fatalf("retry changed the saved bytes: %s", x.body)
+			}
+			x.reply <- ackAttachment(snapshotID(tc.data, "txt"))
+			l.posted()()
+			row := writeRow(t, &l.m, id, tc.state)
+			if tc.state == client.WriteDone && row.Attachment != snapshotID("abc", "txt") ||
+				tc.state == client.WriteRefused && (row.Attachment != "" || row.Refusal.Code != "attachment_not_sent") {
+				t.Fatalf("wrong upload receipt: %+v", row)
+			}
+		})
+	}
 }
 
 func TestWriteRuntimeStartUnknownThenSeparateDraftAndNoRoute(t *testing.T) {

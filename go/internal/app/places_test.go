@@ -41,11 +41,11 @@ func placeServer(t *testing.T) local.Server {
 	return s
 }
 
-func mountPlaces(t *testing.T, model *ui.Store[client.Model], places *ListPlaces, kind RouteKind, width float32, override string, sidebar bool, starts ...func(*App)) (*ui.Tester, *App) {
+func mountPlaces(t *testing.T, model *ui.Store[client.Model], places *ListPlaces, kind RouteKind, width float32, sidebar bool, starts ...func(*App)) (*ui.Tester, *App) {
 	t.Helper()
-	m, problems, err := keys.Load(design.Keymap, []byte(override))
-	if err != nil || len(problems) != 0 {
-		t.Fatal(err, problems)
+	m, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatal(err)
 	}
 	var a *App
 	detail := Screen{Ctx: keys.Conversation, View: func(_ *App, r Route) { ui.Text("Detail route") }}
@@ -78,7 +78,7 @@ func placeKey(tt *ui.Tester, k ...ui.Key) {
 func TestFM13FM2HomeBeforeFirstFramesAndCalm(t *testing.T) {
 	m := ui.NewStore(client.Model{})
 	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
-	tt, a := mountPlaces(t, m, p, RouteHome, 720, "", false)
+	tt, a := mountPlaces(t, m, p, RouteHome, 720, false)
 	placeText(t, tt, "Home")
 	placeText(t, tt, "Nothing received from the server yet")
 	if c := p.Counts(a); c.NeedsKnown || c.FailedKnown {
@@ -100,7 +100,7 @@ func TestFM4FM8HideFailsUntilNextRun(t *testing.T) {
 	server := placeServer(t)
 	m := ui.NewStore(placeModel())
 	p := NewListPlaces(PlaceOptions{Server: server})
-	tt, a := mountPlaces(t, m, p, RouteHome, 720, "", false)
+	tt, a := mountPlaces(t, m, p, RouteHome, 720, false)
 	placeText(t, tt, "Failed 1")
 	placeKey(tt, ui.KeyX)
 	tt.Frame()
@@ -148,7 +148,7 @@ func TestFM5SinceCountsOnlyTimedFactsOnThisDevice(t *testing.T) {
 	server := placeServer(t)
 	m := ui.NewStore(placeModel())
 	p := NewListPlaces(PlaceOptions{Server: server})
-	tt, a := mountPlaces(t, m, p, RouteHome, 999, "", false)
+	tt, a := mountPlaces(t, m, p, RouteHome, 999, false)
 	p.WindowFocused(a, false)
 	tt.Advance(6 * time.Minute)
 	after := client.Stamp{Millis: a.ctx.Now().UnixMilli(), Present: true}
@@ -167,7 +167,7 @@ func TestFM7PlaceFilterKeyboardAndRestoreIndependently(t *testing.T) {
 	server := placeServer(t)
 	m := ui.NewStore(placeModel())
 	p := NewListPlaces(PlaceOptions{Server: server})
-	tt, a := mountPlaces(t, m, p, RouteConversations, 720, "", true)
+	tt, a := mountPlaces(t, m, p, RouteConversations, 720, true)
 	tt.Key(ui.Ctrl, ui.KeyH)
 	if a.Focus() != SidebarRegion {
 		t.Fatal("sidebar did not take keys")
@@ -211,24 +211,20 @@ func TestFM7PlaceFilterKeyboardAndRestoreIndependently(t *testing.T) {
 	if p.Filter(RouteConversations).State != client.Failed || p.Filter(RouteTimeline).Project != "north" || p.Filter(RouteFaults) != (PlaceFilter{}) {
 		t.Fatal("place filters not restored independently")
 	}
-	tt, a = mountPlaces(t, m, p, RouteHome, 720, "", false)
+	tt, a = mountPlaces(t, m, p, RouteHome, 720, false)
 	if a.Route().Kind != RouteHome || slices.Contains(tt.Texts(), "north") {
 		t.Fatal(tt.Texts())
 	}
 	placeText(t, tt, "Failed 1")
 }
 
-func TestFK1ListNativeEnterRespectsOverrideAndChangeMotion(t *testing.T) {
+func TestFK1ListNativeEnterAndChangeMotion(t *testing.T) {
 	m := ui.NewStore(placeModel())
 	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
-	tt, a := mountPlaces(t, m, p, RouteConversations, 720, "[keys.\"list.open\"]\n\"<CR>\" = \"f\"\n", false)
+	tt, a := mountPlaces(t, m, p, RouteConversations, 720, false)
 	first := a.Target(StageRegion)
 	if first.Conv != placeC {
 		t.Fatal(first)
-	}
-	placeKey(tt, ui.KeyEnter)
-	if a.Route().Kind != RouteConversations {
-		t.Fatal("native Enter bypassed override")
 	}
 	placeKey(tt, ui.Key2)
 	tt.Key(0, ui.KeyBracketRight)
@@ -236,7 +232,7 @@ func TestFK1ListNativeEnterRespectsOverrideAndChangeMotion(t *testing.T) {
 	if got := a.Target(StageRegion).Conv; got != placeA {
 		t.Fatal("signed count", got)
 	}
-	placeKey(tt, ui.KeyF)
+	placeKey(tt, ui.KeyEnter)
 	if r := a.Route(); r.Kind != RouteConversation || r.Conversation != placeA {
 		t.Fatal(r)
 	}
@@ -249,7 +245,7 @@ func TestFK1ListNativeEnterRespectsOverrideAndChangeMotion(t *testing.T) {
 func TestFK1FK2FreezeRenameRegroupWithoutTakingSidebar(t *testing.T) {
 	m := ui.NewStore(placeModel())
 	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
-	tt, a := mountPlaces(t, m, p, RouteConversations, 1280, "", true)
+	tt, a := mountPlaces(t, m, p, RouteConversations, 1280, true)
 	placeKey(tt, ui.KeyJ)
 	if a.Target(StageRegion).Conv != placeB {
 		t.Fatal(a.Target(StageRegion))
@@ -290,7 +286,7 @@ func TestFS5FK9HomeVisibleCursorSlotsAndPeek(t *testing.T) {
 	model.Projects[0].Faults = []client.Fault{{Task: 9, Conv: placeA, Kind: "w.task", Decision: client.DecisionRef{Project: "orchard", ID: "w:1:review#1"}}}
 	m := ui.NewStore(model)
 	p := NewListPlaces(PlaceOptions{Server: placeServer(t), Peek: func(_ *App, get func() PlacePeek) { ui.Text(func() string { return "Preview " + get().Title }) }})
-	tt, a := mountPlaces(t, m, p, RouteHome, 1280, "", true)
+	tt, a := mountPlaces(t, m, p, RouteHome, 1280, true)
 	placeText(t, tt, "#1")
 	placeText(t, tt, "orchard")
 	r, ok := tt.Find("w.task")
@@ -307,7 +303,7 @@ func TestFS5FK9HomeVisibleCursorSlotsAndPeek(t *testing.T) {
 	if a.Focus() != SidebarRegion || on == off || int(on.R) < int(on.B)+30 {
 		t.Fatalf("stage cursor pixel %v => %v at %d,%d", on, off, x, y)
 	}
-	tt, a = mountPlaces(t, m, NewListPlaces(p.PlaceOptions), RouteHome, 720, "", true)
+	tt, a = mountPlaces(t, m, NewListPlaces(p.PlaceOptions), RouteHome, 720, true)
 	tt.Key(ui.Shift, ui.KeyK)
 	tt.Advance(310 * time.Millisecond)
 	placeText(t, tt, "Preview w.task")

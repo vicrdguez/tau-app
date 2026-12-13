@@ -23,7 +23,7 @@ func TestFM1HomeWireFixture(t *testing.T) {
 		epoch = epoch.UTC() // Rust's reference frames use UTC.
 		clock := func() time.Time { return epoch }
 		p := NewListPlaces(PlaceOptions{Server: server, Now: func() time.Time { return clock() }})
-		tt, a := mountPlaces(t, m, p, RouteHome, width, "", true, func(a *App) {
+		tt, a := mountPlaces(t, m, p, RouteHome, width, true, func(a *App) {
 			born := a.ctx.Now()
 			clock = func() time.Time { return epoch.Add(a.ctx.Now().Sub(born)) }
 			c := client.Demo(design.Fixture, client.Env{

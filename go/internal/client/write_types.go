@@ -78,14 +78,6 @@ type RemoveExtensions struct {
 	Extensions []ExtensionID
 }
 
-// PutAttachment explicitly uploads immutable bytes, not a path. Composer
-// and readback callers use Snapshots so selection is local until submission.
-type PutAttachment struct {
-	Project ProjectID
-	MIME    string
-	Bytes   string
-}
-
 type SnapshotID string
 
 type SnapshotRef struct {
@@ -102,7 +94,6 @@ func (SetOptions) ordinaryWrite()       {}
 func (Bind) ordinaryWrite()             {}
 func (AddExtensions) ordinaryWrite()    {}
 func (RemoveExtensions) ordinaryWrite() {}
-func (PutAttachment) ordinaryWrite()    {}
 
 const (
 	maxWriteBody     = 1 << 20
@@ -235,13 +226,6 @@ func encodeWrite(w Write, id WriteID, now int64) (Pending, error) {
 		return encodeExtensions("addExtensions", w.Project, w.Extensions, p)
 	case RemoveExtensions:
 		return encodeExtensions("removeExtensions", w.Project, w.Extensions, p)
-	case PutAttachment:
-		data, err := attachmentContent(w.Bytes)
-		if err != nil || !validAttachmentProject(w.Project) || data.Kind().MIME() != w.MIME {
-			return Pending{}, errWriteFields
-		}
-		p.Kind, p.Conv.Project = "putAttachment", w.Project
-		body = attachmentUploadBody{w.Project, payloadOf(data)}
 	default:
 		return Pending{}, errWriteFields
 	}

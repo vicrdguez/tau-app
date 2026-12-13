@@ -37,7 +37,8 @@ func TestFA9_FixtureFaultRefreshesShownContinuationAndStopsPeriodicReadAtTermina
 
 	s.Watch(ref)
 	takeShown().reply(running)
-	s.RefreshFaults()
+	s.SetFocused(false)
+	s.SetFocused(true)
 	s.take("faults").reply(fixture(t, "calls", "faults render-core"))
 	// The fault response names exactly this shown decision, before
 	// the 30-second continuation timer has advanced at all.

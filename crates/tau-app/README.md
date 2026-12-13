@@ -33,7 +33,7 @@ Fonts load at run time from `$TAU_ASSETS/fonts`, which every command sets. The p
 |---|---|
 | `theme` | `design/tokens.json` parsed once: three colour variants (`t.c`), the type scale (`t.ty`), layout and timings (`t.l`), derived reading widths (`t.read`: the measure; the conversation's column, the measure plus its 24 px gutter and 16 px each side; the decision's block), and motion policy (`t.motion`). `Motion::moves` creates user-triggered animation islands for floats, panels, folds and sends. Motion off uses `Spring::NONE` and no islands. `Theme::of(variant)` swaps colours only, so `␣ht` never reflows. |
 | `assets` | the fonts, the Carbon icons, the client's small marks and key glyphs, the brand SVGs |
-| `keys` | the keymap engine over `design/keymap.toml`: contexts, modes, prefix-free resolution with `shadows`, counts, pending sequences, which-key entries, `:` names, lit and muted chips. It returns an `Outcome` and never runs anything. |
+| `keys` | the keymap engine over `crates/tau-app/keymap.toml`: contexts, modes, prefix-free resolution with `shadows`, counts, pending sequences, which-key entries, `:` names, lit and muted chips. It returns an `Outcome` and never runs anything. |
 | `editor` | one modal editor (Insert, Normal, Visual) layered over rune's `TextEdit`, for the composer, notes, fields, Connect and the start page |
 | `copy` | the copy's words for what the link reports: refusals, outbox rows, link echoes, Connect's failures. Pure functions; key hints come apart from the words |
 | `time` | clock times in local time (`16:41`, `Nov 14 16:41` on another day) and spans (`4.2 s`, `17 m`, `1 h 5 m`, `4 d 15 h`, `12 d`) |
@@ -120,7 +120,7 @@ Document a screen in its module doc comment, not in this README, so screen work 
 
 ## Working on a screen
 
-- **Sources, in order of authority.** `design/spec.md`, then `design/reference/visual-language.md`, `design/reference/grammar.md`, `design/keymap.toml` (the command ids handlers implement), `design/client.md` for what each call means, and `design/failure-catalogue.md` for the defences a screen carries. The text wins over any image.
+- **Sources, in order of authority.** `design/spec.md`, then `design/reference/visual-language.md`, `design/reference/grammar.md`, `crates/tau-app/keymap.toml` (the command ids Rust handlers implement; frozen from `design/keymap.toml` before the Go pruning), `design/client.md` for what each call means, and `design/failure-catalogue.md` for the defences a screen carries. The text wins over any image.
 - **Exact sizes.** `tools/proto/states.md` describes every mockup state, and `tools/proto/app.js` with `calm.css` is the prototype that rendered `design/mockups/`. Read them when the prose leaves a size, gap or colour open.
 - **Rune.** The pinned rev's `crates/rune/README.md`, `crates/rune-kit/README.md` and `examples/` at https://github.com/anomalyco/rune (the rev is in the workspace `Cargo.toml`).
 - **The render loop.** Build each state as a named scene on the fixture link, render it with `nix run .#snap <scene>`, compare it with `nix run .#compare <scene> <mockup>`, and look at both images. Iterate until layout, type, colour and marks match; note what still differs and why. The pixel share covers the whole window, so it understates a local mistake.

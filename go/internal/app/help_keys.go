@@ -42,37 +42,10 @@ func (a *App) openKeyHelp(r Run) {
 }
 
 func (a *App) openTextObjectHelp(r Run) {
-	ctx := a.active().scope.Peek().ctx
-	id, verb := keys.CommandID("yank"), "yank"
-	switch ctx {
-	case keys.Project:
-		id = "yank.clipboard"
-	case keys.Decision:
-		id, verb = "note.annotate", "note"
+	rows := []PickerRow{
+		{ID: "motion", Label: "c{motion} · note on blocks"},
+		{ID: "visual", Label: "Vc · note on the selected blocks"},
 	}
-	var operator string
-	for _, b := range a.Keymap().ActiveBindings(ctx, keys.Normal) {
-		if b.Command == id {
-			operator = keys.Display(b.Sequence)
-			break
-		}
-	}
-	rows := make([]PickerRow, 0, 4)
-	add := func(suffix, object string) {
-		row := PickerRow{ID: object, Label: operator + "i" + suffix + " · " + verb + " a " + object}
-		if suffix == "w" {
-			row.Detail = operator + "aw includes surrounding space"
-		}
-		rows = append(rows, row)
-	}
-	if ctx == keys.Conversation {
-		add("m", "message")
-	}
-	add("p", "paragraph")
-	if ctx != keys.Decision {
-		add("s", "sentence")
-	}
-	add("w", "word")
 	a.Pick(PickerOptions{Title: "Text objects", Noun: "object", Label: "Filter text objects", Keep: r.Target,
 		Rows: func(q string) []PickerRow {
 			return slices.DeleteFunc(slices.Clone(rows), func(row PickerRow) bool { return !row.Matches(q) })
@@ -81,6 +54,10 @@ func (a *App) openTextObjectHelp(r Run) {
 }
 
 func commandContextReason(cs []keys.Context) string {
+	// A long context list crowds out the command label in the palette.
+	if len(cs) > 4 {
+		return "not in this view"
+	}
 	var views, places []string
 	for _, c := range cs {
 		switch c {
@@ -121,4 +98,29 @@ func either(choices []string) string {
 		return choices[0]
 	}
 	return strings.Join(choices[:len(choices)-1], ", ") + " or " + choices[len(choices)-1]
+}
+
+func modeLabel(m keys.Mode) string {
+	switch m {
+	case keys.Normal:
+		return "Normal"
+	case keys.Visual:
+		return "Visual"
+	case keys.Insert:
+		return "Insert"
+	case keys.CommandMode:
+		return "Command"
+	case keys.ReadbackMode:
+		return "Readback"
+	case keys.HintMode:
+		return "Hint"
+	case keys.PeekMode:
+		return "Peek"
+	case keys.OutboxMode:
+		return "Outbox"
+	case keys.ServerMode:
+		return "Server"
+	default:
+		return string(m)
+	}
 }

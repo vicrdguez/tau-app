@@ -27,9 +27,9 @@ type shellProbe struct {
 
 func mountShellProbe(t *testing.T, width float32, initial Route) (*ui.Tester, *shellProbe) {
 	t.Helper()
-	keymap, problems, err := keys.Load(design.Keymap, []byte("[keys.\"list.open\"]\n\"<CR>\" = \"f\"\n"))
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("keymap: %v %v", err, problems)
+	keymap, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("keymap: %v", err)
 	}
 	p := &shellProbe{store: ui.NewStore(client.Model{Conversations: []client.ConvRow{{Ref: shellFirst.Conv}}})}
 	record := func(_ *App, r Run) { p.runs = append(p.runs, r) }
@@ -115,14 +115,14 @@ func TestShellPinnedTargetCountAndStaleIdentity(t *testing.T) {
 	}
 }
 
-func TestShellRerouteHistoryAndOverride(t *testing.T) {
+func TestShellRerouteHistoryAndOpen(t *testing.T) {
 	tt, p := mountShellProbe(t, 1200, Route{Kind: RouteHome})
-	if !tt.HasExactText("f") {
-		t.Fatalf("override not printed: %q", tt.Texts())
+	if !tt.HasExactText("⏎") {
+		t.Fatalf("default Enter not printed: %q", tt.Texts())
 	}
-	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyF)
 	if len(p.runs) != 0 {
-		t.Fatal("old binding dispatched")
+		t.Fatal("unbound f dispatched")
 	}
 	clickShell(t, tt, "open / edit under cursor")
 	if len(p.runs) != 1 || !p.runs[0].Click || keys.Display(p.runs[0].Keys) != "⏎" || p.exits != 1 {
@@ -150,9 +150,9 @@ func TestShellRerouteHistoryAndOverride(t *testing.T) {
 	if tt.HasText("Which-key") {
 		t.Fatal("a cancelled timer opened which-key")
 	}
-	tt.Key(0, ui.KeyF)
+	tt.Key(0, ui.KeyEnter)
 	if len(p.runs) != 2 || p.runs[1].Click || keys.Display(p.runs[1].Keys) != "⏎" {
-		t.Fatalf("override key and chip diverged: %+v", p.runs)
+		t.Fatalf("physical Enter and chip diverged: %+v", p.runs)
 	}
 }
 

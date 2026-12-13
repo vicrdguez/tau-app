@@ -18,7 +18,6 @@ const (
 	watchMetrics
 	wantLabel
 	catalogue
-	faultsNow
 	optionsNow
 	focus
 	reconnect
@@ -178,10 +177,6 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 		m.wantLabel(c.conv, at)
 	case catalogue:
 		m.queueCatalogue(at)
-	case faultsNow:
-		for _, p := range m.Projects {
-			m.queueFaultsNow(p.ID, at)
-		}
 	case optionsNow:
 		if c.project != "" {
 			m.queue(readKey{kind: optionsCall, project: c.project}, at)

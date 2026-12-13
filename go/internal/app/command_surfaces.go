@@ -31,8 +31,8 @@ func InstallCommands(o *ShellOptions, profile local.Profile) {
 
 	// This keyless ex command documents the grammar of the mounted reader.
 	// It is not the handler for a motion or annotation itself.
-	for _, screen := range []*Screen{&o.Pages.Conversation, &o.Pages.Decision, &o.Pages.Project} {
-		if screen.View == nil || screen.Ctx == keys.Project && screen.Run["yank.clipboard"] == nil {
+	for _, screen := range []*Screen{&o.Pages.Conversation, &o.Pages.Decision} {
+		if screen.View == nil {
 			continue
 		}
 		screen.Run = maps.Clone(screen.Run)
@@ -68,7 +68,7 @@ type commandOrigin struct {
 }
 
 func (o commandOrigin) reason(a *App, id keys.CommandID) string {
-	e := a.catalog.Get().entries[id]
+	e := a.catalog.entries[id]
 	if o.scope != o.owner.scope.Get() || o.run.Route != a.Route() ||
 		o.owner != a.region(o.owner.region) {
 		return "the opening view changed"
@@ -198,7 +198,7 @@ func (s *commandSession) open(a *App, r Run, line bool) {
 			return
 		}
 		if line {
-			s.remember(a.catalog.Peek().entries[id].Ex)
+			s.remember(a.catalog.entries[id].Ex)
 		}
 		a.CloseFloat()
 		if a.active() == o.owner {

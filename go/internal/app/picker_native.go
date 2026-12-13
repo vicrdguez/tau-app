@@ -52,11 +52,8 @@ func (a *App) Pick(o PickerOptions) { a.openPicker(o, pickerControls{}) }
 type pickerControls struct {
 	settings            bool
 	prefix, verb, empty string
-	count               func(kept, total int, query string) string
 	handle              func(*picker, keys.Key, bool) bool
 	choose              func(*picker, PickerRow, bool)
-	capture             func(ui.KeyEvent) bool
-	capturing           func() bool
 	status              func() string
 	icon                func(string)
 }
@@ -419,18 +416,11 @@ func (p *picker) foot() {
 		field.Label(p.o.Label).Style(Type("float.input").Style(), style.Grow(1), style.MinWidth(30), style.TextColor(a.paint("fg.default")))
 		p.input = field
 		a.FocusInput(FloatRegion, field.Element)
-		if p.c.capture != nil {
-			field.ReadOnly(p.c.capturing)
-			field.OnKey(p.c.capture)
-		}
 		ui.Text(func() string {
 			n, q := len(p.visible()), p.query.Get()
 			total := n
 			if strings.TrimSpace(q) != "" {
 				total = len(p.o.Rows(""))
-			}
-			if p.c.count != nil {
-				return p.c.count(n, total, q)
 			}
 			noun := p.o.Noun
 			if total != 1 {
@@ -448,7 +438,7 @@ func (p *picker) foot() {
 		hint := func(design, word string, on func() bool) {
 			ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
 				keyCapsule(func() string {
-					for _, b := range a.catalog.Get().entries[modal].Bindings {
+					for _, b := range a.catalog.entries[modal].Bindings {
 						if keys.Written(b.Design) == design {
 							return keys.Display(b.Sequence)
 						}

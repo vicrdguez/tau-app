@@ -126,10 +126,6 @@ func TestAttachmentDecisionOpensRecordedHistory(t *testing.T) {
 	if card.Y < paragraph.Y+paragraph.H || card.Y+card.H > figure.Y || card.Y+card.H > 800 {
 		t.Fatalf("recorded note not visible beneath its original passage: paragraph=%v note=%v figure=%v", paragraph, card, figure)
 	}
-	decisionKeys(tt, " ts")
-	decisionNativeBounds(t, tt, note) // switching to literal source keeps the recorded card
-	decisionKeys(tt, " ts")
-	decisionNativeBounds(t, tt, note)
 	inspect("Clipping.png", noteInk)
 	inspect("Toolbar", oldInk)
 	tt.Key(ui.Ctrl, ui.KeyO)

@@ -4,11 +4,9 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/BurntSushi/toml"
 	"tau/design"
@@ -36,7 +34,7 @@ func rejectMutant(t *testing.T, find, replace, rule string) {
 	if !strings.Contains(designText, find) {
 		t.Fatalf("mutation has no occurrence of %q", find)
 	}
-	m, _, err := keys.Load([]byte(strings.Replace(designText, find, replace, 1)), nil)
+	m, err := keys.Load([]byte(strings.Replace(designText, find, replace, 1)))
 	if err == nil || m != nil || !strings.Contains(err.Error(), rule) {
 		t.Fatalf("mutated %q: map present = %v; want %s diagnostic, got %v", find, m != nil, rule, err)
 	}
@@ -69,129 +67,21 @@ func TestFK2NoHostTriggerAndDeadBindings(t *testing.T) {
 	}
 }
 
-func TestOverridesSwapEntriesAndWhichKeyAtomically(t *testing.T) {
-	m, problems := load(t, `
-[keys]
-"open.home" = { "<leader>oh" = "<Space>oc" }
-"open.conversations" = { "<leader>oc" = "<leader>oh" }
-"item.next" = { "[b" = "[o" }
-"start.project" = { "<M-p>" = "<M-m>" }
-`)
-	if len(problems) != 0 {
-		t.Fatal(problems)
-	}
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>oc"), "open.home")
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>oh"), "open.conversations")
-	for _, mode := range []keys.Mode{keys.Normal, keys.Insert} {
-		command(t, press(t, m, keys.Start, mode, "<M-m>"), "start.project")
-		if got := press(t, m, keys.Start, mode, "<M-p>"); got.Kind != keys.Unbound {
-			t.Fatal(got)
-		}
-	}
-	got := press(t, m, keys.List, keys.Normal, "[o")
-	command(t, got, "item.next")
-	if keys.Written(got.Keys) != "[o" || keys.Written(got.Run.Keys) != "[b" {
-		t.Fatal(got)
-	}
-	var sawEntry bool
+func TestKeymapEntriesDoNotShareBindingsWithResolver(t *testing.T) {
+	m := load(t)
 	for _, e := range m.Entries() {
-		if e.ID == "open.home" && e.Ex == "home" && e.Desc == "home" && len(e.Bindings) == 1 {
-			b := e.Bindings[0]
-			sawEntry = keys.Written(b.Sequence) == "<leader>oc" && keys.Written(b.Design) == "<leader>oh" && b.Fixed == ""
-			// Returned rows must not mutate a shared map.
-			b.Sequence[0] = "z"
-		}
-	}
-	if !sawEntry {
-		t.Fatal("palette/settings did not get the effective home key")
-	}
-	var r keys.Resolver
-	for _, k := range seq(t, "<leader>o") {
-		r.Press(m, keys.List, keys.Normal, k, false, epoch)
-	}
-	wk := r.WhichKey(epoch.Add(300 * time.Millisecond))
-	if wk == nil || !slices.ContainsFunc(wk.Entries, func(e keys.WhichEntry) bool {
-		return e.Key == "c" && e.Command == "open.home" && e.Desc == "home" && e.Applies
-	}) {
-		t.Fatal(wk)
-	}
-}
-
-func TestOverridesRejectOnlyConflictingLinesIncludingCascades(t *testing.T) {
-	m, problems := load(t, `[keys]
-"open.home" = { "<leader>oh" = "<leader>oc" }
-"open.conversations" = { "<leader>oc" = "<leader>oz" }
-"open.timeline" = { "<leader>ot" = "<leader>oz" }
-"wrong.command" = { "x" = "X" }
-"item.next" = { "[b" = 7, "]b" = "]o" }
-"start.workflow" = 3
-"open.faults" = { "<leader>ff" = "<leader>ox" }
-`)
-	var lines []int
-	for _, e := range problems {
-		lines = append(lines, e.Line)
-		if e.Error() == "" {
-			t.Fatal(e)
-		}
-	}
-	if !slices.Equal(lines, []int{2, 3, 4, 5, 6, 7, 8}) {
-		t.Fatalf("got lines %v: %v", lines, problems)
-	}
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>oh"), "open.home")
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>oc"), "open.conversations")
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>ot"), "open.timeline")
-	command(t, press(t, m, keys.List, keys.Normal, "]o"), "item.next")
-	command(t, press(t, m, keys.List, keys.Normal, "[b"), "item.next")
-}
-
-func TestOverridesProtectedAndUnreachable(t *testing.T) {
-	for _, tc := range []struct{ id, from, to, reason string }{
-		{"auth.answer", "<leader>ad", "<leader>ax", "authority"},
-		{"readback.pick", "1", "a", "authority"},
-		{"confirm.keys", "y", "a", "authority"},
-		{"reply.keys", "q", "a", "authority"},
-		{"start.send", "<D-CR>", "<C-g>", "send"},
-		{"composer.send", "<D-CR>", "<CR>", "send"},
-		{"float.close", "<Esc>", "Q", "exit"},
-		{"float.close", "q", "Q", "exit"},
-		{"picker.keys", "<C-c>", "<C-g>", "exit"},
-		{"open.home", "<leader>oh", "<C-[>", "exit"},
-		{"open.home", "<leader>oh", "<Esc>", "exit"},
-		{"hint.select", "<label>", "a", "hint"},
-		{"settings.keys", "<C-x>", "<C-g>", "settings"},
-		{"view.close", "x", "X", "parent"},
-		{"chart.limits", "K", "<C-g>", "parent"},
-		{"start.project", "<M-p>", "p", "Insert"},
-		{"open.home", "<leader>oh", "2h", "count"},
-		{"open.home", "<leader>oh", "<leader>o", "overlap"},
-		{"open.home", "<leader>oh", "<leader>zh", "group"},
-		{"open.home", "<leader>oh", "gg", "overlap"},
-		{"project.bind", "<leader>pb", "dd", "reserved"},
-		{"open.home", "<leader>oh", "<Q-x>", "key"},
-	} {
-		t.Run(tc.id+"/"+tc.to, func(t *testing.T) {
-			_, problems := load(t, "theme = 'ember'\n[keys.\""+tc.id+"\"]\n'"+tc.from+"' = '"+tc.to+"'\n")
-			if len(problems) != 1 || problems[0].Line != 3 || !strings.Contains(problems[0].Error(), tc.reason) {
-				t.Fatalf("want line 3 refusal (%s), got %v", tc.reason, problems)
+		if e.ID == "open.home" {
+			e.Bindings[0].Sequence[0] = "z"
+			e.Bindings[0].Design[0] = "z"
+			got := press(t, m, keys.List, keys.Normal, "<leader>oh")
+			command(t, got, "open.home")
+			if keys.Written(got.Run.Keys) != "<leader>oh" {
+				t.Fatal(got.Run)
 			}
-		})
+			return
+		}
 	}
-	m, problems := load(t, `[keys."open.home"]
-"<Space>oh" = "H"
-"<leader>oh" = "Q"
-`)
-	if len(problems) != 2 || problems[0].Line != 2 || problems[1].Line != 3 {
-		t.Fatal(problems)
-	}
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>oh"), "open.home")
-}
-
-func TestOverridesMalformedTOMLLeavesDefault(t *testing.T) {
-	m, problems := load(t, "[keys]\n\"open.home\" = {\n")
-	if len(problems) != 1 || problems[0].Line < 2 {
-		t.Fatal(problems)
-	}
-	command(t, press(t, m, keys.List, keys.Normal, "<leader>oh"), "open.home")
+	t.Fatal("missing Home entry")
 }
 
 func TestKeysPackageHasNoAppOrUI(t *testing.T) {

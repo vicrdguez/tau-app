@@ -126,11 +126,11 @@ func TestWorkspaceConversationYankObjectKeyCoverage(t *testing.T) {
 	const display = "Café starts here. Later source has markup."
 	a, tt := coverageConversationText(t, message)
 	coveragePress(t, tt, "/")
-	tt.Type("Later") // Search within the block, not at the first word/sentence.
+	tt.Type("Later") // Search lands on the block containing the match.
 	coveragePress(t, tt, "<CR>")
 	stop, box := a.Target(StageRegion), convBounds(t, tt, display)
 	for _, tc := range []struct{ seq, want string }{
-		{"yiw", "Café"}, {"yaw", "Café "}, {"yis", "Café starts here."}, {"yas", "Café starts here. "},
+		{"yiw", "untouched"}, {"yaw", "untouched"}, {"yis", "untouched"}, {"yas", "untouched"},
 		{"yy", first}, {"yip", first}, {"yap", first + "\n\n"}, {"yim", message}, {"yam", message},
 		{":yank", first}, {":yank-clip", first},
 	} {
@@ -146,8 +146,9 @@ func TestWorkspaceConversationYankObjectKeyCoverage(t *testing.T) {
 			t.Errorf("%s copied %q, want %q", tc.seq, got, tc.want)
 		}
 		if a.Target(StageRegion) != stop || convBounds(t, tt, display) != box ||
-			a.active().scope.Peek() != (keyScope{keys.Conversation, keys.Normal}) || !a.region(StageRegion).host.FocusWithin() {
-			t.Errorf("%s altered the reader's stop, viewport, mode or focus", tc.seq)
+			a.active().scope.Peek() != (keyScope{keys.Conversation, keys.Normal}) || !a.region(StageRegion).host.FocusWithin() ||
+			a.top.Peek() != nil || a.pending.Peek() != "" {
+			t.Errorf("%s altered the reader's stop, viewport, mode, focus or command state", tc.seq)
 		}
 	}
 }
@@ -162,9 +163,14 @@ func TestWorkspaceConversationYankHelpKeyCoverage(t *testing.T) {
 		if a.active().scope.Peek() != (keyScope{keys.Conversation, keys.Normal}) || tt.Clipboard() != "untouched" {
 			t.Fatalf("%s must wait for an object in the reader without copying or entering Compose", prefix)
 		}
-		for _, label := range []string{"copy block", "copy message", "copy first word", "copy first sentence"} {
+		for _, label := range []string{"copy block", "copy message"} {
 			if !tt.HasExactText(label) {
 				t.Errorf("%s prefix help did not paint %q: %q", prefix, label, tt.Texts())
+			}
+		}
+		for _, label := range []string{"copy first word", "copy first sentence"} {
+			if tt.HasExactText(label) {
+				t.Errorf("%s advertised retired object %q", prefix, label)
 			}
 		}
 		coveragePress(t, tt, "<Esc>")
@@ -253,8 +259,8 @@ func TestWorkspaceConversationGroupKeyCoverage(t *testing.T) {
 	}
 }
 
-// Only Conversation drops these shared reader motions. Table pan is wheel-only.
-var conversationRetiredMotions = []string{"h", "l", "w", "b", "e", "0", "$", "(", ")", "*", "#", "zh", "zl"}
+// Both readers drop the character motions. Table pan is wheel-only.
+var retiredReaderMotions = []string{"h", "l", "w", "b", "e", "0", "$", "(", ")", "*", "#", "zh", "zl", "<Left>", "<Right>"}
 
 func TestWorkspaceConversationRetiredKeyCoverage(t *testing.T) {
 	const source = "é🙂 Some distinctive words at the reader stop."
@@ -268,7 +274,7 @@ func TestWorkspaceConversationRetiredKeyCoverage(t *testing.T) {
 		stop := a.Target(StageRegion)
 		box := convBounds(t, tt, source)
 		// Editor-only keys and the nonexistent gb must not become reader commands either.
-		for _, seq := range slices.Concat(conversationRetiredMotions, []string{"f", "t", "%", ".", "gb"}) {
+		for _, seq := range slices.Concat(retiredReaderMotions, []string{"f", "t", "%", ".", "gb"}) {
 			if slices.ContainsFunc(bindings, func(b keys.Binding) bool { return keys.Written(b.Sequence) == seq }) {
 				t.Errorf("Conversation/%s still advertises %s", mode, seq)
 			}
@@ -286,7 +292,7 @@ func TestWorkspaceConversationRetiredKeyCoverage(t *testing.T) {
 	if got := tt.Clipboard(); got != source {
 		t.Errorf("retired keys changed the whole-stop Visual range: copied %q, want %q", got, source)
 	}
-	for _, ctx := range []keys.Context{keys.Decision, keys.Composer, keys.Start, keys.Note, keys.Field} {
+	for _, ctx := range []keys.Context{keys.Composer, keys.Start, keys.Note, keys.Field} {
 		bindings := a.Keymap().ActiveBindings(ctx, keys.Normal)
 		for _, seq := range []string{"h", "w", "0", "$"} {
 			if !hasEffectiveBinding(bindings, seq, "") {

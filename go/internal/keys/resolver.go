@@ -98,15 +98,11 @@ func (r *Resolver) Press(m *Map, ctx Context, mode Mode, key Key, repeat bool, n
 	if !c.Countable {
 		count = 0
 	}
-	handed := typed
-	if !slices.Equal(b.Sequence, b.Design) {
-		handed = b.Design
-	}
 	kind := Command
 	if !m.Applies(b.Command, ctx) {
 		kind = Blocked
 	}
-	return Result{Kind: kind, Started: first, Keys: typed, Run: Run{b.Command, count, slices.Clone(handed)}}
+	return Result{Kind: kind, Started: first, Keys: typed, Run: Run{b.Command, count, slices.Clone(typed)}}
 }
 
 func (m *Map) lookup(k scope, typed []Key) (exact int, longer bool) {

@@ -568,7 +568,7 @@ func (v *placeView) paintNeed(a *App, r placeRow, active func() bool, clock func
 		ui.Row().Style(style.Width(22), style.Shrink(0), style.Justify(style.End)).Children(func() {
 			ui.Show(func() bool { return active() && a.Focus() == StageRegion && a.pending.Get() == "" }, func() {
 				keyCapsule(func() string {
-					entry := a.catalog.Get()
+					entry := a.catalog
 					scope := a.region(StageRegion).scope.Get()
 					b, ok := chipBinding(entry.entries["list.open"], entry.keymap.ActiveBindings(scope.ctx, scope.mode), scope, nil)
 					if !ok {

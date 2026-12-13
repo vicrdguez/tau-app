@@ -11,7 +11,7 @@ import (
 )
 
 func TestNativePickerFreezesOrderAndKeepsSearchFocus(t *testing.T) {
-	km, _, err := keys.Load(design.Keymap, nil)
+	km, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)
 	}

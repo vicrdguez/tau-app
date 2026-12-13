@@ -4,9 +4,9 @@ import "testing"
 
 func TestFT15LintRejectsAChartKeyCollision(t *testing.T) {
 	// Leave both commands correctly scoped; only their normal-mode keys
-	// collide. This must fail the base map, not the override policy.
+	// collide. The design must reject the overlap.
 	rejectMutant(t,
-		`ctx = "chart", seq = "l", shadows = "parent"`,
-		`ctx = "chart", seq = "k", shadows = "parent"`,
+		`ctx = "chart", seq = "l"`,
+		`ctx = "chart", seq = "k"`,
 		"KL2 chart.time k in chart/n overlaps chart.strip k in chart/n")
 }

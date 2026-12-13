@@ -31,7 +31,7 @@ func testRoot(t *testing.T, opts RootOptions) *ui.Tester {
 	t.Helper()
 	if opts.Keys == nil {
 		var err error
-		opts.Keys, _, err = keys.Load(design.Keymap, nil)
+		opts.Keys, err = keys.Load(design.Keymap)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,11 +83,7 @@ func waitRoot(t *testing.T, tt *ui.Tester, why string, ready func() bool) {
 func TestFC10ConnectPlainHTTPFreshConfirm(t *testing.T) {
 	attempt := make(chan bool, 4)
 	const address = "http://192.0.2.23:6283"
-	keymap, problems, err := keys.Load(design.Keymap, []byte("[keys.\"connect.submit\"]\n\"<CR>\" = \"<C-g>\"\n"))
-	if err != nil || len(problems) != 0 {
-		t.Fatal("could not bind Connect submit to Ctrl-G")
-	}
-	tt := testRoot(t, RootOptions{Profile: local.Memory(), Keys: keymap, Pair: func(_ context.Context, _ local.Profile, url, code string, allowHTTP bool) (local.Server, error) {
+	tt := testRoot(t, RootOptions{Profile: local.Memory(), Pair: func(_ context.Context, _ local.Profile, url, code string, allowHTTP bool) (local.Server, error) {
 		attempt <- allowHTTP && url == address && code == testPairCode+"y"
 		return local.Server{}, fmt.Errorf("credential adapter %s: %w", testDeviceToken, client.PairCredentialStorage)
 	}})
@@ -100,17 +96,20 @@ func TestFC10ConnectPlainHTTPFreshConfirm(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyY)
 	tt.Type("y") // printable in Insert, not approval
-	tt.KeyRepeat(ui.Ctrl, ui.KeyG)
+	tt.KeyRepeat(0, ui.KeyEnter)
 	if tt.HasExactText("Pair over plain HTTP?") {
 		t.Fatal("repeated field submit opened the Confirm float")
 	}
 	tt.Compose("未確定", 0)
-	tt.Key(ui.Ctrl, ui.KeyG) // unlike plain Enter, Tester delivers a Ctrl chord during preedit
+	// KeyPress delivers physical Enter to the field even during preedit,
+	// unlike Tester.Key, which lets the simulated input method take it.
+	tt.KeyPress(0, ui.KeyEnter)
+	tt.KeyRelease(0, ui.KeyEnter)
 	if tt.HasExactText("Pair over plain HTTP?") || tt.HasText("未確定") {
 		t.Fatal("preedit submitted or exposed unmasked input")
 	}
 	tt.Compose("", 0)
-	tt.Key(ui.Ctrl, ui.KeyG)
+	tt.Key(0, ui.KeyEnter)
 	if !tt.HasExactText("Pair over plain HTTP?") {
 		t.Fatal("valid field submission did not open Confirm")
 	}
@@ -126,7 +125,7 @@ func TestFC10ConnectPlainHTTPFreshConfirm(t *testing.T) {
 	if len(attempt) != 0 {
 		t.Fatal("pair attempted before fresh confirmation")
 	}
-	tt.Key(ui.Ctrl, ui.KeyG)
+	tt.Key(0, ui.KeyEnter)
 	tt.Key(0, ui.KeyY)
 	assertConnectProblem(t, tt, "Cannot save this device’s token", "form")
 	assertConnectNoSecrets(t, tt)
@@ -134,14 +133,14 @@ func TestFC10ConnectPlainHTTPFreshConfirm(t *testing.T) {
 		t.Fatal("fresh y did not send precisely the confirmed address and code")
 	}
 	tt.Key(ui.Cmd, ui.KeyZ)
-	tt.Key(ui.Ctrl, ui.KeyG)
+	tt.Key(0, ui.KeyEnter)
 	if tt.HasExactText("Pair over plain HTTP?") {
 		t.Fatal("undo recovered the submitted pairing code")
 	}
 }
 
 func TestRootModalFieldDispatchAndPinnedTarget(t *testing.T) {
-	km, _, err := keys.Load(design.Keymap, nil)
+	km, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)
 	}

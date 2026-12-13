@@ -47,7 +47,7 @@ func mountDecisionTest(t *testing.T, fixture []byte, ref client.DecisionRef, wid
 	if err != nil {
 		t.Fatal(err)
 	}
-	km, _, err := keys.Load(design.Keymap, nil)
+	km, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,96 @@ func decisionNote(t *testing.T, tt *ui.Tester, keys, head, body string) {
 	tt.Key(0, ui.KeyEscape) // keep the draft and return to the reader
 }
 
-func TestDecisionFA7VisualBytesSourceAndWholeFence(t *testing.T) {
+func TestDecisionRetiredKeysAreInert(t *testing.T) {
+	const prior = "Earlier anchor block."
+	const block = "**Some** prose anchor with more words."
+	const last = "Later anchor block."
+	tt, a, route := mountDecisionTest(t, decisionTestFixture(t, prior+"\n\n"+block+"\n\n"+last), decisionDemoRef, 1280, nil)
+	press := func(seq string) { t.Helper(); coveragePress(t, tt, seq) }
+	land := func() {
+		press("gg/")
+		tt.Type("anchor")
+		press("<CR>")
+	}
+	check := func(t *testing.T, seq string, mode keys.Mode) {
+		t.Helper()
+		const rendered = "Some prose anchor with more words."
+		box, ok := tt.Find(rendered)
+		if !ok {
+			t.Fatal("fixture did not render the middle block")
+		}
+		target := a.Target(StageRegion)
+		tt.SetClipboard("untouched")
+		press(seq)
+		if got, ok := tt.Find(rendered); !ok || got != box || a.Target(StageRegion) != target ||
+			a.Route() != route || a.Focus() != StageRegion || !a.region(StageRegion).host.FocusWithin() ||
+			a.active().scope.Peek() != (keyScope{keys.Decision, mode}) || a.top.Peek() != nil ||
+			a.pending.Peek() != "" || tt.Clipboard() != "untouched" {
+			t.Errorf("%s/%s changed the rendered reader, its stop, scope, focus or clipboard", mode, seq)
+		}
+	}
+	for _, mode := range []keys.Mode{keys.Normal, keys.Visual} {
+		for _, seq := range retiredReaderMotions {
+			t.Run(string(mode)+"/"+seq, func(t *testing.T) {
+				land()
+				if mode == keys.Visual {
+					press("v")
+				}
+				check(t, seq, mode)
+				press("<Esc>")
+			})
+		}
+	}
+	for _, seq := range []string{"ciw", "caw", "cip", "cap", "cis", "cas", "<leader>ts"} {
+		t.Run(seq, func(t *testing.T) {
+			land()
+			check(t, seq, keys.Normal)
+			if a.active().scope.Peek() != (keyScope{keys.Decision, keys.Normal}) {
+				press("<Esc><Esc>")
+				return
+			}
+			press("jy") // a retired operand must not leave an annotation armed
+			if tt.Clipboard() != last || a.active().scope.Peek() != (keyScope{keys.Decision, keys.Normal}) {
+				t.Errorf("%s left the reader unable to move and copy the next block", seq)
+			}
+			press("<Esc><Esc>")
+		})
+	}
+}
+
+func TestDecisionBlockSearchAndYank(t *testing.T) {
+	const first = "Start here."
+	const second = "**Match** once and Match twice."
+	const third = "A final Match."
+	const source = first + "\n\n" + second + "\n\n" + third
+	tt, a, _ := mountDecisionTest(t, decisionTestFixture(t, source), decisionDemoRef, 1280, nil)
+	press := func(seq string) { t.Helper(); coveragePress(t, tt, seq) }
+	copyWith := func(seq, want string) {
+		t.Helper()
+		tt.SetClipboard("untouched")
+		press(seq)
+		if got := tt.Clipboard(); got != want || a.active().scope.Peek() != (keyScope{keys.Decision, keys.Normal}) {
+			t.Errorf("%s copied %q, want %q and Normal mode", seq, got, want)
+		}
+	}
+	press("gg/")
+	tt.Type("Match")
+	press("<CR>")
+	copyWith("y", second)
+	copyWith("ny", third) // Two matches in the same block make only one stop.
+	copyWith("Ny", second)
+	copyWith("<Down>y", third)
+	copyWith("<Up>y", second)
+	// The demo appends example diagrams to this basis at load time.
+	copyWith("<leader>y", selectDecisionFacts(a, decisionDemoRef)().row.Text)
+	copyWith("vjy", second+"\n\n"+third)
+	copyWith("Vky", second+"\n\n"+third)
+	copyWith("v<leader>y", second)
+	decisionNote(t, tt, "cj", "note on the whole paragraph", "A note via a block motion")
+	decisionText(t, tt, "A note via a block motion")
+}
+
+func TestDecisionFA7VisualBlockBytesAndWholeFence(t *testing.T) {
 	const first = "😀 x x"
 	const paragraph = "Select **only the word** and keep the full paragraph."
 	const fenced = "```mermaid\nflowchart LR\n  A[One] --> B[Two]\n```"
@@ -130,13 +219,9 @@ func TestDecisionFA7VisualBytesSourceAndWholeFence(t *testing.T) {
 	tt, _, _ := mountDecisionTest(t, decisionTestFixture(t, source), decisionDemoRef, 1280, func(o *DecisionOptions) {
 		o.openReadback = func(_ *App, _ Run, r ReadbackOptions) { open = append(open, r) }
 	})
-	decisionKeys(tt, "gg2wvy")
-	if got := tt.Clipboard(); got != "x" {
-		t.Fatalf("characterwise yank at the repeated rune = %q", got)
-	}
-	decisionNote(t, tt, "gg2wvc", "note on the whole paragraph", "second x")
-	decisionNote(t, tt, "ggj ts0v8lc", "note on the whole paragraph", "literal asterisks")
-	decisionNote(t, tt, " tsgg2j mn", "note on the whole paragraph", "whole diagram fence")
+	decisionNote(t, tt, "ggVc", "note on the whole paragraph", "repeated rune")
+	decisionNote(t, tt, "ggjVc", "note on the whole paragraph", "marked up paragraph")
+	decisionNote(t, tt, "gg2j mn", "note on the whole paragraph", "whole diagram fence")
 	decisionText(t, tt, "Your notes · 3 · not sent")
 	decisionKeys(tt, " ad")
 	if len(open) != 1 {
@@ -149,7 +234,7 @@ func TestDecisionFA7VisualBytesSourceAndWholeFence(t *testing.T) {
 	paragraphStart := len(first) + 2
 	fenceStart := paragraphStart + len(paragraph) + 2
 	for note, want := range map[string]MarkdownRange{
-		"second x": {0, len(first)}, "literal asterisks": {paragraphStart, paragraphStart + len(paragraph)}, "whole diagram fence": {fenceStart, fenceStart + len(fenced)},
+		"repeated rune": {0, len(first)}, "marked up paragraph": {paragraphStart, paragraphStart + len(paragraph)}, "whole diagram fence": {fenceStart, fenceStart + len(fenced)},
 	} {
 		if got[note] != want {
 			t.Errorf("%s annotated %+v, want original byte range %+v", note, got[note], want)
@@ -346,25 +431,21 @@ func TestDecisionMountedRecordedReceiptClearsDrafts(t *testing.T) {
 }
 
 func TestDecisionBasisLinkAndPastNotes(t *testing.T) {
-	const basis = "[Open](https://example.invalid/path) <b>literal</b>. ![image](https://example.invalid/no-request.png)\n"
+	const basis = "Before [unsafe](ftp://example.invalid/) and [Open](https://example.invalid/path) or [later](https://example.invalid/later), <b>literal</b>. ![image](https://example.invalid/no-request.png)\n"
 	tt, a, route := mountDecisionTest(t, decisionTestFixture(t, basis), decisionDemoRef, 1100, nil)
-	decisionText(t, tt, "Open literal.")
+	decisionText(t, tt, "Before unsafe and Open or later, literal.")
 	if tt.HasText("<b>literal</b>") {
 		t.Fatal("the known Markdown tag showed as typed")
 	}
 	decisionKeys(tt, "gx")
 	decisionText(t, tt, "Open external link?")
 	decisionText(t, tt, "https://example.invalid/path")
-	if a.Route() != route || a.Focus() != FloatRegion {
+	if a.Route() != route || a.Focus() != FloatRegion || len(tt.OpenedURLs()) != 0 {
 		t.Fatal("gx should only enter confirmation")
 	}
-	tt.Key(0, ui.KeyEscape)
-	decisionKeys(tt, "ts") // without leader, does not toggle source
-	decisionKeys(tt, " ts")
-	decisionText(t, tt, "[Open](https://example.invalid/path)")
-	decisionKeys(tt, "gx")
-	if a.Focus() != StageRegion {
-		t.Fatal("literal source link acted as Markdown")
+	decisionKeys(tt, "y")
+	if got := tt.OpenedURLs(); len(got) != 1 || got[0] != "https://example.invalid/path" {
+		t.Fatalf("gx then y opened %v, want the first eligible link", got)
 	}
 	decisionText(t, tt, "Earlier: #1 revise · 2 notes")
 	decisionKeys(tt, "za")

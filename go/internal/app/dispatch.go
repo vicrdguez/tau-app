@@ -9,7 +9,7 @@ import (
 	"tau/go/internal/keys"
 )
 
-// Run carries design keys (also after a rebind), the resolver's count, and
+// Run carries the keys, the resolver's count, and
 // the route and target pinned at the first key. Click is never a fresh press.
 // For a Builtin, Command is empty and Keys are the physical sequence.
 type Run struct {
@@ -35,13 +35,7 @@ func indexEntries(m *keys.Map) *keyCatalog {
 	return &keyCatalog{m, entries}
 }
 
-// SetKeymap swaps in a newly loaded override batch and drops any old prefix.
-func (a *App) SetKeymap(m *keys.Map) {
-	a.resetKeys()
-	a.catalog.Set(indexEntries(m))
-}
-
-func (a *App) Keymap() *keys.Map { return a.catalog.Get().keymap }
+func (a *App) Keymap() *keys.Map { return a.catalog.keymap }
 
 func (a *App) rootKey(ev ui.KeyEvent) bool {
 	for _, el := range a.active().inputs {
@@ -87,7 +81,7 @@ func (a *App) pressKey(key keys.Key, repeat bool) bool {
 	if scope.mode == keys.Insert && (key == "j" || key == "k") {
 		return false
 	}
-	rr := a.resolver.Press(a.catalog.Peek().keymap, scope.ctx, scope.mode, key, repeat, a.ctx.Now())
+	rr := a.resolver.Press(a.catalog.keymap, scope.ctx, scope.mode, key, repeat, a.ctx.Now())
 	if rr.Started {
 		a.pin = s.drawn
 	}
@@ -136,7 +130,7 @@ func isJumpBuiltin(seq []keys.Key) bool {
 func (a *App) dispatch(s *regionState, r Run) {
 	if h, why := a.available(s, r); h != nil && why == "" {
 		from := a.here()
-		entry := a.catalog.Peek().entries[r.Command]
+		entry := a.catalog.entries[r.Command]
 		h(a, r)
 		if entry.Jump {
 			a.left(from)
@@ -172,7 +166,7 @@ func (a *App) available(s *regionState, r Run) (Handler, string) {
 	if a.hints.Get() != nil && (r.Click || r.Command != "hint.select") {
 		return nil, ""
 	}
-	catalog := a.catalog.Get()
+	catalog := a.catalog
 	entry := catalog.entries[r.Command]
 	if !catalog.keymap.Applies(r.Command, s.scope.Get().ctx) {
 		switch r.Command {

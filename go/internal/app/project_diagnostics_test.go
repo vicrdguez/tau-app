@@ -223,11 +223,13 @@ func TestProjectOptionDiagnosticsFromLoopback(t *testing.T) {
 	}
 	for _, canary := range []string{secret, opaque} {
 		projectSearch(tt, false, canary)
-		projectText(t, tt, "pattern not found")
+		projectText(t, tt, "No matching rows.")
+		surface("Project search miss")
 	}
 	projectSearch(tt, false, "opaque")
-	projectCopy(t, tt, "opaque\n", ui.KeySpace, ui.KeyY, ui.KeyY)
-	private("clipboard", tt.Clipboard())
+	if a.Target(StageRegion).Option.Name != "opaque" {
+		t.Fatal("search did not land on the protected option by name")
+	}
 
 	readMode.Store(1)
 	session.Client.ReadOptions(testProject)

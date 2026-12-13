@@ -3,7 +3,6 @@
 package edit
 
 import (
-	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -41,10 +40,9 @@ const (
 	Consume               // apply Edit if present, then install Selection and Mode
 	Undo                  // use the native undo history Count times
 	Redo
-	PromptSearch // ask for a literal query in Direction; see SubmitSearch
-	Native       // run Native, then report any committed change with ObserveNative
-	Commit       // field submit, or the context's mapped Ctrl-Enter action
-	FocusNext    // single-line form navigation
+	Native    // run Native
+	Commit    // field submit, or the context's mapped Ctrl-Enter action
+	FocusNext // single-line form navigation
 	FocusPrevious
 )
 
@@ -58,16 +56,9 @@ const (
 	MoveUp
 )
 
-type Direction int8
-
-const (
-	Forward  Direction = 1
-	Backward Direction = -1
-)
-
 // Group tells the host how to group a plan with native edits. BeginGroup and
 // EndGroup surround an Insert session (including its Change/Open edit, if
-// any). OneGroup is an entire standalone mutation, such as a dot repeat.
+// any). OneGroup is an entire standalone mutation, such as a delete.
 type Group uint8
 
 const (
@@ -84,7 +75,6 @@ type Plan struct {
 	Mode      Mode
 	Group     Group
 	Count     int           // Undo or Redo
-	Direction Direction     // PromptSearch
 	Native    NativeCommand // Native
 }
 
@@ -95,34 +85,14 @@ type register struct {
 
 type prefix struct {
 	count, operand int
-	op, wait       string // operator, then gg/object/find/replace/search argument if any
+	op, wait       string // operator, then gg/object/replace argument if any
 }
 
-// A command retains meaning, not the resolved byte range. It can be resolved
-// on any later text, including after native undo or redo.
 type command struct {
 	key    string
-	target target
-	count  int // zero means no explicit count (important for G, gg and dot)
+	target string
+	count  int // zero means no explicit count (important for G and gg)
 	char   rune
-	put    register
-}
-
-type target struct {
-	key    string
-	find   finding
-	search query
-	visual extent
-}
-
-type finding struct {
-	key  string
-	char rune
-}
-
-type query struct {
-	text string
-	dir  Direction
 }
 
 type Grammar struct {
@@ -130,10 +100,6 @@ type Grammar struct {
 	mode  Mode
 	pre   prefix
 	reg   register
-	find  finding
-	query query
-	last  recipe
-	ins   insertion
 
 	// Logical inclusive ends, not the expanded native selection. j/k keep
 	// their column even across a shorter line.
@@ -161,18 +127,16 @@ func (g *Grammar) BeginInsert(text string, sel Selection) Plan {
 	sel = s.clip(sel)
 	p := plan(Insert, sel)
 	if g.mode != Insert {
-		g.enter(s, &p, command{key: "i"})
+		g.enter(&p)
 	}
 	return p
 }
 
 // Step handles a keymap token, e.g. "d", "<C-r>" or one literal rune. Feed
 // prefixes/count digits individually. A count saturates at 9999. "jk" is a
-// resolved Insert escape, never
-// two raw keys: the caller owns detection, timing and any removal of a typed j.
-// Settle preedit in the native client before calling Step for Escape; don't
-// send marked updates here. For Pass in Insert, let native input edit first,
-// then report the before/after committed text with ObserveNative.
+// resolved Insert escape: the caller owns detection, timing and any removal
+// of a typed j. Settle preedit in the native client before calling Step for
+// Escape. Marked updates and native edits don't go through Step.
 func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 	s := document(text)
 	sel = s.clip(sel)
@@ -194,16 +158,12 @@ func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 	}
 	if wait := g.pre.wait; wait != "" {
 		switch wait {
-		case "/", "?":
-			// The host owns query entry and hands it back through SubmitSearch.
-			p.Action = Pass
-			return p
 		case "g":
 			if key == "g" {
-				return g.motion(s, cur, target{key: "gg"})
+				return g.motion(s, cur, "gg")
 			}
 		case "i", "a":
-			if len(key) == 1 && strings.Contains("wps\"([{qb", key) {
+			if key == "w" {
 				return g.object(s, cur, wait+key)
 			}
 		case "r":
@@ -211,18 +171,13 @@ func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 				if !ok {
 					r = '\n'
 				}
-				var t target
+				target := ""
 				if g.mode != Normal {
-					t = g.visualTarget(s)
+					target = "visual"
 				}
-				c := g.take("r", t)
+				c := g.take("r", target)
 				c.char = r
 				return g.run(s, cur, c)
-			}
-		default: // f/t/F/T argument
-			if r, ok := literal(key); ok {
-				g.find = finding{wait, r}
-				return g.motion(s, cur, target{key: wait, find: g.find})
 			}
 		}
 		g.pre = prefix{}
@@ -239,32 +194,17 @@ func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 		}
 	}
 	switch key {
-	case "g", "f", "t", "F", "T":
+	case "g":
 		g.pre.wait = key
 		return p
-	case "/", "?":
-		g.pre.wait = key
-		p.Action, p.Direction = PromptSearch, Forward
-		if key == "?" {
-			p.Direction = Backward
-		}
-		return p
-	case "n", "N":
-		q := g.query
-		if key == "N" {
-			q.dir = -q.dir
-		}
-		return g.motion(s, cur, target{key: key, search: q})
-	case ";", ",":
-		return g.motion(s, cur, target{key: key, find: g.find})
-	case "h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "%":
-		return g.motion(s, cur, target{key: key})
+	case "h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G":
+		return g.motion(s, cur, key)
 	case "d", "c", "y":
 		if g.mode != Normal {
-			return g.run(s, cur, g.take(key, g.visualTarget(s)))
+			return g.run(s, cur, g.take(key, "visual"))
 		}
 		if g.pre.op == key {
-			return g.run(s, cur, g.take(key, target{key: "line"}))
+			return g.run(s, cur, g.take(key, "line"))
 		}
 		if g.pre.op != "" {
 			g.pre = prefix{}
@@ -287,11 +227,9 @@ func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 			g.pre.wait = key
 			return p
 		case "x":
-			return g.run(s, cur, g.take("d", g.visualTarget(s)))
+			return g.run(s, cur, g.take("d", "visual"))
 		case "C", "D", "p", "P", "J":
-			c := g.take(key, g.visualTarget(s))
-			c.put = g.reg
-			return g.run(s, cur, c)
+			return g.run(s, cur, g.take(key, "visual"))
 		case "v", "V": // toggle/switch below
 		default:
 			g.pre = prefix{}
@@ -299,7 +237,7 @@ func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 			return p
 		}
 	}
-	c := g.take(key, target{})
+	c := g.take(key, "")
 	switch key {
 	case "v", "V":
 		m := Visual
@@ -324,12 +262,7 @@ func (g *Grammar) Step(text string, sel Selection, key string) Plan {
 			p.Action = Redo
 		}
 		return p
-	case ".":
-		return g.repeat(s, cur, c.count)
-	case "x", "D", "C", "J", "i", "a", "I", "A", "o", "O":
-		return g.run(s, cur, c)
-	case "p", "P":
-		c.put = g.reg
+	case "x", "D", "C", "J", "i", "a", "I", "A", "o", "O", "p", "P":
 		return g.run(s, cur, c)
 	default:
 		p.Action = Pass
@@ -348,33 +281,13 @@ func literal(key string) (rune, bool) {
 // Keep huge counted edits bounded; motion loops also stop at text edges.
 const maxCount = 9999
 
-func (g *Grammar) take(key string, t target) command {
+func (g *Grammar) take(key, target string) command {
 	n := g.pre.count
 	if g.pre.operand != 0 {
 		n = min(maxCount, max(1, n)*g.pre.operand)
 	}
 	g.pre = prefix{}
-	return command{key: key, target: t, count: n}
-}
-
-// SubmitSearch resolves an outstanding / or ? as a case-sensitive literal.
-// An empty submission reuses the last query. To cancel, feed Step("<Esc>").
-func (g *Grammar) SubmitSearch(text string, sel Selection, pattern string) Plan {
-	s := document(text)
-	cur := g.position(s, s.clip(sel))
-	dir := Forward
-	switch g.pre.wait {
-	case "/":
-	case "?":
-		dir = Backward
-	default:
-		return g.stationary(s, cur)
-	}
-	if pattern == "" {
-		pattern = g.query.text
-	}
-	g.query = query{pattern, dir}
-	return g.motion(s, cur, target{key: "n", search: g.query})
+	return command{key: key, target: target, count: n}
 }
 
 func (g *Grammar) position(s document, sel Selection) int {
@@ -391,11 +304,11 @@ func (g *Grammar) stationary(s document, cur int) Plan {
 	return plan(g.mode, g.visualSelection(s))
 }
 
-func (g *Grammar) motion(s document, cur int, t target) Plan {
+func (g *Grammar) motion(s document, cur int, key string) Plan {
 	if g.pre.op != "" {
-		return g.run(s, cur, g.take(g.pre.op, t))
+		return g.run(s, cur, g.take(g.pre.op, key))
 	}
-	c := g.take("", t)
+	c := g.take("", key)
 	if m, ok := g.destination(s, cur, c, false); ok {
 		cur = s.clamp(m.at)
 		if g.mode != Normal {
@@ -407,15 +320,12 @@ func (g *Grammar) motion(s document, cur int, t target) Plan {
 
 func (g *Grammar) object(s document, cur int, key string) Plan {
 	if g.pre.op != "" {
-		return g.run(s, cur, g.take(g.pre.op, target{key: key}))
+		return g.run(s, cur, g.take(g.pre.op, key))
 	}
-	c := g.take("", target{key: key})
-	if r, ok := s.object(cur, key, max(1, c.count)); ok && r.start != r.end {
+	c := g.take("", key)
+	if r, ok := s.wordObject(cur, max(1, c.count), key == "aw"); ok {
 		g.mode = Visual
 		g.anchor, g.head = r.start, s.prev(r.end)
-		if key[1] == 'p' {
-			g.mode, g.head = VisualLine, s.clamp(r.end)
-		}
 	}
 	return g.stationary(s, cur)
 }

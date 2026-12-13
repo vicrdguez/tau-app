@@ -65,7 +65,7 @@ const (
 	Decide Tier = "decide"
 )
 
-// Entry is palette, ex and settings metadata. The handler is owned by the app.
+// Entry is palette and ex metadata. The handler is owned by the app.
 // An Ex beginning with '-' isn't a palette entry or an ex command.
 type Entry struct {
 	ID         CommandID
@@ -79,7 +79,7 @@ type Entry struct {
 	Bindings   []Binding
 }
 
-// Binding describes both the design's key and the key this device types.
+// Binding describes a key in a context and mode.
 // Command is empty for a builtin delegated to the host.
 type Binding struct {
 	Command  CommandID
@@ -87,13 +87,12 @@ type Binding struct {
 	Mode     Mode
 	Design   []Key
 	Sequence []Key
-	Fixed    string // reason settings cannot move it; empty if movable
 }
 
 type binding struct {
 	Binding
 	shadow  bool
-	operand string // a derived yank continuation, not another settings binding
+	operand string // a derived yank continuation, not a standalone binding
 }
 
 type scope struct {
@@ -209,7 +208,7 @@ func (m *Map) indexBindings() {
 		for _, mode := range modes {
 			var candidates []int
 			for i, b := range m.bindings {
-				if mode == b.Mode && m.inherits(ctx, b.Context) && readerBuiltinAvailable(ctx, b) {
+				if mode == b.Mode && m.inherits(ctx, b.Context) && b.operand == "" {
 					candidates = append(candidates, i)
 				}
 			}
@@ -235,7 +234,7 @@ func (m *Map) indexBindings() {
 	}
 }
 
-// Expand only the effective Normal operator, after overrides. The same
+// Expand the Normal yank operator. The same
 // resolver pins its first key, cancels on Escape/focus changes and supplies
 // which-key. A bad operand is never replayed as Compose or another command.
 func (m *Map) addConversationYanks(k scope, b binding) {
@@ -252,24 +251,10 @@ func (m *Map) addConversationYanks(k scope, b binding) {
 		for _, obj := range []struct {
 			key  Key
 			desc string
-		}{{"p", "copy block"}, {"m", "copy message"}, {"w", "copy first word"}, {"s", "copy first sentence"}} {
+		}{{"p", "copy block"}, {"m", "copy message"}} {
 			add([]Key{prefix, obj.key}, obj.desc)
 		}
 	}
-}
-
-// The shared table still describes character reading for other contexts.
-func readerBuiltinAvailable(ctx Context, b binding) bool {
-	if b.operand != "" {
-		return false // indexed once, alongside their base operator
-	}
-	if ctx == Conversation && b.Context == Reader && b.Command == "" {
-		switch Written(b.Design) {
-		case "h", "l", "w", "b", "e", "0", "$", "(", ")", "*", "#", "zh", "zl":
-			return false
-		}
-	}
-	return true
 }
 
 // WhichEntry is one continuation from the same bindings the resolver uses.

@@ -16,7 +16,6 @@ let
       (root + /crates)
       (root + /design/fixture.json)
       (root + /design/tokens.json)
-      (root + /design/keymap.toml)
       (root + /design/brand)
     ];
   };

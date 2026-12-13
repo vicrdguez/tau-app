@@ -51,7 +51,7 @@ func (p *ProjectDetail) view(a *App, route Route) {
 	}
 	optionsAt := a.Model.Select(func(m *client.Model) client.Stamp { pr, _ := projectByID(*m, id); return pr.OptionsAt })
 	ui.Watch(optionsAt.Get, func(_, _ client.Stamp) { p.landOnError(a, id) })
-	reader.viewport = ui.ScrollView().TrackScroll(reader.scroll).Style(style.Grow(1), style.MinHeight(0))
+	reader.viewport = ui.ScrollView().Style(style.Grow(1), style.MinHeight(0))
 	reader.viewport.Children(func() {
 		ui.Column().Style(style.Align(style.Center), style.PaddingX(20)).Children(func() {
 			ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(600), style.Shrink(0),
@@ -82,24 +82,23 @@ func (p *ProjectDetail) view(a *App, route Route) {
 func (p *ProjectDetail) projectBody(a *App, id client.ProjectID, reader *projectReader) {
 	dir := a.Model.Select(func(m *client.Model) string { pr, _ := projectByID(*m, id); return pr.Workdir })
 	t := Target{Project: id}
-	path := func() []string {
-		return []string{"working directory", content.Plain(dir.Get()), "· a path on the server"}
-	}
-	row := reader.row(t, path).Style(style.Gap(6), style.MarginTop(4), style.MarginBottom(18))
+	const workdir, pathNote = "working directory", "· a path on the server"
+	path := func() string { return content.Plain(dir.Get()) }
+	row := reader.row(t, func() string { return workdir + " " + path() + " " + pathNote }).Style(style.Gap(6), style.MarginTop(4), style.MarginBottom(18))
 	row.Children(func() {
-		reader.text(t, path, 0).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
-		reader.text(t, path, 1).Style(Type("mono.small").Style(), style.TextColor(a.paint("fg.default")), style.MinWidth(0))
-		reader.text(t, path, 2).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")), style.Shrink(0))
+		a.text(workdir, "ui.small", "fg.alt")
+		ui.Text(path).Style(Type("mono.small").Style(), style.TextColor(a.paint("fg.default")), style.MinWidth(0))
+		a.text(pathNote, "ui.small", "fg.alt").Style(style.Shrink(0))
 	})
 	p.groupHead(a, "Work", id, "")
 	counts := a.Model.Select(func(m *client.Model) projectCounts { return countProjectWork(*m, id) })
 	for i, work := range projectWork {
 		target := Target{Project: id, Place: work.kind}
-		parts := func() []string { return []string{work.label, counts.Get()[i]} }
-		reader.row(target, parts).Children(func() {
-			reader.text(target, parts, 0).Style(Type("ui").Style(), style.TextColor(a.paint("fg.default")))
+		count := func() string { return counts.Get()[i] }
+		reader.row(target, func() string { return work.label + " " + count() }).Children(func() {
+			a.text(work.label, "ui", "fg.default")
 			ui.Box().Style(style.Grow(1))
-			reader.text(target, parts, 1).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
+			ui.Text(count).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
 		})
 	}
 	p.groupHead(a, "Extensions", id, "")
@@ -117,12 +116,13 @@ func (p *ProjectDetail) projectBody(a *App, id client.ProjectID, reader *project
 			return projectExtensionStatus(pr, e)
 		})
 		t := projectExtensionTarget(id, e.ID)
-		parts := func() []string { return []string{content.Plain(string(e.ID)), kind.Get(), status.Get().message} }
-		reader.row(t, parts).Children(func() {
-			reader.text(t, parts, 0).Style(Type("mono").Style(), style.TextColor(a.paint("fg.default")))
-			reader.text(t, parts, 1).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
+		name := content.Plain(string(e.ID))
+		message := func() string { return status.Get().message }
+		reader.row(t, func() string { return name + " " + kind.Get() + " " + message() }).Children(func() {
+			a.text(name, "mono", "fg.default")
+			ui.Text(kind.Get).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
 			ui.Box().Style(style.Grow(1))
-			reader.text(t, parts, 2).Style(Type("ui.small").Style(), style.TextColor(func() style.Color {
+			ui.Text(message).Style(Type("ui.small").Style(), style.TextColor(func() style.Color {
 				if status.Get().error {
 					return a.Color("text.failed")
 				}
@@ -181,7 +181,7 @@ func (p *ProjectDetail) draftIndicator(a *App, count func() int) {
 		ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
 			a.text("✎", "ui.small", "state.local")
 			ui.Text(func() string { return projectCountText(count()) }).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
-			ex := ui.Untrack(func() string { return a.catalog.Get().entries["options.save"].Ex })
+			ex := a.catalog.entries["options.save"].Ex
 			a.Chip("options.save", ChipOptions{Label: ":" + ex + " save"})
 		})
 	})
@@ -211,20 +211,23 @@ func (p *ProjectDetail) optionRow(a *App, t Target, reader *projectReader) {
 		}
 		return optionDisplay(op, d, models.Get(), enum.Get())
 	})
-	parts := func() []string {
-		name := content.Plain(t.Option.Name)
-		op, d := field.Get(), draft()
-		// Unsupported and opaque values may be drawn as inert JSON, but are
-		// never part of the searchable/selectable text or an operator range.
-		if op.Format != "secret" && (d.secret || !enum.Get() && !editAllowed(op, nil) || op.ValueJSON != "" || op.DefaultJSON != "") {
-			return []string{name, "", ""}
+	name := content.Plain(t.Option.Name)
+	readable := func() bool {
+		op := field.Get()
+		// Search includes only safe row text, not opaque or unsupported
+		// values. Secret fields contribute their drawn set/unset status.
+		return op.Format == "secret" || !draft().secret && (enum.Get() || editAllowed(op, nil)) && op.ValueJSON == "" && op.DefaultJSON == ""
+	}
+	label := func() string {
+		if !readable() {
+			return name
 		}
 		shown := draw.Get()
-		return []string{name, shown.value, shown.detail}
+		return name + " " + shown.value + " " + shown.detail
 	}
 	ui.Column().Style(style.Shrink(0)).Children(func() {
-		reader.row(t, parts).Children(func() {
-			reader.text(t, parts, 0).Style(Type("mono").Style(), style.TextColor(a.paint("fg.default")), style.MinWidth(120))
+		reader.row(t, label).Children(func() {
+			a.text(name, "mono", "fg.default").Style(style.MinWidth(120))
 			ui.DynamicOn(func() *projectOptionEditor {
 				if e := p.editing.Get(); e != nil && e.target == t {
 					return e
@@ -243,21 +246,18 @@ func (p *ProjectDetail) optionRow(a *App, t Target, reader *projectReader) {
 					return
 				}
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					ui.DynamicOn(func() bool { return parts()[1] != "" || draw.Get().value == "" }, func(readable bool) {
-						var value ui.Element
-						if readable {
-							value = reader.text(t, parts, 1)
-						} else {
-							value = ui.Text(func() string { return draw.Get().value })
+					ui.Text(func() string { return draw.Get().value }).Style(Type("mono").Style(), style.TextColor(func() style.Color {
+						if draw.Get().muted {
+							return a.Color("fg.muted")
 						}
-						value.Style(Type("mono").Style(), style.TextColor(func() style.Color {
-							if draw.Get().muted {
-								return a.Color("fg.muted")
-							}
-							return a.Color("fg.default")
-						}))
-					})
-					reader.text(t, parts, 2).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
+						return a.Color("fg.default")
+					}))
+					ui.Text(func() string {
+						if readable() {
+							return draw.Get().detail
+						}
+						return ""
+					}).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
 				})
 			})
 			ui.Show(func() bool { return draft().rev != 0 }, func() {

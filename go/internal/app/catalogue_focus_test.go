@@ -142,9 +142,9 @@ func TestFK3MountedStartInsertInvitationsResolve(t *testing.T) {
 	if !tt.Focused(prompt) || !tt.HasExactText("INSERT") {
 		t.Fatalf("Start did not paint Insert and focus its native field: %q", tt.Texts())
 	}
-	km, problems, err := keys.Load(design.Keymap, nil)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("parse production keymap: %v %v", err, problems)
+	km, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("parse production keymap: %v", err)
 	}
 	for _, tc := range []struct {
 		key    string
@@ -215,9 +215,9 @@ func TestFK3MountedComposerUsesInsertBuiltinsAndCommands(t *testing.T) {
 	if !tt.HasExactText("INSERT") || !tt.Focused("Composer") {
 		t.Fatal("conversation didn't put the Composer in Insert")
 	}
-	km, problems, err := keys.Load(design.Keymap, nil)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("parse production keymap: %v %v", err, problems)
+	km, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("parse production keymap: %v", err)
 	}
 	for _, key := range []struct {
 		glyph, chord string
@@ -245,9 +245,9 @@ func TestFK3FK12MountedBindInvitationsFollowFocus(t *testing.T) {
 	tt.Advance(160 * time.Millisecond)
 	workspacePress(tt, ui.KeySpace, ui.KeyP, ui.KeyB)
 	tt.Advance(80 * time.Millisecond)
-	km, problems, err := keys.Load(design.Keymap, nil)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("parse production keymap: %v %v", err, problems)
+	km, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("parse production keymap: %v", err)
 	}
 	check := func(action, glyph, chord string, mode keys.Mode) {
 		t.Helper()

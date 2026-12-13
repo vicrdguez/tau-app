@@ -73,7 +73,8 @@ func TestDemoOfflineKeepsLastSnapshotAcrossRetries(t *testing.T) {
 	}
 
 	c.RefreshCatalogue()
-	c.RefreshFaults()
+	c.SetFocused(false)
+	c.SetFocused(true)
 	advanceTo(2010 * time.Millisecond)
 	if m.Link.State != client.Retrying || m.Link.At != stamp(4010*time.Millisecond) {
 		t.Fatalf("the reopened streams should fail without first frames and back off: %+v", m.Link)

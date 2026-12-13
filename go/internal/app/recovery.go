@@ -160,25 +160,6 @@ func (r *Recovery) answerReceipt(p client.Pending, d client.Decision, faulted bo
 	return "Answered " + pick
 }
 
-// AnswerStatus is the optional decision facts line for an outstanding answer.
-// Its empty value leaves the Decision screen's own status copy in place.
-func (r *Recovery) AnswerStatus(a *App, ref client.DecisionRef) string {
-	return a.Model.Select(func(m *client.Model) string {
-		p := answerPending(m, ref)
-		switch p.State {
-		case client.WriteUnknown:
-			return "? " + unknownAnswerStatus(p.At)
-		case client.WriteSending:
-			return "sending…"
-		case client.WriteNotRecorded:
-			if recoveryDecision(m, ref).Status == "open" {
-				return "not recorded · still open"
-			}
-		}
-		return ""
-	}).Get()
-}
-
 // RetryWhy/RetryWrite also serve the conversation and project recovery chips.
 // The ID is pinned by the caller. Even if a client row's flags are wrong, this
 // route has no answer (nor create or stop) authority.

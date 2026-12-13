@@ -130,12 +130,12 @@ func (f *connectForm) pair(address string, triedServer uint64, allowHTTP bool) {
 	}()
 }
 
-// Reset drops undo and redo; a fresh grammar drops the modal register and
-// repeat recipe. Neither clearing nor receiving a reply moves focus.
+// Reset drops undo and redo; a fresh grammar drops the modal register.
+// Neither clearing nor receiving a reply moves focus.
 func (f *connectForm) clearCode(keepInsert bool) {
 	field := f.code
 	insert := keepInsert && field.grammar.Mode() == edit.Insert
-	field.leave(false)
+	field.leave()
 	field.state.Buffer.Reset("")
 	field.state.Select(0, 0)
 	field.grammar = edit.New(edit.SingleLine)

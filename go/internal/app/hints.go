@@ -230,7 +230,7 @@ func (a *App) dealHints(p *ui.Painter, h *hintSession) []hintChip {
 		return cmp.Or(cmp.Compare(l.anchor.Y, r.anchor.Y), cmp.Compare(l.anchor.X, r.anchor.X), cmp.Compare(l.stop.el.ID(), r.stop.el.ID()))
 	})
 	placed := chips[:0]
-	for i, label := range a.catalog.Peek().keymap.HintLabels(len(chips)) {
+	for i, label := range a.catalog.keymap.HintLabels(len(chips)) {
 		c := chips[i]
 		c.label, c.box = label, c.anchor
 		c.box.W = p.ShapeText(label, hintType(), 0).Width + 6

@@ -21,7 +21,7 @@ func TestMetricsShowHiddenUsesPlacesAvailability(t *testing.T) {
 		openKey, lastKey             ui.Key
 	}{
 		{"default key", "Conversations", "1 failed run hidden on this device", "#5 · hidden on this device", ui.KeyC, ui.KeyH},
-		{"overridden key", "Faults", "1 faulted task hidden on this device", "w1.design_answer", ui.KeyF, ui.KeyZ},
+		{"Faults key", "Faults", "1 faulted task hidden on this device", "w1.design_answer", ui.KeyF, ui.KeyH},
 		{"ex alias", "Faults", "1 faulted task hidden on this device", "w1.design_answer", ui.KeyF, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,11 +41,6 @@ func TestMetricsShowHiddenUsesPlacesAvailability(t *testing.T) {
 				}
 				if err := p.EditSetting([]string{"motion"}, false); err != nil {
 					t.Fatal(err)
-				}
-				if tc.lastKey == ui.KeyZ {
-					if err := p.EditSetting([]string{"keys", "toggle.hidden", "<leader>th"}, "<leader>tz"); err != nil {
-						t.Fatal(err)
-					}
 				}
 			})
 			read := func(doc local.Document) []byte {

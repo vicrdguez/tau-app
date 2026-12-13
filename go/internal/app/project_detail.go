@@ -35,7 +35,6 @@ type ProjectDetail struct {
 	serial   uint64
 	first    projectLanding
 	reader   *projectReader // mounted Project page only
-	register string         // Project's unnamed register; not a system clipboard write
 }
 
 func NewProjectDetail(opts ProjectDetailOptions) *ProjectDetail {
@@ -63,27 +62,6 @@ func (p *ProjectDetail) ProjectScreen() Screen {
 		"peek":          p.inspectOption,
 		"float.close":   p.closeEditor,
 	}
-	for id, handler := range handlers {
-		handlers[id] = func(a *App, r Run) {
-			if read := p.reader; read != nil {
-				if read.yank.count != 0 && !r.Click {
-					if id == "field.edit" && projectKeys(r) == "i" {
-						read.object = 'i'
-					} else {
-						read.clearVisual()
-						if id != "float.close" {
-							a.Say("not a Project text motion")
-						}
-					}
-					return
-				}
-				read.clearVisual()
-			}
-			handler(a, r)
-		}
-	}
-	handlers["yank"] = p.yankText
-	handlers["yank.clipboard"] = p.yankText
 	return Screen{Ctx: keys.Project, View: p.view, Builtin: p.move, Why: p.readerWhy,
 		Reveal: func(_ *App, t Target, _ float32) {
 			if p.reader != nil {
@@ -253,7 +231,7 @@ func (p *ProjectDetail) openWork(a *App, r Run) {
 
 func (p *ProjectDetail) move(a *App, r Run) bool {
 	if e := p.editing.Peek(); e != nil {
-		if e.secret != nil && projectKeys(r) == "<Esc>" {
+		if e.secret != nil && slices.Equal(r.Keys, []keys.Key{"<Esc>"}) {
 			p.closeEditor(a, r)
 			return true
 		}

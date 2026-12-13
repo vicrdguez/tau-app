@@ -22,10 +22,10 @@ list = "global"                    # Home, Conversations, Timeline, Faults, Proj
 sidebar = "list"                   # the sidebar while it has the keys: places, open items, Server
 metrics = "list"
 reader = "global"
-chart = "reader"
+chart = "global"
 conversation = "reader"
 decision = "reader"
-project = "reader"                 # the Project view's option fields
+project = "global"                 # the Project view's rows
 editor = "global"                  # editable text; never authority
 composer = "editor"                # a conversation's input
 note = "editor"                    # a decision note (range or whole)
@@ -62,14 +62,14 @@ settings = ""                      # the settings float (␣hs, :settings, ⌘,)
 
 # Reserved builtin sets: local tier by definition, countable, used by KL2 for prefix checks.
 [builtin]
-reader_motions = ["j", "k", "h", "l", "w", "b", "e", "0", "$", "gg", "G", "{", "}", "(", ")", "H", "M", "L",
-                  "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zz", "zt", "zb", "zl", "zh", "n", "N", "*", "#", "/", "?",
-                  "v", "V"]                # v V enter Visual in a reader (grammar §2)
+reader_motions = ["j", "k", "gg", "G", "{", "}", "H", "M", "L",
+                  "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zz", "zt", "zb", "/", "?", "n", "N",
+                  "v", "V"]                # v V select whole blocks (grammar §2)
 list_motions = ["j", "k", "gg", "G", "<C-d>", "<C-u>", "n", "N", "/", "?"]
-editor_normal = ["h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "gg", "G", "f", "t", "F", "T", ";", ",",
-                 "d", "c", "y", "dd", "yy", "cc", "D", "C", "x", "p", "P", "J", "u", "<C-r>", ".", "v", "V",
-                 "i", "a", "I", "A", "o", "O", "r", "n", "N", "/", "?", "%"]
-editor_textobjects = ["iw", "aw", "ip", "ap", "is", "as", "i\"", "a\"", "i(", "a(", "i[", "a[", "i{", "a{", "iq", "aq", "ib", "ab"]
+editor_normal = ["h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "gg", "G",
+                 "d", "c", "y", "dd", "yy", "cc", "D", "C", "x", "p", "P", "J", "u", "<C-r>", "v", "V",
+                 "i", "a", "I", "A", "o", "O", "r"]
+editor_textobjects = ["iw", "aw"]
 editor_insert = ["<Esc>", "jk", "<C-w>", "<C-u>", "<C-CR>", "<S-Tab>", "<C-t>", "<C-d>", "<C-j>", "<C-k>", "<C-f>", "<C-n>", "<C-p>", "<Tab>", "<BS>"]
 visual = ["<Esc>"]                 # leaves Visual, in readers and editors
 hint = ["<Esc>", "a", "s", "d", "f", "g", "h", "j", "k", "l"]
@@ -146,10 +146,9 @@ ex = "yank-clip"
 desc = "yank to clipboard"
 tier = "local"
 kind = "operator"
-ctx = ["conversation", "decision", "project", "editor"]
+ctx = ["conversation", "decision", "composer", "note", "connect", "start"]
 keys = [{ mode = "n", ctx = "conversation", seq = "<leader>y" }, { mode = "v", ctx = "conversation", seq = "<leader>y" },
         { mode = "n", ctx = "decision", seq = "<leader>y" }, { mode = "v", ctx = "decision", seq = "<leader>y" },
-        { mode = "n", ctx = "project", seq = "<leader>y" }, { mode = "v", ctx = "project", seq = "<leader>y" },
         { mode = "n", ctx = "editor", seq = "<leader>y" }, { mode = "v", ctx = "editor", seq = "<leader>y" }]
 
 [[command]]
@@ -307,11 +306,11 @@ keys = [{ mode = "n", ctx = "global", seq = "<leader>ht" }]
 [[command]]
 id = "help.settings"
 ex = "settings"
-desc = "settings: theme, width, keys"
+desc = "settings: theme, width, motion"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "The settings float: the theme, the reading width, motion, and every key a command has, each movable to another (settings.toml at the client root keeps them). ⌘, is the macOS alias."
+note = "The settings float: the theme, the reading width, and motion. settings.toml at the client root keeps them. ⌘, is the macOS alias."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>hs" }, { mode = "n", ctx = "global", seq = "<D-,>" }]
 
 [[command]]
@@ -323,16 +322,6 @@ kind = "command"
 ctx = ["conversation"]
 note = "G on the last entry also resumes follow."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>tf" }]
-
-[[command]]
-id = "toggle.source"
-ex = "source"
-desc = "basis as source text"
-tier = "local"
-kind = "command"
-ctx = ["decision"]
-note = "Shows the basis text in mono with no Markdown, so a note can take any exact character range."
-keys = [{ mode = "n", ctx = "global", seq = "<leader>ts" }]
 
 [[command]]
 id = "toggle.hidden"
@@ -523,7 +512,7 @@ kind = "motion"
 jump = false
 countable = true
 ctx = ["chart"]
-keys = [{ mode = "n", ctx = "chart", seq = "h", shadows = "parent" }, { mode = "n", ctx = "chart", seq = "l", shadows = "parent" }]
+keys = [{ mode = "n", ctx = "chart", seq = "h" }, { mode = "n", ctx = "chart", seq = "l" }]
 
 [[command]]
 id = "chart.strip"
@@ -534,7 +523,7 @@ kind = "motion"
 jump = false
 countable = true
 ctx = ["chart"]
-keys = [{ mode = "n", ctx = "chart", seq = "j", shadows = "parent" }, { mode = "n", ctx = "chart", seq = "k", shadows = "parent" }]
+keys = [{ mode = "n", ctx = "chart", seq = "j" }, { mode = "n", ctx = "chart", seq = "k" }]
 
 [[command]]
 id = "chart.metric"
@@ -775,8 +764,8 @@ ex = "textobjects"
 desc = "message / paragraph objects"
 tier = "local"
 kind = "textobject"
-ctx = ["conversation", "decision", "project"]
-chars = { m = "message", p = "paragraph", s = "sentence", w = "word" }
+ctx = ["conversation", "decision"]
+chars = { m = "message", p = "paragraph" }
 keys = []
 
 [[command]]
@@ -785,10 +774,9 @@ ex = "yank"
 desc = "yank text"
 tier = "local"
 kind = "operator"
-ctx = ["conversation", "decision", "project"]
+ctx = ["conversation", "decision"]
 keys = [{ mode = "n", ctx = "conversation", seq = "y" }, { mode = "v", ctx = "conversation", seq = "y" },
-        { mode = "n", ctx = "decision", seq = "y" }, { mode = "v", ctx = "decision", seq = "y" },
-        { mode = "n", ctx = "project", seq = "y" }, { mode = "v", ctx = "project", seq = "y" }]
+        { mode = "n", ctx = "decision", seq = "y" }, { mode = "v", ctx = "decision", seq = "y" }]
 
 # ───────────────────────────── decision: notes ─────────────────────────────
 
@@ -799,7 +787,7 @@ desc = "note on a range"
 tier = "local"
 kind = "operator"
 ctx = ["decision"]
-note = "c{motion} or c in Visual: a note on that source range of the basis text (UTF-16 code units of text). gc is its alias."
+note = "c{motion} or c in Visual: a note on whole blocks (UTF-16 code units of the basis text). gc is its alias."
 keys = [{ mode = "n", ctx = "decision", seq = "c" }, { mode = "v", ctx = "decision", seq = "c" },
         { mode = "n", ctx = "decision", seq = "gc", alias_of = "note.annotate" }, { mode = "v", ctx = "decision", seq = "gc", alias_of = "note.annotate" }]
 
@@ -810,7 +798,7 @@ desc = "note on paragraph or selection"
 tier = "local"
 kind = "command"
 ctx = ["decision"]
-note = "Normal: the block under the cursor. Visual: the selection, or the blocks it touches when it crosses markup."
+note = "Normal: the block under the cursor or blocks touched by a mouse selection. Visual: the selected blocks."
 keys = [{ mode = "n", ctx = "decision", seq = "<leader>mn" }, { mode = "v", ctx = "decision", seq = "<leader>mn" }]
 
 [[command]]
@@ -1168,10 +1156,10 @@ desc = "settings float keys"
 tier = "local"
 kind = "modal"
 ctx = ["settings"]
-note = "C-j C-k move (the float's own Down and Up too); C-h C-l change a value (Left and Right too); Enter changes a value or takes a new key for the row: the keys pressed next bypass the keymap, Enter keeps them, BS takes the last back, Esc and C-c cancel, four at most; C-x puts back the row's design key; Esc and C-c close. Typing filters. These keys never move."
+note = "C-j C-k move (Down and Up too); C-h C-l change a value (Left and Right too); Enter changes the selected value. Esc and C-c close. Typing filters."
 keys = [{ mode = "c", ctx = "settings", seq = "<C-j>" }, { mode = "c", ctx = "settings", seq = "<C-k>" },
         { mode = "c", ctx = "settings", seq = "<C-h>" }, { mode = "c", ctx = "settings", seq = "<C-l>" },
-        { mode = "c", ctx = "settings", seq = "<CR>" }, { mode = "c", ctx = "settings", seq = "<C-x>" },
+        { mode = "c", ctx = "settings", seq = "<CR>" },
         { mode = "c", ctx = "settings", seq = "<Esc>" }, { mode = "c", ctx = "settings", seq = "<C-c>" }]
 
 [[command]]

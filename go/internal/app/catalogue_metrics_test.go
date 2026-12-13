@@ -17,7 +17,7 @@ func TestFT16MountedMetricRefreshKeepsStripAndOrderUntilReopen(t *testing.T) {
 	if err := server.Write(local.Metrics, []byte(`{"pins":[{"project":"render-core","metric":"pi.ai.cost","range":"7d","by":"model"}]}`)); err != nil {
 		t.Fatal(err)
 	}
-	r := mountMetricDemo(t, server, epoch, 1280, Ember, "")
+	r := mountMetricDemo(t, server, epoch, 1280, Ember)
 	open := func() {
 		t.Helper()
 		r.press(ui.KeySpace, ui.KeyO, ui.KeyM)

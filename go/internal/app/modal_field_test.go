@@ -17,7 +17,7 @@ func mountModalField(t *testing.T, opts ModalFieldOptions) (*ModalField, *ui.Tes
 	t.Helper()
 	if opts.Keys == nil {
 		var err error
-		opts.Keys, _, err = keys.Load(design.Keymap, nil)
+		opts.Keys, err = keys.Load(design.Keymap)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,13 +63,13 @@ func checkField(t *testing.T, f *ModalField, text string, mode edit.Mode) {
 	}
 }
 
-func TestModalEditorComposedChangeDotAndNativeHistory(t *testing.T) {
+func TestModalEditorComposedChangeAndNativeHistory(t *testing.T) {
 	const initial = "(old) (much longer)"
 	f, tt, _ := mountModalField(t, ModalFieldOptions{Context: keys.Composer, Text: initial})
 	if active, noIME := tt.TextInputActive(); !active || !noIME {
 		t.Fatalf("Normal text input = %v, no IME = %v", active, noIME)
 	}
-	editorKeys(tt, "lci(")
+	coveragePress(t, tt, "lciw")
 	checkField(t, f, "() (much longer)", edit.Insert)
 	if active, noIME := tt.TextInputActive(); !active || noIME {
 		t.Fatalf("Insert text input = %v, no IME = %v", active, noIME)
@@ -93,8 +93,10 @@ func TestModalEditorComposedChangeDotAndNativeHistory(t *testing.T) {
 	if got := f.Snapshot().Selection; got != (edit.Selection{Anchor: 7, Head: 7}) {
 		t.Fatalf("UTF-8 normal caret = %+v", got)
 	}
-	// Find the other enclosure and repeat the meaning, not the old byte range.
-	editorKeys(tt, "f(l.")
+	// A second change is a separate undo group, even after a composed edit.
+	coveragePress(t, tt, "Wl2ciw")
+	tt.Type("日本語")
+	tt.Key(0, ui.KeyEscape)
 	const second = "(日本語) (日本語)"
 	checkField(t, f, second, edit.Normal)
 	tt.Key(ui.Cmd, ui.KeyZ)
@@ -349,13 +351,11 @@ func TestModalEditorCancelMarkedTextAndPendingKeys(t *testing.T) {
 	checkField(t, f, "abc", edit.Normal)
 }
 
-func TestModalFieldMultilineHostCommandsAndSearch(t *testing.T) {
+func TestModalFieldMultilineHostCommands(t *testing.T) {
 	var hits []keys.CommandID
-	var search []edit.Direction
 	f, tt, _ := mountModalField(t, ModalFieldOptions{
 		Context: keys.Composer, Text: "- item", Selection: edit.Selection{Anchor: 6, Head: 6},
 		OnCommand: func(run keys.Run) { hits = append(hits, run.Command) },
-		OnSearch:  func(dir edit.Direction) { search = append(search, dir) },
 	})
 	f.BeginInsert()
 	tt.Frame()
@@ -376,20 +376,6 @@ func TestModalFieldMultilineHostCommandsAndSearch(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyEnter) // bare Normal Enter does nothing
 	tt.Key(ui.Super, ui.KeyEnter)
-	editorKeys(tt, "/")
-	if !slices.Equal(search, []edit.Direction{edit.Forward}) {
-		t.Fatalf("search prompts = %v", search)
-	}
-	if err := tt.Focus("elsewhere"); err != nil {
-		t.Fatal(err)
-	}
-	f.SubmitSearch("item")
-	if got := f.Snapshot().Selection.Head; got != 2 {
-		t.Fatalf("search did not land at the match: offset %d", got)
-	}
-	if err := tt.Focus("draft"); err != nil {
-		t.Fatal(err)
-	}
 	editorKeys(tt, " ")
 	editorKeys(tt, "oh") // global Home command
 	tt.Key(0, ui.KeyEscape)

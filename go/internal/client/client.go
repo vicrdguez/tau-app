@@ -58,9 +58,6 @@ func (c *Client) WantLabel(ref ConvRef) { c.dispatch(command{kind: wantLabel, co
 // RefreshCatalogue rereads the projects, extensions, models and telemetry.
 func (c *Client) RefreshCatalogue() { c.dispatch(command{kind: catalogue}) }
 
-// RefreshFaults is also used when opening Home or Faults.
-func (c *Client) RefreshFaults() { c.dispatch(command{kind: faultsNow}) }
-
 // ReadOptions refreshes the option schema and values for a project.
 func (c *Client) ReadOptions(project ProjectID) {
 	c.dispatch(command{kind: optionsNow, project: project})

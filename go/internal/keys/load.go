@@ -12,19 +12,6 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Load compiles the design's keymap and applies the [keys] section of settings
-// to it. Unrelated settings are ignored. A bad design is fatal; bad overrides
-// are reported by source line, and the surviving moves apply as one batch.
-func Load(keymap, settings []byte) (*Map, []OverrideError, error) {
-	m, err := loadDesign(keymap)
-	if err != nil {
-		return nil, nil, err
-	}
-	problems := m.override(settings)
-	m.indexBindings()
-	return m, problems, nil
-}
-
 type rawMap struct {
 	Meta struct {
 		Schema       int
@@ -64,7 +51,8 @@ type rawBinding struct {
 	TUIAlt       string `toml:"tui_alt"`
 }
 
-func loadDesign(data []byte) (*Map, error) {
+// Load compiles the design keymap.
+func Load(data []byte) (*Map, error) {
 	var raw rawMap
 	md, err := toml.Decode(string(data), &raw)
 	if err != nil {
@@ -106,6 +94,7 @@ func loadDesign(data []byte) (*Map, error) {
 	if err := m.checkBindings(); err != nil {
 		return nil, err
 	}
+	m.indexBindings()
 	return m, nil
 }
 
@@ -233,16 +222,14 @@ func (m *Map) commandBinding(c rawCommand, k rawBinding) (binding, error) {
 	if reserved(c.Tier, k.Mode, parsed) {
 		return bad("KL5", "reserved local key")
 	}
-	b := binding{Binding: Binding{Command: c.ID, Context: k.Ctx, Mode: k.Mode, Design: parsed, Sequence: parsed}, shadow: k.Shadows == "parent"}
-	b.Fixed = fixed(b, c.Tier)
-	return b, nil
+	return binding{Binding: Binding{Command: c.ID, Context: k.Ctx, Mode: k.Mode, Design: parsed, Sequence: parsed}, shadow: k.Shadows == "parent"}, nil
 }
 
 // Builtin scopes and the editor's nested grammar are distinct. At the top
 // level d/dd, c/cc and y/yy may both be delegated to edit, but text objects
 // aren't top-level bindings and never hide Insert/Append.
 var builtinScopes = map[string][]scope{
-	"list_motions": {{List, Normal}}, "reader_motions": {{Reader, Normal}, {Reader, Visual}},
+	"list_motions": {{List, Normal}, {Project, Normal}}, "reader_motions": {{Reader, Normal}, {Reader, Visual}},
 	"editor_normal": {{Editor, Normal}, {Editor, Visual}}, "editor_insert": {{Editor, Insert}},
 	"visual": {{Global, Visual}}, "hint": {{Hint, HintMode}},
 	"editor_textobjects": nil, "timeout_ok": nil, "pending": nil,
@@ -265,7 +252,7 @@ func (m *Map) addBuiltins(sets map[string][]string) error {
 				continue // InsertEscape owns the only timed binding.
 			}
 			for _, k := range builtinScopes[name] {
-				m.bindings = append(m.bindings, binding{Binding: Binding{Context: k.ctx, Mode: k.mode, Design: parsed, Sequence: parsed, Fixed: "builtin key"}})
+				m.bindings = append(m.bindings, binding{Binding: Binding{Context: k.ctx, Mode: k.mode, Design: parsed, Sequence: parsed}})
 			}
 		}
 	}
@@ -273,7 +260,7 @@ func (m *Map) addBuiltins(sets map[string][]string) error {
 	for _, mode := range []Mode{Normal, Visual} {
 		for _, key := range []Key{"<Up>", "<Down>"} {
 			seq := []Key{key}
-			m.bindings = append(m.bindings, binding{Binding: Binding{Context: Conversation, Mode: mode, Design: seq, Sequence: seq, Fixed: "builtin key"}})
+			m.bindings = append(m.bindings, binding{Binding: Binding{Context: Conversation, Mode: mode, Design: seq, Sequence: seq}})
 		}
 	}
 	for name := range sets {

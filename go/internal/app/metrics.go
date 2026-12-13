@@ -74,7 +74,6 @@ type metricView struct {
 	strip  *ui.Signal[metricStripCursor]
 	rows   map[client.Scalar]ui.Element
 	shown  func() metricDrawing
-	reader *chartReader
 }
 
 type metricUndo struct {
@@ -95,8 +94,6 @@ func (m *metricsPage) view() *metricView {
 	}
 	return m.current.Get()
 }
-
-func (m *metricsPage) InChart() bool { return m.view() != nil }
 
 func (m *metricsPage) Filter() client.ProjectID {
 	if m.BoardFilter != nil {
@@ -212,18 +209,6 @@ func newMetricView(c metricChart, from string) *metricView {
 }
 
 func (m *metricsPage) edit(c metricChart) { m.open(c, m.view().from.Peek()) }
-
-// Back remembers a chart only when leaving the chart, not on each cut. The
-// shell also calls this before it leaves Metrics for another place.
-func (m *metricsPage) Back() bool {
-	v := m.current.Peek()
-	if v == nil {
-		return false
-	}
-	m.remember(v.chart)
-	m.current.Set(nil)
-	return true
-}
 
 // Run takes a resolved command and a signed direction for motions. Pass the
 // pin identity captured at the first key for row commands, never a row index.

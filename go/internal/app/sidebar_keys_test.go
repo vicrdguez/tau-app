@@ -20,13 +20,7 @@ func TestSidebarSearchUsesDrawnNamesAndTypedStops(t *testing.T) {
 	m := ui.NewStore(client.Model{Conversations: []client.ConvRow{
 		{Ref: workA.Conversation, Name: "Review Alpha"}, {Ref: workB.Conversation, Name: "Review Beta"}, {Ref: third.Conversation, Name: "Review Gamma"},
 	}})
-	tt, a, w := workspaceTest(t, 999, server, workB, m, WorkspaceOptions{}, nil, func(o *ShellOptions) {
-		keymap, problems, err := keys.Load(design.Keymap, []byte("[keys.\"list.open\"]\n\"<CR>\" = \"f\"\n"))
-		if err != nil || len(problems) != 0 {
-			t.Fatal(err, problems)
-		}
-		o.Keys = keymap
-	})
+	tt, a, w := workspaceTest(t, 999, server, workB, m, WorkspaceOptions{}, nil)
 	// Start in the middle of three matches which have the same numeric ID.
 	w.Track(workA)
 	w.Track(third)
@@ -65,11 +59,9 @@ func TestSidebarSearchUsesDrawnNamesAndTypedStops(t *testing.T) {
 	at(workB)
 	workspaceKeys(tt, ui.KeyN)
 	at(workA)
-	workspaceKeys(tt, ui.KeyEnter) // rebound; not a native click/activation
-	at(workA)
-	workspaceKeys(tt, ui.KeyF)
+	workspaceKeys(tt, ui.KeyEnter) // physical open, not a native click
 	if a.Route() != workA || a.Focus() != StageRegion {
-		t.Fatal("effective open did not act on the Sidebar's retained Alpha stop")
+		t.Fatal("Enter did not act on the Sidebar's retained Alpha stop")
 	}
 }
 

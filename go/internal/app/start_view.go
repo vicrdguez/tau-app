@@ -264,7 +264,7 @@ func startChoice(a *App, id keys.CommandID, label string, content func()) {
 func startControl(a *App, id keys.CommandID, label string) (ui.Element, func(string)) {
 	owner := a.page.Peek()
 	resolve := func() (Run, keys.Binding, bool) {
-		scope, c := owner.scope.Get(), a.catalog.Get()
+		scope, c := owner.scope.Get(), a.catalog
 		b, live := chipBinding(c.entries[id], c.keymap.ActiveBindings(scope.ctx, scope.mode), scope, nil)
 		return Run{Run: keys.Run{Command: id, Keys: b.Design}, Route: owner.route, Target: owner.drawn, Click: true}, b, live
 	}

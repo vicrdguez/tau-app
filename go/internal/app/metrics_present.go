@@ -61,11 +61,6 @@ func (in metricInput) kindUnit() (kind, unit string) {
 	return in.def.Kind, in.def.Unit
 }
 
-func metricDisplay(model client.Model, c metricChart, offset int) metricDrawing {
-	in := metricInputs(model, c, offset)
-	return in.draw(c, false, func() metricCube { return rollupMetrics(in.series) })
-}
-
 func (in metricInput) draw(c metricChart, noTelemetry bool, cube func() metricCube) (d metricDrawing) {
 	d.def, d.attrs = in.def, in.attrs
 	d.cut.chart = c

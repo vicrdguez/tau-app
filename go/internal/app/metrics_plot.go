@@ -92,10 +92,9 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 	scale := metricPlotScale(cut, tracks)
 	if split {
 		unit := cut.plotUnit()
-		m.chartText(view, chartTextID{kind: chartScale}, func() string {
-			return "one strip per " + metricPlain(cut.chart.By) + ", on one scale from " + metricFormat(scale.Lo, unit, true) + " to " +
-				metricFormat(scale.Hi, unit, true) + " per " + metricRanges[cut.chart.Range].bucket
-		}, "ui.small", "fg.muted")
+		label := "one strip per " + metricPlain(cut.chart.By) + ", on one scale from " + metricFormat(scale.Lo, unit, true) + " to " +
+			metricFormat(scale.Hi, unit, true) + " per " + metricRanges[cut.chart.Range].bucket
+		m.text(label, "ui.small", "fg.muted", style.MinWidth(0))
 	}
 	ctx := ui.Current()
 	outer := ui.Column().Style(style.MinWidth(0), style.MarginTop(18))
@@ -145,7 +144,7 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 				if interactive {
 					view.rows = make(map[client.Scalar]ui.Element, len(tracks))
 				}
-				for index, row := range tracks {
+				for _, row := range tracks {
 					h := float32(280)
 					if split || peek {
 						h = 48
@@ -169,8 +168,7 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 					}
 					item.Children(func() {
 						if split {
-							m.chartText(view, chartTextID{kind: chartStripText, n: 2 * index, strip: row.key}, func() string { return metricValue(row.key) },
-								"ui", "fg.alt", style.Width(labels), style.Shrink(0), style.SingleLine(true), style.Ellipsis("…")).Style(token).AccessHidden(true)
+							m.text(metricValue(row.key), "ui", "fg.alt", style.MinWidth(0), style.Width(labels), style.Shrink(0), style.SingleLine(true), style.Ellipsis("…")).Style(token).AccessHidden(true)
 						}
 						plot := m.plotTrack(cut, row, scale, h, !peek, split, func() (int, bool) {
 							if !interactive {
@@ -186,8 +184,7 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 							if ctx.ShapeText(figure, Type("mono.small").Style(), 0).Width > figures-8 {
 								figure = strings.ReplaceAll(figure, " · ", "\n")
 							}
-							m.chartText(view, chartTextID{kind: chartStripText, n: 2*index + 1, strip: row.key}, func() string { return figure },
-								"mono.small", "fg.alt", style.Width(figures), style.Shrink(0), style.TextAlign(style.End)).Style(token).AccessHidden(true)
+							m.text(figure, "mono.small", "fg.alt", style.MinWidth(0), style.Width(figures), style.Shrink(0), style.TextAlign(style.End)).Style(token).AccessHidden(true)
 						} else if !peek {
 							m.yTicks(cut, scale, figures, h)
 						}
@@ -212,24 +209,21 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 	} else {
 		readout.strips = nil
 	} // peek reads the newest bucket across all strips
-	m.chartText(view, chartTextID{kind: chartReadout}, func() string {
+	ui.Text(func() string {
 		i := cut.window.n - 1
 		if interactive {
 			i = view.bucket.Get()
 		}
 		return readout.readout(i, key())
-	}, "mono.small", "fg.default", style.MarginTop(12))
-	for i, note := range cut.unknownNotes() {
-		face := Type("mono.small").Style()
-		el := ui.Spans(func() []ui.Span {
+	}).Style(Type("mono.small").Style(), style.MinWidth(0), style.MarginTop(12),
+		style.Dynamic(func() style.Attr { return style.TextColor(m.variant().Color("fg.default")) }))
+	for _, note := range cut.unknownNotes() {
+		ui.Spans(func() []ui.Span {
 			return []ui.Span{
 				{Text: "?  ", Style: style.TextColor(m.variant().Color("state.unknown"))},
 				{Text: note, Style: style.TextColor(m.variant().Color("fg.muted"))},
 			}
-		}).Style(face, style.MinWidth(0), style.MarginTop(4))
-		if interactive {
-			view.reader.register(chartTextID{kind: chartUnknown, n: i}, el, func() string { return "?  " + note }, face)
-		}
+		}).Style(Type("mono.small").Style(), style.MinWidth(0), style.MarginTop(4))
 	}
 }
 

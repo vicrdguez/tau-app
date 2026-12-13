@@ -58,8 +58,8 @@ func MountRoot(o RootOptions) {
 	if o.Paired == nil {
 		panic("app.MountRoot requires a paired-shell builder")
 	}
-	profileKeys := o.Keys == nil
-	if profileKeys {
+	profileAppearance := o.Keys == nil
+	if profileAppearance {
 		o.Keys = defaultEditorKeys()
 	}
 	if o.Dial == nil {
@@ -117,10 +117,10 @@ func MountRoot(o RootOptions) {
 				Keys: o.Keys, Variant: o.Variant, ReduceMotion: o.ReduceMotion,
 				Initial: Route{Kind: RouteConnect}, Pages: Pages{Connect: r.connect()},
 			}
-			if profileKeys {
+			if profileAppearance {
 				// Preferences may have changed while the paired shell was open.
 				settings := loadCommandSettings(o.Profile)
-				connect.Keys, connect.Variant, connect.ReduceMotion = settings.keymap, settings.prefs.variant, !settings.prefs.motion
+				connect.Variant, connect.ReduceMotion = settings.prefs.variant, !settings.prefs.motion
 			}
 			Mount(connect)
 			return

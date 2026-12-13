@@ -22,7 +22,7 @@ func TestPlaceSearchHomeKeepsNeedsAcrossReload(t *testing.T) {
 	model.Inbox = []client.Decision{{Ref: ref, Status: "open", Title: "Approve the plan", RequestedAt: placeStamp}}
 	m := ui.NewStore(model)
 	p := NewListPlaces(PlaceOptions{Server: server})
-	tt, a := mountPlaces(t, m, p, RouteHome, 720, "", false)
+	tt, a := mountPlaces(t, m, p, RouteHome, 720, false)
 	assertRow := func(want Target) {
 		t.Helper()
 		if a.Route().Kind != RouteHome || a.Focus() != StageRegion || a.Target(StageRegion) != want {
@@ -36,7 +36,7 @@ func TestPlaceSearchHomeKeepsNeedsAcrossReload(t *testing.T) {
 	tt.Type("second")
 	placeKey(tt, ui.KeyEnter)
 	assertRow(Target{Conv: placeB})
-	tt, a = mountPlaces(t, m, NewListPlaces(PlaceOptions{Server: server}), RouteHome, 720, "", false)
+	tt, a = mountPlaces(t, m, NewListPlaces(PlaceOptions{Server: server}), RouteHome, 720, false)
 	assertRow(Target{Conv: placeB})
 	placeKey(tt, ui.KeyN)
 	assertRow(Target{Conv: placeB})
@@ -49,18 +49,18 @@ func TestPlaceSearchHomeKeepsNeedsAcrossReload(t *testing.T) {
 	if err := server.Write(local.Places, []byte(`{"home":{"search":"second","cursor":"decision orchard/w:1:review#1"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	tt, a = mountPlaces(t, m, NewListPlaces(PlaceOptions{Server: server}), RouteHome, 720, "", false)
+	tt, a = mountPlaces(t, m, NewListPlaces(PlaceOptions{Server: server}), RouteHome, 720, false)
 	assertRow(Target{Decision: ref})
 }
 
-func TestPlaceSearchCountsDirectionsOverridesAndJumps(t *testing.T) {
+func TestPlaceSearchCountsDirectionsAndJumps(t *testing.T) {
 	model := placeModel()
 	model.Conversations = nil
 	for i, name := range []string{"After", "Review two", "Review three", "Review four", "Not a match", "Review six", "Review seven", "Before"} {
 		model.Conversations = append(model.Conversations, client.ConvRow{Ref: client.ConvRef{Project: "orchard", ID: client.ConversationID(i + 1)}, Name: name})
 	}
 	m := ui.NewStore(model)
-	tt, a := mountPlaces(t, m, NewListPlaces(PlaceOptions{Server: placeServer(t)}), RouteConversations, 720, "[keys.\"list.open\"]\n\"<CR>\" = \"f\"\n", false)
+	tt, a := mountPlaces(t, m, NewListPlaces(PlaceOptions{Server: placeServer(t)}), RouteConversations, 720, false)
 	at := func(want client.ConversationID) {
 		t.Helper()
 		if a.Route().Kind != RouteConversations || a.Focus() != StageRegion || a.Target(StageRegion).Conv.ID != want {
@@ -105,9 +105,7 @@ func TestPlaceSearchCountsDirectionsOverridesAndJumps(t *testing.T) {
 	at(4)
 	tt.Key(ui.Shift, ui.KeyN)
 	at(3)
-	placeKey(tt, ui.KeyEnter) // list.open is rebound; search Enter did not run it either
-	at(3)
-	placeKey(tt, ui.KeyF)
+	placeKey(tt, ui.KeyEnter) // only a separate Enter opens the row found above
 	if a.Route().Kind != RouteConversation || a.Route().Conversation.ID != 3 {
 		t.Fatal(a.Route())
 	}
@@ -117,7 +115,7 @@ func TestPlaceSearchPinsDrawnLabelsAndNeverSubstitutes(t *testing.T) {
 	model := placeModel()
 	model.Conversations[0].Name, model.Conversations[1].Name = "Find this fallback", "Find this first"
 	m := ui.NewStore(model)
-	tt, a := mountPlaces(t, m, NewListPlaces(PlaceOptions{}), RouteConversations, 720, "", false)
+	tt, a := mountPlaces(t, m, NewListPlaces(PlaceOptions{}), RouteConversations, 720, false)
 	placeText(t, tt, "Find this first")
 	placeKey(tt, ui.KeySlash)
 	tt.Type("find this")

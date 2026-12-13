@@ -2,8 +2,6 @@ package app
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -255,21 +253,10 @@ func TestFindFixturePrefixesAndNavigation(t *testing.T) {
 	}
 }
 
-func TestSettingsMovesKeysInOneBatchAndHelpUsesThem(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("TAU_TOKEN_DIR", t.TempDir())
-	profile, err := local.Open(dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "settings.toml")
+func TestSettingsPreferencesPersistAndHelpShowsDefaultKeys(t *testing.T) {
+	profile, file := diskCommandProfile(t)
 	const source = "# keep me\nreading_width = 840 # my column\nmotion = false\n"
-	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeSettingsSource(t, file, source)
 	tt, a := commandWindow(profile, nil)
 	tt.Key(ui.Cmd, ui.KeyComma)
 	tt.Type("reading width")
@@ -278,60 +265,15 @@ func TestSettingsMovesKeysInOneBatchAndHelpUsesThem(t *testing.T) {
 		t.Fatalf("width did not change live: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
-	move := func(query string, tail ui.Key) {
-		t.Helper()
-		tt.Key(ui.Cmd, ui.KeyComma)
-		tt.Type(query)
-		tt.Key(0, ui.KeyEnter)
-		tt.Key(0, ui.KeySpace)
-		tt.Key(0, ui.KeyO)
-		tt.Key(0, tail)
-		tt.Key(0, ui.KeyEnter)
-	}
-	move(":home", ui.KeyC)
-	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, "line ") }) {
-		t.Fatalf("collision was not reported on the open surface: %q", tt.Texts())
-	}
-	data, _ := os.ReadFile(file)
-	if strings.Contains(string(data), "[keys") {
-		t.Fatal("half a swap was written")
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type(":conversations")
-	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeySpace)
-	tt.Key(0, ui.KeyO)
-	tt.Key(0, ui.KeyH)
-	tt.Key(0, ui.KeyEnter)
-	tt.Key(0, ui.KeyEscape)
-	tt.Key(ui.Cmd, ui.KeyComma)
-	tt.Type(":home")
-	if !tt.HasExactText("␣oc") {
-		t.Fatalf("Settings did not show effective key: %q", tt.Texts())
-	}
-	tt.Key(0, ui.KeyEscape)
 	colon(tt, "keys")
 	tt.Key(0, ui.KeyEnter)
 	tt.Type(":home")
-	if !tt.HasExactText("␣oc") {
-		t.Fatalf("help did not show effective key: %q", tt.Texts())
-	}
-	data, err = os.ReadFile(file)
-	if err != nil || !strings.Contains(string(data), "# keep me\nreading_width = 880 # my column") {
-		t.Fatalf("comments lost: %v %s", err, data)
-	}
-	tt, a = commandWindow(profile, func(o *ShellOptions) {
-		o.Pages.Conversations = o.Pages.Home
-		o.Initial = Route{Kind: RouteConversations}
-	})
-	tt.Key(0, ui.KeySpace)
-	tt.Key(0, ui.KeyO)
-	tt.Key(0, ui.KeyC)
-	if a.Route().Kind != RouteHome || a.ReadingWidth() != 880 {
-		t.Fatal("physical swap or width did not survive reload")
-	}
-	if a.motion() {
-		t.Fatal("persisted motion=false was ignored")
+	assertSettingsText(t, tt, "␣oh")
+	assertSettingsSource(t, file, strings.Replace(source, "840", "880", 1))
+
+	tt, a = commandWindow(profile, nil)
+	if a.ReadingWidth() != 880 || a.motion() {
+		t.Fatal("width or motion did not survive reload")
 	}
 	tt.Key(ui.Cmd, ui.KeyComma)
 	tt.Type("motion")
@@ -344,23 +286,6 @@ func TestSettingsMovesKeysInOneBatchAndHelpUsesThem(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if a.theme.Get() != EmberSoft {
 		t.Fatal("theme did not change live")
-	}
-	tt.Key(ui.Cmd, ui.KeyComma)
-	tt.Type(":home")
-	tt.Key(ui.Ctrl, ui.KeyX)
-	// One side of the swap cannot be reset by itself either.
-	if !tt.HasExactText("␣oc") {
-		t.Fatal("incomplete reset changed the active key")
-	}
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type(":conversations")
-	tt.Key(ui.Ctrl, ui.KeyX)
-	tt.Key(0, ui.KeyEscape)
-	tt.Key(0, ui.KeySpace)
-	tt.Key(0, ui.KeyO)
-	tt.Key(0, ui.KeyC)
-	if a.Route().Kind != RouteConversations {
-		t.Fatal("reset did not restore the design key")
 	}
 }
 
@@ -402,7 +327,7 @@ func TestSettingsInstalledThroughPairedRoot(t *testing.T) {
 	waitRoot(t, tt, "fresh y did not return to Connect", func() bool { return tt.Focused("Server address") })
 }
 
-func TestSettingsStartupRefusalDoesNotEchoRawValues(t *testing.T) {
+func TestSettingsStartupFeedbackDoesNotEchoLegacyKeys(t *testing.T) {
 	profile := local.Memory()
 	for _, e := range []local.SettingEdit{
 		{Path: []string{"theme"}, Value: "ember-light"},
@@ -419,7 +344,7 @@ func TestSettingsStartupRefusalDoesNotEchoRawValues(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyComma)
 	joined := strings.Join(tt.Texts(), " ")
-	if strings.Contains(joined, "private-value") || !strings.Contains(joined, "line ") {
+	if strings.Contains(joined, "private-value") || strings.Contains(joined, "line ") || !strings.Contains(joined, "reading_width 99999 is outside") {
 		t.Fatalf("missing/sensitive settings feedback: %q", joined)
 	}
 }

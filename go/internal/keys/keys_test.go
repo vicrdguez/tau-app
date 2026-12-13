@@ -10,13 +10,13 @@ import (
 	"tau/go/internal/keys"
 )
 
-func load(t *testing.T, settings string) (*keys.Map, []keys.OverrideError) {
+func load(t *testing.T) *keys.Map {
 	t.Helper()
-	m, problems, err := keys.Load(design.Keymap, []byte(settings))
+	m, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, problems
+	return m
 }
 
 func seq(t *testing.T, s string) []keys.Key {
@@ -48,10 +48,7 @@ func command(t *testing.T, got keys.Result, want keys.CommandID) {
 }
 
 func TestDefaultKeymap(t *testing.T) {
-	m, problems := load(t, "")
-	if len(problems) != 0 {
-		t.Fatal(problems)
-	}
+	m := load(t)
 	command(t, press(t, m, keys.List, keys.Normal, "<leader>oh"), "open.home")
 	for _, test := range []struct {
 		ctx  keys.Context
@@ -59,8 +56,8 @@ func TestDefaultKeymap(t *testing.T) {
 		seq  string
 	}{
 		{keys.List, keys.Normal, "gg"}, {keys.Reader, keys.Visual, "<Esc>"},
-		{keys.Editor, keys.Normal, "f"}, {keys.Editor, keys.Normal, "%"},
-		{keys.Composer, keys.Normal, "."}, {keys.Composer, keys.Insert, "<C-w>"},
+		{keys.Editor, keys.Normal, "0"}, {keys.Editor, keys.Visual, "w"},
+		{keys.Composer, keys.Normal, "x"}, {keys.Composer, keys.Insert, "<C-w>"},
 	} {
 		if got := press(t, m, test.ctx, test.mode, test.seq); got.Kind != keys.Builtin || !slices.Equal(got.Keys, seq(t, test.seq)) {
 			t.Errorf("%v: got %+v, want keys handed to builtin handler", test, got)
@@ -73,7 +70,7 @@ func TestDefaultKeymap(t *testing.T) {
 			if typed == "<label>" {
 				typed = "a"
 			}
-			// The settings binding is the operator, not a complete yank.
+			// The design binding is the operator, not a complete yank.
 			if b.Context == keys.Conversation && b.Mode == keys.Normal && entry.ID == "yank" {
 				typed += "y"
 			}
@@ -104,7 +101,7 @@ func TestKeyNotation(t *testing.T) {
 }
 
 func TestFK1CountsAndStarted(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	var r keys.Resolver
 	step := func(k keys.Key) keys.Result { return r.Press(m, keys.List, keys.Normal, k, false, epoch) }
 	for i, k := range seq(t, "20]") {
@@ -126,7 +123,7 @@ func TestFK1CountsAndStarted(t *testing.T) {
 	if got := press(t, m, keys.List, keys.Normal, "4<leader>oh"); got.Run.Command != "open.home" || got.Run.Count != 0 {
 		t.Fatal(got)
 	}
-	if got := press(t, m, keys.Reader, keys.Normal, "0"); got.Kind != keys.Builtin || !got.Started || got.Count != 0 {
+	if got := press(t, m, keys.Editor, keys.Normal, "0"); got.Kind != keys.Builtin || !got.Started || got.Count != 0 {
 		t.Fatal(got)
 	}
 	if got := press(t, m, keys.Reader, keys.Normal, "999999999999999999999j"); got.Kind != keys.Builtin || got.Count != ^uint32(0) {
@@ -147,7 +144,7 @@ func TestFK1CountsAndStarted(t *testing.T) {
 }
 
 func TestUnboundAndCancelledPrefix(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	var r keys.Resolver
 	step := func(k keys.Key) keys.Result { return r.Press(m, keys.List, keys.Normal, k, false, epoch) }
 	for _, k := range seq(t, "2g") {
@@ -170,7 +167,7 @@ func TestUnboundAndCancelledPrefix(t *testing.T) {
 }
 
 func TestFK7SendAndRepeat(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	for _, s := range []struct {
 		ctx keys.Context
 		id  keys.CommandID
@@ -194,7 +191,7 @@ func TestFK7SendAndRepeat(t *testing.T) {
 }
 
 func TestFK8RunControlOnlyInConversation(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	for s, id := range map[string]keys.CommandID{"<leader>cx": "conv.stop", "<leader>cc": "conv.continue"} {
 		command(t, press(t, m, keys.Conversation, keys.Normal, s), id)
 		for _, ctx := range []keys.Context{keys.List, keys.Sidebar, keys.Decision} {
@@ -206,7 +203,7 @@ func TestFK8RunControlOnlyInConversation(t *testing.T) {
 }
 
 func TestFA8AnswerAuthority(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	for s, id := range map[string]keys.CommandID{"<leader>ad": "auth.answer", "<leader>ar": "auth.again"} {
 		if got := press(t, m, keys.Decision, keys.Normal, "2"+s); got.Kind != keys.Command || got.Run.Command != id || got.Run.Count != 0 {
 			t.Fatal(got)
@@ -243,7 +240,7 @@ func TestFA8AnswerAuthority(t *testing.T) {
 }
 
 func TestInheritedShadowing(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	command(t, press(t, m, keys.List, keys.Normal, "x"), "row.hide")
 	command(t, press(t, m, keys.Sidebar, keys.Normal, "x"), "view.close")
 	command(t, press(t, m, keys.Metrics, keys.Normal, "x"), "metrics.unpin")
@@ -255,7 +252,7 @@ func TestInheritedShadowing(t *testing.T) {
 }
 
 func TestFK13FloatsAreRoots(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	for _, tc := range []struct {
 		ctx  keys.Context
 		mode keys.Mode
@@ -283,7 +280,7 @@ func TestFK13FloatsAreRoots(t *testing.T) {
 }
 
 func TestWhichKeyTimeoutAndScope(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	var r keys.Resolver
 	step := func(k keys.Key, ms int) {
 		r.Press(m, keys.List, keys.Normal, k, false, epoch.Add(time.Duration(ms)*time.Millisecond))
@@ -336,7 +333,7 @@ func TestWhichKeyTimeoutAndScope(t *testing.T) {
 }
 
 func TestHintLabelsGrowWithoutPrefixCollisions(t *testing.T) {
-	m, _ := load(t, "")
+	m := load(t)
 	for _, tc := range []struct {
 		n, width    int
 		first, last string

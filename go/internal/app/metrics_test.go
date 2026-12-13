@@ -40,7 +40,7 @@ func TestFT1FT4FT5MetricsBucketFacts(t *testing.T) {
 			q := client.Query{Project: "proj", Metric: "work.wait", Range: client.Hour1, OffsetMinutes: 330}
 			c := metricChart{Project: q.Project, Metric: q.Metric, Range: q.Range}
 			s := client.Series{Query: q, Kind: "histogram", Samples: tc.rows, ReceivedAt: metricStamp(63000)}
-			cut := cutMetrics(s, c)
+			cut := rollupMetrics(s).cut(c, s.Kind, s.Unit)
 			if got := cut.readout(58, client.Scalar{}); !strings.Contains(got, tc.want) || strings.Contains(got, "so far") {
 				t.Errorf("previous bucket: %q, want %q", got, tc.want)
 			}
@@ -57,16 +57,18 @@ func TestFT1FT4FT5MetricsBucketFacts(t *testing.T) {
 func TestMetricsKnownBucketsUseTheirOwnWeightsAndExactTotals(t *testing.T) {
 	q := client.Query{Project: "proj", Metric: "t", Range: client.Hour1}
 	c := metricChart{Project: q.Project, Metric: q.Metric, Range: q.Range}
-	cut := cutMetrics(client.Series{Query: q, ReceivedAt: metricStamp(123000), Kind: "histogram", Samples: []client.Sample{
+	histogram := client.Series{Query: q, ReceivedAt: metricStamp(123000), Kind: "histogram", Samples: []client.Sample{
 		metricSample(0, 3, "60", "10", "30"), metricSample(10000, 1, "100", "100", "100"),
 		metricSample(60000, 20, "", "1", "400"), metricSample(120000, 1, "20", "20", "20"),
-	}}, c)
+	}}
+	cut := rollupMetrics(histogram).cut(c, histogram.Kind, histogram.Unit)
 	if got := cut.summary([]string{"outcome", "task"}); got != "25 measurements in the last hour, merged over every outcome and task · mean 36 · max 400 · min 1" {
 		t.Fatalf("summary = %q", got)
 	}
-	signed := cutMetrics(client.Series{Query: q, ReceivedAt: metricStamp(3000), Kind: "upDownCounter", Samples: []client.Sample{
+	counter := client.Series{Query: q, ReceivedAt: metricStamp(3000), Kind: "upDownCounter", Samples: []client.Sample{
 		metricSample(0, 1, "9007199254740993.01", "1", "1"), metricSample(0, 1, "-9007199254740993", "-1", "-1"),
-	}}, c)
+	}}
+	signed := rollupMetrics(counter).cut(c, counter.Kind, counter.Unit)
 	if got := signed.summary(nil); got != "net change +0.01 in the last hour" {
 		t.Fatal(got)
 	}
@@ -101,7 +103,7 @@ func TestFT6FT7FT8FT9MetricsPlotsAndCopy(t *testing.T) {
 	model := metricsFixtureModel()
 	c := metricChart{Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1,
 		Filters: map[string]client.Scalar{"phase": {Kind: client.StringScalar, Text: "implement"}}, By: "task"}
-	d := metricDisplay(model, c, 0)
+	d := (&metricsPage{}).drawn(model, c, 0)
 	for _, want := range []string{"last hour", "where phase is implement", "merged over every outcome", "measurements", "mean", "max", "min"} {
 		if !strings.Contains(d.summary, want) {
 			t.Errorf("missing %q in %q", want, d.summary)
@@ -133,7 +135,7 @@ func TestFT2FT3FT12MetricsDisplayUsesExactSlotAndHonestReadStates(t *testing.T) 
 		{"failed refresh", client.Series{Query: q, Kind: "counter", Samples: []client.Sample{metricSample(60000000, 1, "0", "0", "0")}, ReceivedAt: metricStamp(60000000), NoReplyAt: metricStamp(60100000)}, "0 in the last hour · not in the server's schemas now · as of 16:40"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := metricDisplay(client.Model{Metrics: []client.Series{tc.row}}, c, 0)
+			d := (&metricsPage{}).drawn(client.Model{Metrics: []client.Series{tc.row}}, c, 0)
 			if !strings.Contains(d.summary, tc.want) {
 				t.Fatalf("got %q, want %q", d.summary, tc.want)
 			}
@@ -196,9 +198,7 @@ func TestFT13FT18FT19MetricsPinsPersistenceAndOneUndo(t *testing.T) {
 	b := metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}
 	m.open(a, "")
 	m.Run("chart.pin", 0, 1, "")
-	m.Back()
-	m.open(b, "")
-	m.Back()
+	m.remember(b)
 	m = newMetricsPage(s, opts)
 	picker := m.metricPicker(b.Project, false)
 	if len(picker.Rows) == 0 || picker.Rows[0].Group != "Not pinned" || !strings.Contains(picker.Rows[0].Title, string(b.Metric)) {
@@ -206,7 +206,7 @@ func TestFT13FT18FT19MetricsPinsPersistenceAndOneUndo(t *testing.T) {
 	}
 	picker.Rows[0].Choose()
 	m.Run("chart.pin", 0, 1, "")
-	m.Back()
+	m.current.Set(nil)
 	if newMetricsPage(s, opts).saved.Peek().Unpinned != nil {
 		t.Fatal("pin left a Not pinned entry")
 	}
@@ -253,9 +253,10 @@ func TestFT13MetricsDoesNotOverwriteUnreadablePins(t *testing.T) {
 	if !tt.HasText("Pinned charts on this device couldn't be read.") {
 		t.Fatal(tt.Texts())
 	}
-	m.open(metricChart{Project: "a", Metric: "b", Range: client.Days7}, "")
+	c := metricChart{Project: "a", Metric: "b", Range: client.Days7}
+	m.open(c, "")
 	m.Run("chart.pin", 0, 1, "")
-	m.Back()
+	m.remember(c)
 	if got, err := os.ReadFile(paths[0]); err != nil || string(got) != damaged {
 		t.Fatalf("overwrote invalid pins: %s; %v", got, err)
 	}
@@ -273,7 +274,7 @@ func TestFT1FT8FT12FT14MetricsNativeBoardPlotGapsAndCursor(t *testing.T) {
 			m := newMetricsPage(s, metricsOptions{Model: model, Offset: func() int { return 0 }, Variant: func() Variant { return tc.v }, StageKeys: keys.Get})
 			m.open(metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}, "")
 			m.Run("chart.pin", 0, 1, "")
-			m.Back()
+			m.current.Set(nil)
 			tt := ui.NewTester(m.Mount, tc.w, tc.h)
 			defer tt.Close()
 			tt.UseScreenReader()
@@ -351,7 +352,7 @@ func TestFT10FT11MetricsDeclaresOnlyVisibleExactQueriesAndCutsLocally(t *testing
 	for _, c := range []metricChart{{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}, {Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1}, {Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1, By: "task"}} {
 		m.open(c, "")
 		m.Run("chart.pin", 0, 1, "")
-		m.Back()
+		m.current.Set(nil)
 	}
 	visible := ui.NewSignal(true)
 	tt := ui.NewTester(func() { ui.Show(visible, m.Mount) }, 920, 760)

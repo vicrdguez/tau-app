@@ -149,9 +149,11 @@ func (l *writeLoop) reopenAttachmentSession() {
 }
 
 func TestAttachmentSubmissionDurableBeforeFirstUploadAndRefusalRetainsDraft(t *testing.T) {
-	for _, response := range []string{ackAttachment(snapshotID("wrong", "txt")),
-		`{"refused":{"code":"too_large","message":"Upload refused"}}`} {
-		t.Run(response[:10], func(t *testing.T) {
+	for _, tc := range []struct{ name, response, code string }{
+		{"wrong hash", ackAttachment(snapshotID("wrong", "txt")), "attachment_not_sent"},
+		{"server refusal", `{"refused":{"code":"too_large","message":"Upload refused"}}`, "too_large"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			l := liveWrites(t, true, "putAttachment", "getAttachment", "input")
 			l.inbox(emptyInbox)
 			a := snapshot(t, "p", "nested/keep.txt", "original")
@@ -164,9 +166,11 @@ func TestAttachmentSubmissionDurableBeforeFirstUploadAndRefusalRetainsDraft(t *t
 				!bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString([]byte("\x00\xff")))) {
 				t.Fatal("first upload started before the exact selection was durable")
 			}
-			up.reply <- response
+			up.reply <- tc.response
 			l.posted()()
-			writeRow(t, &l.m, id, client.WriteRefused)
+			if got := writeRow(t, &l.m, id, client.WriteRefused).Refusal.Code; got != tc.code {
+				t.Fatalf("upload refusal code = %q, want %q", got, tc.code)
+			}
 			l.noWire()
 			l.reopenAttachmentSession()
 			l.inbox(emptyInbox)
@@ -302,19 +306,19 @@ func TestAttachmentStartPreflightUnknownAndFirstInput(t *testing.T) {
 	}
 }
 
-func TestAttachmentStandaloneUploadMustMatchBytes(t *testing.T) {
-	l := liveWrites(t, false, "putAttachment")
-	l.inbox(emptyInbox)
-	id := sendWrite(t, l.c, client.PutAttachment{Project: "p", MIME: "text/plain", Bytes: "actual"})
-	expectUpload(t, l, "p", "text/plain", "actual").reply <- ackAttachment(snapshotID("other", "txt"))
-	l.posted()()
-	if p := writeRow(t, &l.m, id, client.WriteRefused); p.Attachment != "" {
-		t.Fatal("wrong hash became a receipt")
+func TestAttachmentSubmissionRejectsPartialCapabilities(t *testing.T) {
+	for _, call := range []string{"putAttachment", "getAttachment"} {
+		t.Run(call, func(t *testing.T) {
+			l := liveWrites(t, true, call, "input")
+			l.inbox(emptyInbox)
+			file := snapshot(t, "p", "file.txt", "actual")
+			id, err := l.c.Send(client.InputWrite{Conv: writeConv, Text: "do not send alone", Snapshots: []client.AttachmentSnapshot{file}})
+			if err == nil || id != "" || len(l.m.Outbox) != 0 {
+				t.Fatalf("partial capability allowed a submission: %q, %v, %+v", id, err, l.m.Outbox)
+			}
+			l.noWire()
+		})
 	}
-	if _, err := l.c.Send(client.PutAttachment{Project: "p", MIME: "image/png", Bytes: "not a PNG"}); err == nil {
-		t.Fatal("invalid PNG was queued for upload")
-	}
-	l.noWire()
 }
 
 func TestAttachmentCreateWithoutDurableFirstInputDoesNotLoseCapture(t *testing.T) {

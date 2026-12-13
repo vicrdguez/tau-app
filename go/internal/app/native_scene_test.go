@@ -345,7 +345,7 @@ func (s *nativeScene) palette() {
 	s.keys(" ;")
 	s.tt.Advance(80 * time.Millisecond)
 	s.float("Commands")
-	s.texts("Filter commands", ":commands", "COMMAND")
+	s.texts("Filter commands", ":commands", "COMMAND", "yank to clipboard", "not in this view")
 	if !s.tt.Focused("Filter commands") {
 		s.t.Error("command palette query did not take the keys")
 	}

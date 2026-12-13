@@ -78,12 +78,6 @@ func (d *ConversationDrafts) forRef(ref client.ConvRef) *ui.Signal[ConversationD
 	return c
 }
 
-func (d *ConversationDrafts) Get(ref client.ConvRef) ConversationDraft {
-	value := d.forRef(ref).Get()
-	value.Attachments = slices.Clone(value.Attachments)
-	return value
-}
-
 // SetAttachments updates the referencing input without disturbing native text,
 // caret, history or IME. Returns a save error without replacing the old list.
 func (d *ConversationDrafts) SetAttachments(ref client.ConvRef, refs []client.SnapshotRef) error {
@@ -157,9 +151,6 @@ func (v *conversationView) newComposer(d ConversationDraft) *ModalField {
 	f.state.Whitespace = editor.WhitespaceNone
 	f.state.NoScrollbars = true
 	f.state.CursorShape = editor.CursorNone
-	f.opts.OnSearch = func(direction edit.Direction) {
-		v.promptSearch("Search draft", func(query string) { f.SubmitSearch(query); f.Focus() })
-	}
 	return f
 }
 

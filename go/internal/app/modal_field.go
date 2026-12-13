@@ -23,7 +23,7 @@ type FieldSnapshot struct {
 }
 
 // ModalFieldOptions configures a composer, start, note, option or connect field.
-// The host owns command eligibility, picker/search UI, commits and focus moves.
+// The host owns command eligibility, picker UI, commits and focus moves.
 // OnCommand sees resolved screen and global bindings, including Normal Esc
 // (float.close). A single-line field's Enter calls OnCommit instead.
 type ModalFieldOptions struct {
@@ -36,7 +36,6 @@ type ModalFieldOptions struct {
 	OnCommand          func(keys.Run)
 	OnCommit           func(FieldSnapshot)
 	OnFocusMove        func(backward bool)
-	OnSearch           func(edit.Direction)
 	// OnPaste may take a non-text representation and leave text to the editor.
 	OnPaste func(ui.Clipboard) bool
 }
@@ -50,7 +49,6 @@ type ModalField struct {
 	grammar  *edit.Grammar
 	snapshot *ui.Signal[FieldSnapshot]
 	resolver keys.Resolver
-	search   bool
 
 	mount *editorMount
 	stop  func() // closes the current native Insert transaction
@@ -59,7 +57,7 @@ type ModalField struct {
 }
 
 var defaultEditorKeys = sync.OnceValue(func() *keys.Map {
-	m, _, err := keys.Load(design.Keymap, nil)
+	m, err := keys.Load(design.Keymap)
 	if err != nil {
 		panic(err)
 	}
@@ -119,7 +117,6 @@ func (f *ModalField) Focus() {
 func (f *ModalField) BeginInsert() {
 	f.observeNative()
 	f.resolver.Reset()
-	f.search = false
 	s := f.snapshot.Peek()
 	f.apply(f.grammar.BeginInsert(s.Text, s.Selection))
 }
@@ -132,19 +129,7 @@ func (f *ModalField) Cancel() {
 		m.cancelOnCommit = true
 		return
 	}
-	f.leave(false)
-}
-
-// SubmitSearch applies the query from the host's search UI. Cancel dismisses
-// that outstanding search; blur alone doesn't, since the UI can take focus.
-func (f *ModalField) SubmitSearch(query string) {
-	if !f.search {
-		return
-	}
-	f.search = false
-	f.observeNative()
-	s := f.snapshot.Peek()
-	f.apply(f.grammar.SubmitSearch(s.Text, s.Selection, query))
+	f.leave()
 }
 
 func (f *ModalField) route(key keys.Key, repeat bool) bool {
@@ -156,7 +141,7 @@ func (f *ModalField) route(key keys.Key, repeat bool) bool {
 		mode = keys.Visual
 	}
 	// The pure grammar owns operator arguments, including those that happen
-	// to spell a host binding. The resolver owns host prefixes and overrides.
+	// to spell a host binding. The resolver owns host prefixes.
 	if f.grammar.Pending() {
 		return f.step(key, repeat)
 	}
@@ -173,7 +158,6 @@ func (f *ModalField) route(key keys.Key, repeat bool) bool {
 	case keys.Command:
 		switch r.Run.Command {
 		case "editor.newline", "field.commit", "connect.submit":
-			// Apply the design key, not the override that selected it.
 			if r.Run.Command != "editor.newline" {
 				f.commit(repeat)
 				return true
@@ -230,13 +214,6 @@ func (f *ModalField) step(key keys.Key, repeat bool) bool {
 	case edit.Native:
 		f.state.Run(nativeEditing[p.Native])
 		f.observeNative()
-	case edit.PromptSearch:
-		if f.opts.OnSearch != nil {
-			f.search = true
-			f.opts.OnSearch(p.Direction)
-		} else {
-			f.grammar.Step(s.Text, s.Selection, "<Esc>")
-		}
 	case edit.Commit:
 		f.commit(repeat)
 	case edit.FocusNext, edit.FocusPrevious:

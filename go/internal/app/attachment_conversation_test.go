@@ -32,7 +32,7 @@ func TestAttachmentRestoreInputRestoresBytesToPinnedConversation(t *testing.T) {
 		if err := d.RestoreInput(in); err != nil {
 			t.Fatal(err)
 		}
-		restored := LoadConversationDrafts(server).Get(ref)
+		restored := LoadConversationDrafts(server).forRef(ref).Peek()
 		if len(restored.Attachments) != 1 || restored.Attachments[0] != f.Ref() || restored.Text != in.Text {
 			t.Fatal("restore lost the prompt or immutable reference")
 		}
@@ -41,7 +41,7 @@ func TestAttachmentRestoreInputRestoresBytesToPinnedConversation(t *testing.T) {
 			t.Fatal("restore failed to persist exact bytes with the pinned conversation")
 		}
 		in.Text = "different attempt"
-		if d.RestoreInput(in) == nil || d.Get(ref).Text != restored.Text {
+		if d.RestoreInput(in) == nil || d.forRef(ref).Peek().Text != restored.Text {
 			t.Fatal("restore replaced an existing draft")
 		}
 	}, 700, 620).Close()

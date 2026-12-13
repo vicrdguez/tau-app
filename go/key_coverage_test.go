@@ -29,7 +29,7 @@ func TestKeymapDeclarationsReachResolver(t *testing.T) {
 	if _, err := toml.Decode(string(design.Keymap), &source); err != nil {
 		t.Fatal(err)
 	}
-	m, _, err := keys.Load(design.Keymap, nil)
+	m, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestKeymapDeclarationsReachResolver(t *testing.T) {
 						break
 					}
 				}
-				for _, object := range []string{"y", "ip", "ap", "im", "am", "iw", "aw", "is", "as"} {
+				for _, object := range []string{"y", "ip", "ap", "im", "am"} {
 					check(b.Ctx, b.Mode, decl.ID, b.Seq+object)
 				}
 				continue
@@ -89,6 +89,7 @@ func TestKeymapDeclarationsReachResolver(t *testing.T) {
 				check(keys.Reader, keys.Visual, "", seq)
 			case "list_motions":
 				check(keys.List, keys.Normal, "", seq)
+				check(keys.Project, keys.Normal, "", seq)
 			case "editor_normal":
 				check(keys.Editor, keys.Normal, "", seq)
 				check(keys.Editor, keys.Visual, "", seq)

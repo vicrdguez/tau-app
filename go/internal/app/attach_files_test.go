@@ -23,7 +23,7 @@ func TestAttachFilesReview(t *testing.T) {
 	var submitted [][]attachCandidate
 	cancels := 0
 	window := ui.NewTester(func() {
-		attachFilesBody(rows, func(rows []attachCandidate) { submitted = append(submitted, rows) }, func() { cancels++ })
+		mountAttachFilesBody(rows, func(rows []attachCandidate) { submitted = append(submitted, rows) }, func() { cancels++ }, func() bool { return false }, true)
 	}, 560, 440)
 	defer window.Close()
 
@@ -101,7 +101,7 @@ func TestAttachFilesFS4ReviewEscapesNames(t *testing.T) {
 
 	var selected []attachCandidate
 	window := ui.NewTester(func() {
-		attachFilesBody(rows, func(rows []attachCandidate) { selected = rows }, func() {})
+		mountAttachFilesBody(rows, func(rows []attachCandidate) { selected = rows }, func() {}, func() bool { return false }, true)
 	}, 560, 440)
 	defer window.Close()
 
@@ -136,7 +136,7 @@ func TestAttachFilesCancel(t *testing.T) {
 	for _, keyboard := range []bool{false, true} {
 		submits, cancels := 0, 0
 		window := ui.NewTester(func() {
-			attachFilesBody(rows, func([]attachCandidate) { submits++ }, func() { cancels++ })
+			mountAttachFilesBody(rows, func([]attachCandidate) { submits++ }, func() { cancels++ }, func() bool { return false }, true)
 		}, 560, 440)
 		defer window.Close()
 		wantAttachText(t, window, "Selected 1 of 1 files · 5 B")
@@ -176,7 +176,7 @@ func TestAttachFilesReviewLimits(t *testing.T) {
 			}
 			submits := 0
 			window := ui.NewTester(func() {
-				attachFilesBody(rows, func([]attachCandidate) { submits++ }, func() {})
+				mountAttachFilesBody(rows, func([]attachCandidate) { submits++ }, func() {}, func() bool { return false }, true)
 			}, 560, 440)
 			defer window.Close()
 			if tc.fileCount > 128 {

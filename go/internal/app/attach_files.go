@@ -10,13 +10,8 @@ import (
 	"tau/go/internal/content"
 )
 
-// attachFilesBody fills a bounded zone supplied by the shell. Mount it once per
-// review. Submit hands off just the selected candidates, in listing order; the
-// shell owns cancellation, the capture job and its result. This view does no IO.
-func attachFilesBody(rows []attachCandidate, submit func([]attachCandidate), cancel func()) {
-	mountAttachFilesBody(rows, submit, cancel, func() bool { return false }, true)
-}
-
+// mountAttachFilesBody hands off the selected candidates in listing order.
+// The shell owns cancellation, the capture job and its result.
 func mountAttachFilesBody(rows []attachCandidate, submit func([]attachCandidate), cancel func(), locked func() bool, autofocus bool) {
 	keys := make([]string, 0, len(rows))
 	sizes := make(map[string]int64, len(rows))

@@ -8,11 +8,10 @@ import (
 func (g *Grammar) run(s document, cur int, c command) Plan {
 	p := g.resolve(s, cur, c)
 	if p.Mode == Insert {
-		g.enter(s, &p, c)
+		g.enter(&p)
 	} else {
 		g.mode = p.Mode
 		if p.Edit != nil {
-			g.last = recipe{command: c}
 			p.Group = OneGroup
 		}
 	}
@@ -22,7 +21,7 @@ func (g *Grammar) run(s document, cur int, c command) Plan {
 func (g *Grammar) resolve(s document, cur int, c command) Plan {
 	g.vertical = false
 	n := max(1, c.count)
-	visual := c.target.key == "visual"
+	visual := c.target == "visual"
 	switch c.key {
 	case "d", "c", "y", "x", "D", "C":
 		op := c.key
@@ -37,7 +36,7 @@ func (g *Grammar) resolve(s document, cur int, c command) Plan {
 			if visual {
 				r, _, _ = g.rangeFor(s, cur, c)
 				last := r.end
-				if c.target.visual.kind == Visual && last > r.start {
+				if g.mode == Visual && last > r.start {
 					last = s.prev(last)
 				}
 				r, kind = span{s.start(r.start), s.end(last)}, linewise
@@ -106,7 +105,7 @@ func (g *Grammar) resolve(s document, cur int, c command) Plan {
 			r, _, _ := g.rangeFor(s, cur, c)
 			cur = r.start
 			last = r.end
-			if c.target.visual.kind == Visual && last > cur {
+			if g.mode == Visual && last > cur {
 				last = s.prev(last)
 			}
 		}
@@ -127,13 +126,6 @@ func replacement(s document, m Mode, r span, with string, at int) Plan {
 		p.Selection = caret(s.clamp(at))
 	}
 	return p
-}
-
-func changedText(s document, p Plan) document {
-	if p.Edit == nil {
-		return s
-	}
-	return s.replace(span{p.Edit.Start, p.Edit.End}, p.Edit.Text)
 }
 
 func (g *Grammar) operate(s document, cur int, op string, r span, lines bool) Plan {
@@ -165,12 +157,12 @@ func (g *Grammar) operate(s document, cur int, op string, r span, lines bool) Pl
 }
 
 func (g *Grammar) put(s document, cur int, c command, n int) Plan {
-	reg := c.put
+	reg := g.reg
 	if reg.text == "" {
 		return g.stationary(s, cur)
 	}
 	after := c.key == "p"
-	if c.target.key == "visual" {
+	if c.target == "visual" {
 		r, kind, _ := g.rangeFor(s, cur, c)
 		g.reg = register{text: strings.Clone(string(s[r.start:r.end])), line: kind == linewise}
 		if kind == linewise {
@@ -243,38 +235,4 @@ func join(s document, cur, last int) Plan {
 		i = lineEnd + 1
 	}
 	return replacement(s, Normal, span{start, end}, b.String(), at)
-}
-
-func (g *Grammar) repeat(s document, cur, count int) Plan {
-	r := g.last
-	if r.command.key == "" {
-		return plan(Normal, caret(cur))
-	}
-	if count != 0 {
-		r.command.count = count
-	}
-	p := g.resolve(s, cur, r.command)
-	if p.Mode == Insert {
-		base := changedText(s, p)
-		after, at := r.apply(base, p.Selection.Head)
-		// Keep the semantic replacement range when the native changes are
-		// inside it. Otherwise fold the combined change into one splice.
-		if p.Edit != nil && len(r.splices) == 1 && r.splices[0].at == 0 && r.splices[0].remove == 0 && (r.command.key == "c" || r.command.key == "C") {
-			p = replacement(s, Normal, span{p.Edit.Start, p.Edit.End}, r.splices[0].text, leaveCaret(after, at))
-		} else {
-			p = netPlan(s, after, Normal, leaveCaret(after, at), min(cur, p.Selection.Head))
-		}
-	}
-	if p.Edit != nil {
-		p.Group = OneGroup
-	}
-	return p
-}
-
-func netPlan(before, after document, m Mode, at, hint int) Plan {
-	p := plan(m, caret(at))
-	if r, with, ok := difference(before, after, hint); ok {
-		p.Edit = &Edit{r.start, r.end, with}
-	}
-	return p
 }

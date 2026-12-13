@@ -10,7 +10,7 @@ import (
 )
 
 // ChipOptions selects a region, an optional shorter action label and, for a
-// command with several meanings, the design key (not the overridden key).
+// command with several meanings, the specific key to show.
 // By default a chip belongs to the stage and uses the first active binding.
 type ChipOptions struct {
 	Region Region
@@ -53,7 +53,7 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 		return a.region(o.Region)
 	})
 	resolve := func(drawn bool) (*regionState, Run, chipState) {
-		catalog := a.catalog.Get()
+		catalog := a.catalog
 		e := catalog.entries[id]
 		c := chipState{label: e.Desc}
 		if o.Label != "" {

@@ -80,12 +80,6 @@ func InstallMetrics(o *ShellOptions, server local.Server, c *client.Client, opt 
 	return s
 }
 
-// SetProjectFilter serves the Project work row's FilterPlace callback.
-// The Project screen does the navigation and records the jump.
-func (s *MetricsScreen) SetProjectFilter(a *App, id client.ProjectID) {
-	s.opt.Places.SetPlaceFilter(a, RouteMetrics, PlaceFilter{Project: id})
-}
-
 func metricsRoute(k RouteKind) bool { return k == RouteMetrics || k == RouteChart }
 
 func metricPinTarget(id string) Target { return Target{Place: RouteMetrics, Pin: metricChartKey(id)} }
@@ -180,7 +174,6 @@ func (s *MetricsScreen) mount(a *App, route Route) {
 			return
 		}
 		view = newMetricView(c, string(owner.target.Peek().Pin))
-		view.reader = newChartReader(a, view)
 		ui.Watch(owner.target.Get, func(t, _ Target) { view.from.Set(string(t.Pin)) })
 		ui.OnCleanup(func() {
 			if next := a.page.Peek(); next != owner && next.route.Kind != RouteChart {
@@ -316,7 +309,7 @@ func (s *MetricsScreen) pinned(a *App, id string) {
 	s.returnPin(a, t.Pin)
 }
 
-// Chart's uncounted Back returns to its board, even after reader jumps
+// Chart's uncounted Back returns to its board, even after hint jumps
 // within the chart. Keep the live chart in the shared Forward history.
 func (s *MetricsScreen) backToBoard(a *App, pin metricChartKey) {
 	j := &a.jumps
@@ -417,9 +410,6 @@ func (s *MetricsScreen) chartBuiltin(a *App, r Run) bool {
 		r.Command = r.Target.Fact.command()
 		a.dispatch(a.page.Peek(), r)
 		return true
-	}
-	if v := s.page.view(); v != nil && v.reader != nil {
-		return v.reader.run(r)
 	}
 	return false
 }

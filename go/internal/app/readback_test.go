@@ -136,9 +136,9 @@ func newAuthorityHarness(t *testing.T, initial Route, width float32, prior *auth
 		h.server, h.calls, h.inbox = prior.server, prior.calls, prior.inbox
 		h.pngBytes, h.pngRef = prior.pngBytes, prior.pngRef
 	}
-	k, problems, err := keys.Load(design.Keymap, nil)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("keymap: %v %v", problems, err)
+	k, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("keymap: %v", err)
 	}
 	h.drafts = []client.Note{
 		{Decision: authorityRef, Text: "Keep the field names.", Scope: client.PassageNote, Start: 2, End: 8},

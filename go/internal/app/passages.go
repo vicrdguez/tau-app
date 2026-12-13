@@ -144,11 +144,6 @@ func (s *MarkdownSurface) Blocks() []MarkdownBlock {
 	return s.document()
 }
 
-type MarkdownPoint struct {
-	BlockStart int
-	Rune       int // index in the reader's logical text, not source bytes
-}
-
 type MarkdownSelection struct {
 	MarkdownRange
 	Whole bool

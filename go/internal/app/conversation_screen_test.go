@@ -42,7 +42,7 @@ func mountConversationFixture(t *testing.T, fixture []byte, scenario client.Demo
 	if err != nil {
 		t.Fatal(err)
 	}
-	keymap, _, err := keys.Load(design.Keymap, nil)
+	keymap, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestFM11ConversationDraftIMEAndEnter(t *testing.T) {
 	if m.app.page.Peek().scope.Peek().ctx != keys.Conversation {
 		t.Fatal("normal Escape did not return to reader")
 	}
-	if got := m.drafts.Get(convFixtureIdle).Text; got != "draft\n日本語" {
+	if got := m.drafts.forRef(convFixtureIdle).Peek().Text; got != "draft\n日本語" {
 		t.Fatalf("draft = %q", got)
 	}
 	attachment := client.SnapshotRef{ID: "draft-snapshot", Name: "log.txt"}
@@ -135,11 +135,11 @@ func TestFM11ConversationDraftIMEAndEnter(t *testing.T) {
 	m.app.Show(Route{Kind: RouteHome})
 	m.Frame()
 	m.open(convFixtureIdle)
-	d := LoadConversationDrafts(m.server).Get(convFixtureIdle)
+	d := LoadConversationDrafts(m.server).forRef(convFixtureIdle).Peek()
 	if d.Text != "draft\n日本語" || !slices.Equal(d.Attachments, []client.SnapshotRef{attachment}) {
 		t.Fatalf("reloaded draft = %+v", d)
 	}
-	if got := m.drafts.Get(convFixtureFailed).Text; got != "different draft" {
+	if got := m.drafts.forRef(convFixtureFailed).Peek().Text; got != "different draft" {
 		t.Fatalf("other draft = %q", got)
 	}
 	if c := conversationIn(m.store.Peek().Open, convFixtureFailed); c.StreamLive {
@@ -154,7 +154,7 @@ func TestConversationRealSendAndFollowup(t *testing.T) {
 	m.Type("keep the steer independent")
 	m.Key(ui.Cmd, ui.KeyEnter)
 	conversationTexts(t, m.Tester, "keep the steer independent")
-	if m.drafts.Get(convFixtureRunning).Text != "" {
+	if m.drafts.forRef(convFixtureRunning).Peek().Text != "" {
 		t.Fatal("accepted steer did not clear the draft")
 	}
 	m.Key(0, ui.KeyI)
@@ -642,7 +642,7 @@ func TestConversationRemovedCharacterKeysAreInert(t *testing.T) {
 	editorTypeKey(m.Tester, 0, ui.KeyD, "d", false)
 	editorTypeKey(m.Tester, 0, ui.KeyW, "w", false)
 	m.Key(0, ui.KeyEscape)
-	if got := m.drafts.Get(convFixtureIdle).Text; got != "beta" {
+	if got := m.drafts.forRef(convFixtureIdle).Peek().Text; got != "beta" {
 		t.Errorf("Composer's 0dw produced draft %q, want beta", got)
 	}
 }
@@ -659,8 +659,6 @@ func TestConversationBlockYankObjects(t *testing.T) {
 		want           string
 	}{
 		{ui.KeyY, 0, first}, {ui.KeyI, ui.KeyP, first}, {ui.KeyA, ui.KeyP, first + "\n\n"},
-		{ui.KeyI, ui.KeyW, "日本語"}, {ui.KeyA, ui.KeyW, "日本語 "},
-		{ui.KeyI, ui.KeyS, "日本語 is *first*."}, {ui.KeyA, ui.KeyS, "日本語 is *first*. "},
 		{ui.KeyI, ui.KeyM, message}, {ui.KeyA, ui.KeyM, message + "\n\n"},
 	} {
 		m.SetClipboard("untouched")
@@ -675,13 +673,6 @@ func TestConversationBlockYankObjects(t *testing.T) {
 		if got := m.Clipboard(); got != step.want || m.app.Target(StageRegion).Stop != stop {
 			t.Errorf("object %v/%v copied %q, want %q without moving the stop", step.prefix, step.object, got, step.want)
 		}
-	}
-	m.Key(0, ui.KeyDown)
-	m.Key(0, ui.KeyY)
-	m.Key(0, ui.KeyA)
-	m.Key(0, ui.KeyS)
-	if got := m.Clipboard(); got != `Second says "done!"  ` {
-		t.Errorf("sentence did not include its closer and trailing spaces: %q", got)
 	}
 	m.Key(0, ui.KeyY)
 	m.Key(0, ui.KeyEscape)

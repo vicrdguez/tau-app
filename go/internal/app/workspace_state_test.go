@@ -34,9 +34,9 @@ func workspaceServer(t *testing.T, snapshot string) local.Server {
 
 func workspaceTest(t *testing.T, width float32, server local.Server, initial Route, store *ui.Store[client.Model], opts WorkspaceOptions, wire func(*App, PairedSession) *client.Client, configure ...func(*ShellOptions)) (*ui.Tester, *App, *WorkspaceState) {
 	t.Helper()
-	keymap, problems, err := keys.Load(design.Keymap, nil)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("keymap: %v %v", err, problems)
+	keymap, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("keymap: %v", err)
 	}
 	var a *App
 	var w *WorkspaceState

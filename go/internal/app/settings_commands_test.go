@@ -14,10 +14,12 @@ import (
 	"tau/go/internal/local"
 )
 
-const (
-	movedHome   = "\n[keys.\"open.home\"]\n\"<leader>oh\" = \"<leader>oy\" # my home key\n"
-	refusedHelp = "\n[keys.\"help.keys\"]\n\"<leader>hk\" = \"<Space>ax\" # refused\n"
-)
+const legacyKeys = `
+[keys."open.home"]
+"<leader>oh" = "<leader>oy" # my home key
+[keys."help.keys"]
+"<leader>hk" = "<Space>ax" # local-private-key
+`
 
 func diskCommandProfile(t *testing.T) (local.Profile, string) {
 	t.Helper()
@@ -77,63 +79,41 @@ func assertSettingsText(t *testing.T, tt *ui.Tester, want string) {
 	}
 }
 
-func TestSettingsLaunchKeepsValidMoveBesideRefusal(t *testing.T) {
-	for _, tc := range []struct{ name, refused string }{{"clean control", ""}, {"refused line", refusedHelp}} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, file := diskCommandProfile(t)
-			writeSettingsSource(t, file, movedHome+tc.refused)
-			tt := settingsRoot(t, p)
-			if tc.refused != "" {
-				colon(tt, "messages")
-				tt.Key(0, ui.KeyEnter)
-				assertSettingsText(t, tt, "line 6: the answer prefix does not take other commands")
-				tt.Key(0, ui.KeyEscape)
-			}
-			workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyH)
-			assertSettingsText(t, tt, "Paired Conversations")
-			workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyY)
-			assertSettingsText(t, tt, "Paired Home")
-			workspaceKeys(tt, ui.KeySpace, ui.KeyA, ui.KeyX)
-			if tt.Focused("Filter keys") {
-				t.Fatal("refused binding opened Keys help")
-			}
-			workspaceKeys(tt, ui.KeySpace, ui.KeyH, ui.KeyK)
-			assertSettingsText(t, tt, "every key in keymap.toml")
-		})
-	}
-}
+func TestSettingsPreferencesIgnoreAndPreserveLegacyKeys(t *testing.T) {
+	p, file := diskCommandProfile(t)
+	const prefs = "# my settings\ntheme = \"ember\" # theme note\nreading_width = 840 # column note\nmotion = false\nunknown = 'leave alone'\n"
+	writeSettingsSource(t, file, prefs+legacyKeys)
 
-func TestSettingsPreferencesSaveBesideRefusal(t *testing.T) {
-	for _, tc := range []struct{ name, refused string }{{"clean control", ""}, {"refused line", refusedHelp}} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, file := diskCommandProfile(t)
-			const prefs = "# my settings\ntheme = \"ember\" # theme note\nreading_width = 840 # column note\nmotion = false\nunknown = 'leave alone'\n"
-			source := prefs + movedHome + tc.refused
-			writeSettingsSource(t, file, source)
-			tt := settingsRoot(t, p)
-			workspaceKeys(tt, ui.KeySpace, ui.KeyH, ui.KeyT)
-			tt.Key(ui.Cmd, ui.KeyComma)
-			tt.Type("theme")
-			assertSettingsText(t, tt, "ember-soft")
-			tt.Key(ui.Cmd, ui.KeyA)
-			tt.Type("reading width")
-			tt.Key(ui.Ctrl, ui.KeyL)
-			assertSettingsText(t, tt, "880 px")
-			want := strings.Replace(strings.Replace(source, `"ember"`, `"ember-soft"`, 1), "840", "880", 1)
-			assertSettingsSource(t, file, want)
-			for _, launch := range []*ui.Tester{tt, settingsRoot(t, p)} {
-				if launch == tt {
-					launch.Key(0, ui.KeyEscape)
-				}
-				workspaceKeys(launch, ui.KeySpace, ui.KeyO, ui.KeyY)
-				assertSettingsText(t, launch, "Paired Home")
-				workspaceKeys(launch, ui.KeySpace, ui.KeyA, ui.KeyX)
-				if launch.Focused("Filter keys") {
-					t.Fatal("preference change enabled a refused binding")
-				}
-			}
-		})
+	checkKeys := func(tt *ui.Tester) {
+		t.Helper()
+		workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyY)
+		assertSettingsText(t, tt, "Paired Conversations")
+		workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyH)
+		assertSettingsText(t, tt, "Paired Home")
+		workspaceKeys(tt, ui.KeySpace, ui.KeyA, ui.KeyX)
+		if tt.Focused("Filter keys") {
+			t.Fatal("old keys opened Keys help")
+		}
+		workspaceKeys(tt, ui.KeySpace, ui.KeyH, ui.KeyK)
+		assertSettingsText(t, tt, "every key in keymap.toml")
+		tt.Key(0, ui.KeyEscape)
 	}
+	checkKeys(settingsRoot(t, p))
+
+	tt := settingsRoot(t, p)
+	workspaceKeys(tt, ui.KeySpace, ui.KeyH, ui.KeyT)
+	tt.Key(ui.Cmd, ui.KeyComma)
+	tt.Type("theme")
+	assertSettingsText(t, tt, "ember-soft")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("reading width")
+	tt.Key(ui.Ctrl, ui.KeyL)
+	assertSettingsText(t, tt, "880 px")
+	want := strings.Replace(strings.Replace(prefs, `"ember"`, `"ember-soft"`, 1), "840", "880", 1)
+	assertSettingsSource(t, file, want+legacyKeys)
+	tt.Key(0, ui.KeyEscape)
+	checkKeys(tt)
+	checkKeys(settingsRoot(t, p))
 }
 
 func TestSettingsApplyForSessionWhenSaveFails(t *testing.T) {
@@ -188,70 +168,31 @@ func TestSettingsApplyForSessionWhenSaveFails(t *testing.T) {
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type("theme")
 			assertSettingsText(t, tt, "ember-soft")
-			if tc.name == "malformed" {
-				tt.Key(ui.Cmd, ui.KeyA)
-				tt.Type(":home")
-				tt.Key(0, ui.KeyEnter)
-				workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyY, ui.KeyEnter)
-				assertSettingsText(t, tt, "␣oy")
-				workspaceKeys(tt, ui.KeyEscape, ui.KeySpace, ui.KeyO, ui.KeyY)
-				assertSettingsText(t, tt, "Paired Home")
-			}
 			assertSettingsSource(t, file, source)
 		})
 	}
 }
 
-func TestSettingsDoesNotSaveChangesThatActivateAnotherRefusedKey(t *testing.T) {
+func TestSettingsCtrlXIsInert(t *testing.T) {
 	p, file := diskCommandProfile(t)
-	source := movedHome + strings.Replace(refusedHelp, "<Space>ax", "<leader>oy", 1)
+	const source = "theme = \"ember\"\n" + legacyKeys
 	writeSettingsSource(t, file, source)
 	tt := settingsRoot(t, p)
 	tt.Key(ui.Cmd, ui.KeyComma)
-	tt.Type(":keys")
-	tt.Key(0, ui.KeyEnter)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyH, ui.KeyY, ui.KeyEnter)
-	assertSettingsText(t, tt, "␣hy")
-	assertSettingsText(t, tt, "not saved, so this lasts until you quit")
+	tt.Type("theme")
+	assertSettingsText(t, tt, "ember")
+	tt.Key(ui.Ctrl, ui.KeyX)
+	if !tt.Focused("Filter settings") || !tt.HasExactText("ember") {
+		t.Fatalf("Ctrl-X left Settings or changed the selected preference: %q", tt.Texts())
+	}
 	assertSettingsSource(t, file, source)
-	workspaceKeys(tt, ui.KeyEscape, ui.KeySpace, ui.KeyO, ui.KeyY)
-	assertSettingsText(t, tt, "Paired Conversations")
-	workspaceKeys(tt, ui.KeySpace, ui.KeyH, ui.KeyY)
-	assertSettingsText(t, tt, "every key in keymap.toml")
-}
-
-func TestSettingsRejectsNewInvalidBatchAndKeepsAuthorityProtected(t *testing.T) {
-	p, file := diskCommandProfile(t)
-	writeSettingsSource(t, file, refusedHelp)
-	tt := settingsRoot(t, p)
-	tt.Key(ui.Cmd, ui.KeyComma)
-	tt.Type(":answer")
 	tt.Key(0, ui.KeyEnter)
-	assertSettingsText(t, tt, "authority keys do not move")
+	assertSettingsText(t, tt, "ember-soft")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(":home")
 	tt.Key(0, ui.KeyEnter)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyA, ui.KeyX, ui.KeyEnter)
-	assertSettingsText(t, tt, "the answer prefix does not take other commands")
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type(":conversations")
-	tt.Key(0, ui.KeyEnter)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyY, ui.KeyEnter)
-	assertSettingsSource(t, file, refusedHelp)
-	tt.Key(0, ui.KeyEscape)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyH, ui.KeySpace, ui.KeyO, ui.KeyY)
-	assertSettingsText(t, tt, "Paired Home")
-	tt.Key(ui.Cmd, ui.KeyComma)
-	tt.Type(":conversations")
-	tt.Key(0, ui.KeyEnter)
-	tt.Key(ui.Ctrl, ui.KeyBracketLeft)
-	tt.Key(0, ui.KeyEnter)
-	assertSettingsText(t, tt, "exit keys do not move")
-	assertSettingsSource(t, file, refusedHelp)
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type(":conversations")
-	tt.Key(0, ui.KeyEnter)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyY, ui.KeyEnter, ui.KeyEscape)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyO, ui.KeyY)
-	assertSettingsText(t, tt, "Paired Conversations")
+	if tt.HasText("New key") || tt.HasExactText("home") || tt.HasText("not saved") || !tt.Focused("Filter settings") {
+		t.Fatalf("Enter on an empty Settings filter was not inert: %q", tt.Texts())
+	}
+	assertSettingsSource(t, file, strings.Replace(source, "\"ember\"", "\"ember-soft\"", 1))
 }

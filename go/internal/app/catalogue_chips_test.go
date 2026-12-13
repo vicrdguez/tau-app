@@ -55,9 +55,9 @@ func TestFK4ProjectDraftSaveHasOneBottomInvitationAndOneGroupInvitation(t *testi
 }
 
 func TestFK3FK4MountedResolveAndChipBudget(t *testing.T) {
-	km, problems, err := keys.Load(design.Keymap, nil)
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("parse production keymap: %v %v", err, problems)
+	km, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatalf("parse production keymap: %v", err)
 	}
 	for _, tc := range []struct {
 		name     string

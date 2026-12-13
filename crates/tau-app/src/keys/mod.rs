@@ -1,5 +1,5 @@
-//! The keymap engine, driven by `design/keymap.toml`: it turns key presses into command ids,
-//! "pending" or "unbound" for the mode and context that have the keys. What a command does is a
+//! The keymap engine, driven by `crates/tau-app/keymap.toml`: it turns key presses into command
+//! ids, "pending" or "unbound" for the mode and context that have the keys. What a command does is a
 //! separate table (`crate::app::commands`), filled by the frame and the screens. A `Keymap` is the
 //! design with the keys this device moved (`rebind`); whoever reads keys is handed one.
 

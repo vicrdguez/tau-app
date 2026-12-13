@@ -7,21 +7,30 @@ import (
 	"tau/go/internal/keys"
 )
 
-func TestConversationKeyScopeDoesNotResolveCharacterMotions(t *testing.T) {
-	m, _ := load(t, "")
-	for _, mode := range []keys.Mode{keys.Normal, keys.Visual} {
-		for _, s := range []string{"h", "l", "w", "b", "e", "0", "$", "*", "#", "(", ")", "zl", "zh"} {
-			if r := press(t, m, keys.Conversation, mode, s); r.Kind != keys.Unbound {
-				t.Errorf("Conversation %s %s resolved to %+v", mode, s, r)
+func TestBlockReaderScopes(t *testing.T) {
+	m := load(t)
+	for _, ctx := range []keys.Context{keys.Conversation, keys.Decision} {
+		for _, mode := range []keys.Mode{keys.Normal, keys.Visual} {
+			for _, s := range []string{"h", "l", "w", "b", "e", "0", "$", "*", "#", "(", ")", "zl", "zh", "<Left>", "<Right>"} {
+				if r := press(t, m, ctx, mode, s); r.Kind != keys.Unbound {
+					t.Errorf("%s/%s %s resolved to %+v", ctx, mode, s, r)
+				}
 			}
-		}
-		for _, s := range []string{"j", "k", "<Up>", "<Down>", "gg", "G", "{", "}", "H", "M", "L", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zz", "zt", "zb", "n", "N", "/", "?", "v", "V"} {
-			if r := press(t, m, keys.Conversation, mode, s); r.Kind != keys.Builtin {
-				t.Errorf("Conversation %s %s lost block builtin: %+v", mode, s, r)
+			for _, s := range []string{"j", "k", "gg", "G", "{", "}", "H", "M", "L", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zz", "zt", "zb", "n", "N", "/", "?", "v", "V"} {
+				if r := press(t, m, ctx, mode, s); r.Kind != keys.Builtin {
+					t.Errorf("%s/%s %s lost block builtin: %+v", ctx, mode, s, r)
+				}
+			}
+			if ctx == keys.Conversation {
+				for _, s := range []string{"<Up>", "<Down>"} {
+					if r := press(t, m, ctx, mode, s); r.Kind != keys.Builtin {
+						t.Errorf("%s/%s %s lost block builtin: %+v", ctx, mode, s, r)
+					}
+				}
 			}
 		}
 	}
-	for _, ctx := range []keys.Context{keys.Composer, keys.Start, keys.Field, keys.Note, keys.Decision} {
+	for _, ctx := range []keys.Context{keys.Composer, keys.Start, keys.Field, keys.Note} {
 		for _, s := range []string{"h", "l", "w", "b", "e", "0", "$"} {
 			if r := press(t, m, ctx, keys.Normal, s); r.Kind != keys.Builtin {
 				t.Errorf("%s %s lost its text builtin: %+v", ctx, s, r)
@@ -34,8 +43,8 @@ func TestConversationKeyScopeDoesNotResolveCharacterMotions(t *testing.T) {
 }
 
 func TestConversationKeyYankPrefixes(t *testing.T) {
-	m, _ := load(t, "")
-	for _, seq := range []string{"yy", "yip", "yap", "yim", "yam", "yiw", "yaw", "yis", "yas"} {
+	m := load(t)
+	for _, seq := range []string{"yy", "yip", "yap", "yim", "yam"} {
 		command(t, press(t, m, keys.Conversation, keys.Normal, seq), "yank")
 	}
 	for _, seq := range []string{"i", "a", "o"} {
@@ -50,8 +59,8 @@ func TestConversationKeyYankPrefixes(t *testing.T) {
 		}
 	}
 	wk := r.WhichKey(start.Add(time.Second))
-	if wk == nil || len(wk.Entries) != 4 {
-		t.Fatalf("yi help = %+v, want exactly the four supported objects", wk)
+	if wk == nil || len(wk.Entries) != 2 {
+		t.Fatalf("yi help = %+v, want exactly the two supported objects", wk)
 	}
 	for _, e := range wk.Entries {
 		if !e.Applies || e.Command != "yank" || e.Desc == "yank text" {

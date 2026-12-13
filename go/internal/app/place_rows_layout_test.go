@@ -43,7 +43,7 @@ func TestPlaceConversationColumns(t *testing.T) {
 				ui.Text(func() string { return fmt.Sprintf("Peek target %d", read().Conversation.ID) })
 			}})
 			store := ui.NewStore(m)
-			tt, a := mountPlaces(t, store, p, RouteConversations, float32(width), "", true)
+			tt, a := mountPlaces(t, store, p, RouteConversations, float32(width), true)
 			t.Cleanup(tt.Close)
 			tt.Advance(500 * time.Millisecond)
 			if width == 1280 {
@@ -122,7 +122,7 @@ func TestHomeWorkColumns(t *testing.T) {
 			}
 			store := ui.NewStore(m)
 			p := NewListPlaces(PlaceOptions{Server: placeServer(t), Now: func() time.Time { return now }})
-			tt, a := mountPlaces(t, store, p, RouteHome, float32(tc.width), "", true)
+			tt, a := mountPlaces(t, store, p, RouteHome, float32(tc.width), true)
 			t.Cleanup(tt.Close)
 			list := convBounds(t, tt, "Home list")
 			_, docked := tt.AccessByRole(ui.RoleGroup, "Peek")
@@ -276,7 +276,7 @@ func TestPlaceMountReactiveDiagnostics(t *testing.T) {
 			if err := s.Write(local.Places, []byte(`{"conversations":{"filter":{"project":"north","state":"failed"}}}`)); err != nil {
 				t.Fatal(err)
 			}
-			tt, _ := mountPlaces(t, ui.NewStore(m), NewListPlaces(PlaceOptions{Server: s}), kind, 720, "", false)
+			tt, _ := mountPlaces(t, ui.NewStore(m), NewListPlaces(PlaceOptions{Server: s}), kind, 720, false)
 			t.Cleanup(tt.Close)
 			tt.Advance(time.Minute)
 			if kind == RouteConversations {

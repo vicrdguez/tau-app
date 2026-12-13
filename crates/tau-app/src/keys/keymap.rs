@@ -1,4 +1,4 @@
-//! `design/keymap.toml` as a table the engine resolves against: contexts and their tree, the
+//! `crates/tau-app/keymap.toml` as a table the engine resolves against: contexts and their tree, the
 //! modes, every command with its bindings, the builtin key sets and the which-key labels. A
 //! `Keymap` is that table with the keys this device moved.
 
@@ -225,7 +225,7 @@ pub struct KeymapError(pub String);
 
 impl std::fmt::Display for KeymapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "design/keymap.toml: {}", self.0)
+        write!(f, "crates/tau-app/keymap.toml: {}", self.0)
     }
 }
 
@@ -307,7 +307,7 @@ impl std::fmt::Debug for Keymap {
 }
 
 static DESIGN: LazyLock<Design> = LazyLock::new(|| {
-    parse(include_str!("../../../../design/keymap.toml")).expect("design/keymap.toml parses")
+    parse(include_str!("../../keymap.toml")).expect("crates/tau-app/keymap.toml parses")
 });
 
 impl Keymap {

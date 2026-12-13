@@ -27,8 +27,7 @@ type decisionNoteEditor struct {
 
 func (p *decisionPage) startNote(sel MarkdownSelection) {
 	if sel.End > sel.Start && !sel.Whole {
-		// Source-mode selection is literal for Copy, but new notes cover
-		// the original top-level Markdown blocks in either mode.
+		// New notes cover the original top-level Markdown blocks.
 		var touched MarkdownRange
 		for _, b := range markdownBlocks(p.basis.sourceText()) {
 			if !b.Range.touches(sel.MarkdownRange) {
@@ -67,7 +66,6 @@ func (p *decisionPage) openNoteEditor(n noteDraft) {
 		Context: keys.Note, Keys: p.a.Keymap(), Variant: p.a.theme.Get(), Label: "Note", Text: n.Text,
 		Selection: edit.Selection{Anchor: len(n.Text), Head: len(n.Text)},
 		OnCommit:  func(FieldSnapshot) { p.finishNote() },
-		OnSearch:  func(d edit.Direction) { p.promptSearch(d < 0, e.field.SubmitSearch) },
 	})
 	if hasPaste := p.opts.NoteImages.HasPaste; hasPaste != nil {
 		e.field.opts.OnPaste = func(clip ui.Clipboard) bool {
@@ -282,8 +280,8 @@ func (p *decisionPage) editNote(discard bool) {
 	if p.basis == nil {
 		return
 	}
-	if reader := p.reader.Peek(); reader.operator == "c" && !discard {
-		reader.operator = "ci"
+	if reader := p.reader.Peek(); reader.annotating && !discard {
+		reader.annotating = false
 		p.reader.Set(reader)
 		return
 	}
@@ -311,11 +309,7 @@ func (p *decisionPage) promptSearch(backward bool, submit func(string)) {
 	if backward {
 		label += " backward"
 	}
-	if p.editing.Peek() != nil {
-		label += " in note"
-	} else {
-		label += " in basis"
-	}
+	label += " in basis"
 	p.a.Pick(PickerOptions{
 		Title: label, Label: label, Placeholder: "type text to find", Noun: "search",
 		Keep: p.a.Target(StageRegion),

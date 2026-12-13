@@ -39,10 +39,10 @@ func (f *ModalField) mountEditor() ui.Element {
 		f.openGroup() // BeginInsert may have been called before first mount
 	}
 	m.root = editor.View(&f.state).ObserveInput(f.capture).OnFocusLeave(func() {
-		f.endInput(m, true)
+		f.endInput(m)
 	})
 	ui.OnCleanup(func() {
-		f.endInput(m, false)
+		f.endInput(m)
 		if f.mount == m {
 			f.mount = nil
 		}
@@ -59,7 +59,7 @@ func (f *ModalField) mountEditor() ui.Element {
 	return m.root
 }
 
-func (f *ModalField) endInput(m *editorMount, preserveSearch bool) {
+func (f *ModalField) endInput(m *editorMount) {
 	if f.mount != m {
 		return
 	}
@@ -67,17 +67,13 @@ func (f *ModalField) endInput(m *editorMount, preserveSearch bool) {
 	// that draft, closes the transaction and invalidates any queued input.
 	m.composition, m.cancelOnCommit, m.textUnseen = compositionNone, false, false
 	m.key = editor.InputEvent{}
-	f.leave(preserveSearch)
+	f.leave()
 }
 
-func (f *ModalField) leave(preserveSearch bool) {
+func (f *ModalField) leave() {
 	f.clearJK()
 	f.observeNative()
 	f.resolver.Reset()
-	if preserveSearch && f.search {
-		return
-	}
-	f.search = false
 	for f.grammar.Pending() || f.grammar.Mode() != edit.Normal {
 		f.step("<Esc>", false)
 	}
@@ -93,7 +89,6 @@ func (f *ModalField) observeNative() {
 	if f.mount != nil && f.mount.composition != compositionNone {
 		return
 	}
-	before := f.snapshot.Peek()
 	after := f.read()
 	if f.lines == edit.SingleLine {
 		var breaks []editor.Edit
@@ -111,7 +106,6 @@ func (f *ModalField) observeNative() {
 	if m := f.mount; m != nil && f.unjk != nil && after.Selection != (edit.Selection{Anchor: m.jEnd, Head: m.jEnd}) {
 		f.clearJK()
 	}
-	f.grammar.ObserveNative(before.Text, before.Selection, after.Text, after.Selection)
 	f.snapshot.Set(after)
 }
 
@@ -143,7 +137,7 @@ func (f *ModalField) apply(p edit.Plan) {
 		}
 		f.state.Refresh()
 	}
-	f.snapshot.Set(f.read()) // the grammar already recorded this edit
+	f.snapshot.Set(f.read())
 }
 
 func (f *ModalField) openGroup() {
@@ -174,9 +168,8 @@ func (f *ModalField) closeGroup() {
 }
 
 func (f *ModalField) history(cmd editor.Command, count int) {
-	// Close before undoing. Undo is not another splice of the dot recipe,
-	// and subsequent Insert cannot append to this native transaction.
-	f.leave(false)
+	// Close the native transaction before undoing.
+	f.leave()
 	s := f.read()
 	// Native transactions can retain both halves of a cancelled composition
 	// or jk. Undo and redo count draft changes, not those empty steps.
@@ -247,7 +240,7 @@ func (f *ModalField) sampleLater(m *editorMount) {
 		f.clearUnseenText(m)
 		if m.cancelOnCommit {
 			m.cancelOnCommit = false
-			f.leave(false)
+			f.leave()
 		}
 	})
 }
@@ -312,7 +305,7 @@ func (f *ModalField) input(ev editor.InputEvent) bool {
 		f.clearJK()
 		f.resolver.Reset()
 		if f.grammar.Mode() != edit.Insert {
-			f.leave(false)
+			f.leave()
 		}
 	}
 	return false
@@ -338,7 +331,7 @@ func (f *ModalField) insertText(s string, key editor.InputEvent) bool {
 		at := m.jEnd - 1
 		f.state.Buffer.Edit(editor.Edit{Start: at, End: m.jEnd})
 		f.state.Select(at, at)
-		f.observeNative() // net out j in the same native undo group and dot recipe
+		f.observeNative() // remove j in the same native undo group
 		f.step("jk", false)
 		return true
 	}
@@ -377,7 +370,7 @@ func (f *ModalField) paste() {
 	if f.grammar.Mode() == edit.Insert {
 		paste()
 	} else {
-		f.leave(false)
+		f.leave()
 		f.state.Buffer.Transact(paste)
 	}
 }

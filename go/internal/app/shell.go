@@ -95,7 +95,7 @@ type App struct {
 	panel  *ui.Signal[panelContent] // persists while floatStage animates out
 	which  *ui.Signal[bool]
 
-	catalog  *ui.Signal[*keyCatalog]
+	catalog  *keyCatalog
 	global   map[keys.CommandID]Handler
 	resolver keys.Resolver
 	pin      Target
@@ -144,7 +144,10 @@ func Mount(o ShellOptions) *App {
 	if s := o.settings; s != nil {
 		// MountRoot supplies fallback options after the paired constructor.
 		// A profile installed by that constructor owns this session's values.
-		o.Keys, o.Variant, o.ReduceMotion = s.keymap, s.prefs.variant, !s.prefs.motion
+		o.Variant, o.ReduceMotion = s.prefs.variant, !s.prefs.motion
+		if o.Keys == nil {
+			o.Keys = defaultEditorKeys()
+		}
 	}
 	if o.Keys == nil || o.Pages.screen(o.Initial.Kind).View == nil {
 		panic("app.Mount requires a keymap and an initial page")
@@ -165,7 +168,7 @@ func Mount(o ShellOptions) *App {
 		theme: ui.NewSignal(o.Variant), reduceMotion: ui.NewSignal(o.ReduceMotion),
 		width: ctx.Size(), saveSidebar: o.SaveSidebar,
 		top: ui.NewSignal[*modal](nil), panel: ui.NewSignal(panelContent{}), which: ui.NewSignal(false),
-		catalog: ui.NewSignal(indexEntries(o.Keys)),
+		catalog: indexEntries(o.Keys),
 		pending: ui.NewSignal(""), echo: ui.NewSignal(""),
 		commands: newCommandSession(o.settings),
 		hints:    ui.NewSignal[*hintSession](nil), hintStops: make(map[ui.Element]*hintStop),

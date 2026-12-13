@@ -89,24 +89,6 @@ func exitKey(k Key) bool {
 	return base == "Esc" || k == "<C-[>" || k == "<C-c>"
 }
 
-func fixed(b binding, tier Tier) string {
-	switch {
-	case tier == Decide || b.Context == Readback || b.Context == Confirm || b.Context == Reply:
-		return "authority keys do not move"
-	case b.Command == "composer.send" || b.Command == "start.send":
-		return "send stays on Cmd-Enter"
-	case slices.ContainsFunc(b.Design, exitKey) || (slices.Equal(b.Design, []Key{"q"}) && (b.Command == "float.close" || slices.Contains(floats, b.Context))):
-		return "exit keys do not move"
-	case slices.Contains(b.Design, label):
-		return "hint labels do not move"
-	case b.Context == Settings:
-		return "the settings float keeps its own keys"
-	case b.shadow:
-		return "this key masks a parent binding"
-	}
-	return ""
-}
-
 func reserved(tier Tier, mode Mode, seq []Key) bool {
 	if tier == Local {
 		return false

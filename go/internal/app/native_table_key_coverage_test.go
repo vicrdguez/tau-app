@@ -114,10 +114,8 @@ func TestWorkspaceNativeTableKeyCoverage(t *testing.T) {
 				t.Helper()
 				bindings := a.Keymap().ActiveBindings(tc.ctx, mode)
 				for _, seq := range []string{"zh", "zl"} {
-					// Decision retains these inherited keys for other surfaces.
-					// Review 8 removes them from Conversation entirely.
-					if got := hasEffectiveBinding(bindings, seq, ""); got != (tc.ctx == keys.Decision) {
-						t.Errorf("%s/%s inherited reader motion %s present = %v", tc.ctx, mode, seq, got)
+					if hasEffectiveBinding(bindings, seq, "") {
+						t.Errorf("%s/%s still advertises %s", tc.ctx, mode, seq)
 					}
 				}
 				for _, seq := range []string{"zh", "zl", "2zh", "2zl"} {
@@ -147,43 +145,6 @@ func TestWorkspaceNativeTableKeyCoverage(t *testing.T) {
 			}
 			copyHere("y", intro+"\n\n"+table)
 		})
-	}
-}
-
-func TestWorkspaceDecisionSourceHorizontalBuiltins(t *testing.T) {
-	const first = "**Literal** source"
-	const second = "The next source line."
-	fixture := decisionTestFixture(t, first+"\n"+second)
-	a, tt := coverageWorkspace(t, 640, func(_ local.Profile, o *RootOptions) {
-		o.Dial = func(env client.Env) *client.Client { return client.Demo(fixture, env) }
-	})
-	if !a.Show(coverageRoute(RouteDecision)) {
-		t.Fatal("real Decision route unavailable")
-	}
-	tt.Advance(80 * time.Millisecond)
-	press := func(seq string) { t.Helper(); coveragePress(t, tt, seq) }
-	press("gg<leader>tsgg")
-	box, ok := tt.Find(first)
-	stage, stageOK := tt.Find("Stage")
-	if !ok || !stageOK || box.X < stage.X || box.X+box.W > stage.X+stage.W {
-		t.Fatalf("physical source toggle did not paint a fitted literal line: %q in %+v (stage %+v)", first, box, stage)
-	}
-	target := a.Target(StageRegion)
-	for _, seq := range []string{"zl", "zh", "2zl", "2zh"} {
-		press(seq)
-		if got, ok := tt.Find(first); !ok || got != box || a.Target(StageRegion) != target || a.Focus() != StageRegion {
-			t.Errorf("Decision source %s moved a fitted source line, cursor or focus: %+v -> %+v", seq, box, got)
-		}
-	}
-	for _, want := range []string{first, second} {
-		tt.SetClipboard("")
-		press("y")
-		if got := tt.Clipboard(); got != want {
-			t.Fatalf("source-line yank = %q, want %q", got, want)
-		}
-		if want == first {
-			press("j") // a real reader motion still moves to the next source line
-		}
 	}
 }
 

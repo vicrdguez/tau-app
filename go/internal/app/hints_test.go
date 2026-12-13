@@ -194,7 +194,7 @@ func TestHintEffectiveAlphabetAndDepth(t *testing.T) {
 		widths   [8]int
 	}{{"asdfghjkl", [8]int{0, 1, 1, 2, 2, 3, 3, 4}}, {"zy", [8]int{0, 1, 4, 4, 7, 7, 10, 10}}} {
 		alphabet := c.alphabet
-		m, _, err := keys.Load([]byte(strings.Replace(string(design.Keymap), `hint_alphabet = "asdfghjkl"`, `hint_alphabet = "`+alphabet+`"`, 1)), nil)
+		m, err := keys.Load([]byte(strings.Replace(string(design.Keymap), `hint_alphabet = "asdfghjkl"`, `hint_alphabet = "`+alphabet+`"`, 1)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -393,7 +393,7 @@ func TestWorkspaceHintsDecisionChoiceRequiresAnotherCommand(t *testing.T) {
 	}
 }
 
-func TestWorkspaceHintsProjectChartAndReboundKeymap(t *testing.T) {
+func TestWorkspaceHintsProjectAndChart(t *testing.T) {
 	tt, app, _ := hintWorkspace(t, 1280, 800, Ember, design.Fixture)
 	a := *app
 	workspaceClick(t, tt, "Projects")
@@ -415,22 +415,13 @@ func TestWorkspaceHintsProjectChartAndReboundKeymap(t *testing.T) {
 	if a.here() != projectFrom {
 		t.Fatal("C-o did not return to the earlier Project row")
 	}
-	kmap, refusals, err := keys.Load([]byte(strings.Replace(string(design.Keymap), `hint_alphabet = "asdfghjkl"`, `hint_alphabet = "zy"`, 1)), []byte("[keys]\n\"hint.pane\" = { gs = \"gu\" }\n"))
-	if err != nil || len(refusals) != 0 {
-		t.Fatalf("cannot load rebound hints: %v %v", refusals, err)
-	}
-	a.SetKeymap(kmap)
 	gs(tt)
-	if tt.HasExactText("HINT") {
-		t.Fatal("the unbound default gs still opened hints")
-	}
-	workspacePress(tt, ui.KeyG, ui.KeyU)
 	if !tt.HasExactText("HINT") {
-		t.Fatal("the effective mapping did not open hints")
+		t.Fatal("physical gs did not reopen Project hints")
 	}
 	for _, chip := range paintedHints(tt, a) {
-		if strings.Trim(chip.label, "zy") != "" {
-			t.Fatalf("label ignored the effective alphabet: %s", chip.label)
+		if strings.Trim(chip.label, "asdfghjkl") != "" {
+			t.Fatalf("label ignored the design alphabet: %s", chip.label)
 		}
 	}
 	label := hintAt(t, tt, a, "Metrics")
@@ -456,7 +447,7 @@ func TestWorkspaceHintsProjectChartAndReboundKeymap(t *testing.T) {
 		t.Fatal("separate Enter did not open the selected chart")
 	}
 	from, jumps := a.Route(), len(a.jumps.spots)
-	workspacePress(tt, ui.KeyG, ui.KeyU)
+	gs(tt)
 	texts := tt.Texts()
 	i := slices.IndexFunc(texts, func(s string) bool { return strings.HasPrefix(s, "split ") })
 	if i < 0 {

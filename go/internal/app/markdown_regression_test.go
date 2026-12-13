@@ -165,12 +165,11 @@ func TestMarkdownUnsafeMermaidExplainsOnlyClosedFence(t *testing.T) {
 		assertCode(true)
 	}
 	tt.ClickAt(convBounds(t, tt, "Code, mermaid").Center())
-	if _, ok := tt.AccessByRole(ui.RoleLink, ""); ok || view.ConfirmAt(MarkdownPoint{BlockStart: 0, Rune: 2}) || links != 0 || requests.Load() != 0 || len(tt.OpenedURLs()) != 0 {
+	if _, ok := tt.AccessByRole(ui.RoleLink, ""); ok || view.ConfirmBlock(0) || links != 0 || requests.Load() != 0 || len(tt.OpenedURLs()) != 0 {
 		t.Fatal("inert Mermaid fallback exposed or requested an external target")
 	}
 	assertDiagramCopy(t, tt, strings.ReplaceAll(code, "\u200b", "U+200B"))
-	view.CopySource()
-	if view.Source() != opening+code+"```\n" || tt.Clipboard() != view.Source() {
+	if view.Source() != opening+code+"```\n" {
 		t.Fatal("unsafe-fence display changed original source")
 	}
 	source.Set("```txt\n" + code + "```\n")

@@ -270,10 +270,6 @@ type metricCut struct {
 	strips     []metricTrack
 }
 
-func cutMetrics(s client.Series, c metricChart) metricCut {
-	return rollupMetrics(s).cut(c, s.Kind, s.Unit)
-}
-
 func (cube metricCube) cut(c metricChart, kind, unit string) metricCut {
 	d := metricCut{chart: c, window: cube.window, kind: kind, unit: unit, plot: c.Plot.inUse(kind)}
 	d.all.cells = make([]metricBucket, cube.window.n)

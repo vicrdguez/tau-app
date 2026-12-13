@@ -365,18 +365,12 @@ func (v *conversationView) yankBlocks(r Run) {
 		if stop.Kind == ReaderHead {
 			source = v.messageSource(stop, false)
 		}
-	case "yiw", "yaw", "yis", "yas", "yip", "yap":
+	case "yip", "yap":
 		if stop.Kind != ReaderText {
 			return
 		}
-		switch sequence(r) {
-		case "yiw", "yaw":
-			source = firstReaderWord(source, sequence(r) == "yaw")
-		case "yis", "yas":
-			source = firstReaderSentence(source, sequence(r) == "yas")
-		case "yap":
-			// Rust's around-paragraph object takes the whitespace after
-			// the block, never whitespace from a preceding block.
+		if sequence(r) == "yap" {
+			// Around-paragraph takes following whitespace, never preceding whitespace.
 			document := row.Block.Text
 			rest := document[row.Start+len(source):]
 			source = document[row.Start : len(document)-len(strings.TrimLeftFunc(rest, unicode.IsSpace))]
@@ -421,64 +415,6 @@ func (v *conversationView) messageSource(stop ReaderStop, around bool) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
-}
-
-func firstReaderWord(s string, around bool) string {
-	if s == "" {
-		return s
-	}
-	var class int
-	end := len(s)
-	switchClass := func(r rune) int {
-		switch {
-		case unicode.IsSpace(r):
-			return 0
-		case unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_':
-			return 1
-		default:
-			return 2
-		}
-	}
-	for i, r := range s {
-		if i == 0 {
-			class = switchClass(r)
-		}
-		if r == '\n' || switchClass(r) != class {
-			end = i
-			break
-		}
-	}
-	if around {
-		if class == 0 && end < len(s) && s[end] != '\n' {
-			end += len(firstReaderWord(s[end:], false))
-		} else if class != 0 {
-			end = len(s) - len(strings.TrimLeft(s[end:], " \t"))
-		}
-	}
-	return s[:end]
-}
-
-func firstReaderSentence(s string, around bool) string {
-	s = strings.TrimLeftFunc(s, unicode.IsSpace)
-	end := len(strings.TrimRightFunc(s, unicode.IsSpace))
-	for i, r := range s {
-		if r == '\n' && strings.HasPrefix(s[i:], "\n\n") {
-			end = i
-			break
-		}
-		if r != '.' && r != '!' && r != '?' {
-			continue
-		}
-		rest := strings.TrimLeft(s[i+1:], ")]\"'’”")
-		if rest == "" || len(strings.TrimLeftFunc(rest, unicode.IsSpace)) != len(rest) {
-			end = len(s) - len(rest)
-			break
-		}
-	}
-	if around {
-		end = len(s) - len(strings.TrimLeftFunc(s[end:], unicode.IsSpace))
-	}
-	return s[:end]
 }
 
 func (v *conversationView) copyBlocks(from, to ReaderStop) {

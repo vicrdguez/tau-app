@@ -672,11 +672,9 @@ func TestFM3_PollsTrackFocusNotTheView(t *testing.T) {
 	s.SetFocused(false)
 	s.advance(11 * time.Second)
 	s.none("conversations", "faults")
-	s.RefreshFaults()
-	s.take("faults").reply(fixture(t, "calls", "faults render-core"))
 	s.SetFocused(true)
 	s.take("conversations").reply([]byte(`{"result":{"items":[]}}`))
-	s.take("faults")
+	s.take("faults").reply(fixture(t, "calls", "faults render-core"))
 	if len(s.model.Conversations) != 0 || len(prior.Conversations) == 0 ||
 		s.model.Projects[0].ConversationsAt == prior.Projects[0].ConversationsAt {
 		t.Fatal("empty poll or immutable snapshot lost")

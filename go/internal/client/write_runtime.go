@@ -114,10 +114,6 @@ func (c *Client) Send(w Write) (WriteID, error) {
 	err := c.writeAction("", func(m *Model, at Stamp, fx *[]effect) error {
 		connected := m.WriteReady()
 		switch v := w.(type) {
-		case PutAttachment:
-			if !m.Capabilities.PutAttachment {
-				return errWriteAttachment
-			}
 		case Stop:
 			if connected && !m.ConversationWriteReady(v.Conv) {
 				return errStopUnavailable

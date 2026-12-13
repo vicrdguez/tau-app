@@ -8,34 +8,29 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"tau/design"
 	"tau/go/internal/client"
 	"tau/go/internal/keys"
 	"tau/go/internal/local"
 )
 
-func TestWorkspaceConnectUsesEffectiveNormalSubmit(t *testing.T) {
-	km, problems, err := keys.Load(design.Keymap, []byte("[keys.\"connect.submit\"]\n\"<CR>\" = \"<C-g>\"\n"))
-	if err != nil || len(problems) != 0 {
-		t.Fatalf("Connect override: %v %v", err, problems)
-	}
+func TestWorkspaceConnectUsesNormalEnter(t *testing.T) {
 	const address = "https://tau.example.test"
 	calls := make(chan [2]string, 2)
-	tt := testRoot(t, RootOptions{Profile: local.Memory(), Keys: km, Paired: workspaceMount,
+	tt := testRoot(t, RootOptions{Profile: local.Memory(), Paired: workspaceMount,
 		Pair: func(_ context.Context, _ local.Profile, server, code string, _ bool) (local.Server, error) {
 			calls <- [2]string{server, code}
 			return local.Server{}, client.PairCodeRefused
 		},
 	})
 	enterPairFields(t, tt, address, testPairCode)
-	coveragePress(t, tt, "<Esc><CR>")
+	coveragePress(t, tt, "<Esc><C-g>")
 	select {
 	case <-calls:
-		t.Fatal("retired Enter reached the pair boundary")
+		t.Fatal("unbound Ctrl-G reached the pair boundary")
 	default:
 	}
-	coveragePress(t, tt, "<C-g>")
-	waitRoot(t, tt, "effective Normal Ctrl-G did not submit Connect", func() bool { return len(calls) != 0 })
+	coveragePress(t, tt, "<CR>")
+	waitRoot(t, tt, "Normal Enter did not submit Connect", func() bool { return len(calls) != 0 })
 	if got := <-calls; got != ([2]string{address, testPairCode}) {
 		t.Fatal("Normal submit did not use the edited address and code")
 	}
@@ -114,7 +109,7 @@ func TestWorkspaceKeyCoverageNativeHints(t *testing.T) {
 			// label is offered, typing it must move, not silently do nothing.
 			label := hintAt(t, tt, a, "Shape of a line")
 			press(label)
-			if got := a.Target(StageRegion); got == before || got.Choice != "" || got.Basis.Point.BlockStart == 0 {
+			if got := a.Target(StageRegion); got == before || got.Choice != "" || got.Basis.BlockStart == 0 {
 				t.Errorf("Note offered an inert hint %q for a drawn basis passage: %+v", label, got)
 			}
 		} else if a.Target(StageRegion) != before || a.echo.Peek() == "" {
@@ -365,31 +360,11 @@ func TestWorkspaceDecisionReplyKeyCoverage(t *testing.T) {
 	c.finish()
 }
 
-func TestWorkspaceBindEffectiveKeysAndWrite(t *testing.T) {
-	a, tt := coverageWorkspace(t, 960, func(p local.Profile, _ *RootOptions) {
-		if err := p.EditSetting([]string{"keys", "project.bind", "<leader>pb"}, "<leader>ph"); err != nil {
-			t.Fatal(err)
-		}
-	})
-	coveragePress(t, tt, "<Esc>")
-	coveragePress(t, tt, "<leader>pb")
-	if tt.HasExactText("Bind a project") {
-		t.Fatal("superseded default key still opens Bind")
-	}
-	// Read the physical key from the effective map, but pin its spelling
-	// independently so an ignored settings override cannot pass this test.
-	var rebound string
-	for _, b := range a.Keymap().ActiveBindings(keys.Start, keys.Normal) {
-		if b.Command == "project.bind" {
-			rebound = keys.Written(b.Sequence)
-		}
-	}
-	if rebound != "<leader>ph" {
-		t.Fatalf("active Bind key = %q; want saved override", rebound)
-	}
-	coveragePress(t, tt, rebound)
+func TestWorkspaceBindKeysAndWrite(t *testing.T) {
+	a, tt := coverageWorkspace(t, 960, nil)
+	coveragePress(t, tt, "<Esc><leader>pb")
 	if !tt.Focused("name") {
-		t.Fatalf("rebound key did not invoke Bind: %q", tt.Texts())
+		t.Fatalf("default key did not invoke Bind: %q", tt.Texts())
 	}
 	tt.Type("scratch broken")
 	coveragePress(t, tt, "<C-w><BS>")

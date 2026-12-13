@@ -4,49 +4,22 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"tau/go/internal/client"
-	"tau/go/internal/content"
 	"tau/go/internal/keys"
 )
 
-func decisionCaretRect(box ui.Rect, at int, caret func(int) (float32, float32, float32)) ui.Rect {
-	x, y, h := caret(at)
-	nextX, nextY, _ := caret(at + 1)
-	width := float32(2)
-	if y == nextY {
-		width = max(2, nextX-x, x-nextX)
-		x = min(x, nextX)
+func (b *decisionBasis) cursorBlock() ui.Element {
+	if b.md != nil {
+		blocks := b.md.Blocks()
+		if i := basisBlock(blocks, b.reader.Peek().blockStart); i >= 0 {
+			return blocks[i].Element
+		}
 	}
-	return ui.Rect{X: box.X + x, Y: box.Y + y, W: width, H: h}
-}
-
-func (b *decisionBasis) caret() (ui.Rect, bool) {
-	r := b.reader.Peek()
-	blockPoint, i := basisPoint(b.blocks(r.source), r.point)
-	if r.choice != "" || r.whole || r.link != (Target{}) || i < 0 {
-		return ui.Rect{}, false
-	}
-	if !r.source {
-		box := b.blocks(false)[i].Element.Bounds()
-		return ui.Rect{X: box.X, Y: box.Y, H: Type("prose").Line}, box.H > 0
-	}
-	block := b.lines[i]
-	el := b.lineText[block.Range.Start]
-	if !el.Valid() {
-		return ui.Rect{}, false
-	}
-	box := el.Bounds()
-	if box.W <= 0 {
-		return ui.Rect{}, false
-	}
-	at := utf8.RuneCountInString(content.Escape(block.Text[:runeByte(block.Text, blockPoint.Rune)]))
-	shaped := b.a.ctx.ShapeRichText(b.sourceSpans(block), Type("mono").Style(), box.W)
-	return decisionCaretRect(box, at, shaped.Caret), true
+	return ui.Element{}
 }
 
 func (b *decisionBasis) passages() []MarkdownPassage {
@@ -54,7 +27,7 @@ func (b *decisionBasis) passages() []MarkdownPassage {
 	r := b.reader.Get()
 	active := MarkdownRange{}
 	if r.choice == "" {
-		if at, ok := b.passage(r, r.point, r.point, false, true); ok {
+		if at, ok := b.passage(r.blockStart, r.blockStart); ok {
 			active = at.MarkdownRange
 		}
 	}
@@ -87,46 +60,6 @@ func (b *decisionBasis) dock(block MarkdownRange, blocks func() []MarkdownBlock)
 	})
 }
 
-func (b *decisionBasis) placements(notes []PassageNote, floor float32, wide bool) []PassagePlacement {
-	if b.md != nil {
-		return b.md.PlacePassages(notes, floor, wide)
-	}
-	var out []PassagePlacement
-	origin := b.rendered.LayoutBounds().Y
-	for i, n := range notes {
-		if at := basisBlock(b.lines, n.Range.Start); at >= 0 {
-			block := b.lines[at]
-			r := block.Element.LayoutBounds()
-			if r.W <= 0 || !n.Range.valid(b.sourceText()) {
-				continue
-			}
-			off := min(len(block.Text), max(0, n.Range.Start-block.Range.Start))
-			shaped := b.a.ctx.ShapeRichText(b.sourceSpans(block), Type("mono").Style(), r.W)
-			_, line, _ := shaped.Caret(utf8.RuneCountInString(content.Escape(block.Text[:off])))
-			y := r.Y - origin + line
-			out = append(out, PassagePlacement{Note: i, BlockStart: block.Range.Start, AnchorY: y, Top: y})
-		}
-	}
-	if wide {
-		slices.SortStableFunc(out, func(a, b PassagePlacement) int {
-			if a.AnchorY < b.AnchorY {
-				return -1
-			}
-			if a.AnchorY > b.AnchorY {
-				return 1
-			}
-			return 0
-		})
-		for i := range out {
-			p := &out[i]
-			p.Top = max(floor, p.AnchorY)
-			p.Leader = p.Top > p.AnchorY
-			floor = p.Top + notes[p.Note].Height + 12
-		}
-	}
-	return out
-}
-
 func (p *decisionPage) wideNotes() {
 	a := p.a
 	tops := ui.NewSignalFunc(map[decisionNoteKey]float32{}, maps.Equal)
@@ -138,11 +71,11 @@ func (p *decisionPage) wideNotes() {
 	// resulting positions are published, outside paint and only if different.
 	ink := ui.Box().PassThrough(true).AccessHidden(true).Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0), style.Right(0)).Draw(func(paint *ui.Painter, _ ui.Rect) {
 		b := p.basis
-		if b == nil || b.rendered.ID() == 0 {
+		if b == nil || b.md == nil || b.md.Element.ID() == 0 {
 			return
 		}
 		ui.Untrack(func() bool {
-			basisY := b.rendered.LayoutBounds().Y
+			basisY := b.md.Element.LayoutBounds().Y
 			marginY := margin.LayoutBounds().Y
 			floor := head.LayoutBounds().Y + head.LayoutBounds().H + 12 - basisY
 			var keys []decisionNoteKey
@@ -155,7 +88,7 @@ func (p *decisionPage) wideNotes() {
 					}
 				}
 			}
-			places := b.placements(notes, floor, true)
+			places := b.md.PlacePassages(notes, floor, true)
 			next := make(map[decisionNoteKey]float32, len(places))
 			for _, place := range places {
 				next[keys[place.Note]] = basisY - marginY + place.Top
@@ -170,19 +103,7 @@ func (p *decisionPage) wideNotes() {
 					}
 				})
 			}
-			if b.md != nil {
-				b.md.DrawPassageLeaders(paint, places)
-			} else {
-				box := b.rendered.Bounds()
-				color := a.Color("rule.note_leader")
-				for _, place := range places {
-					if place.Leader {
-						x, y := box.X+box.W, box.Y+place.AnchorY
-						paint.Fill(ui.Rect{X: x, Y: y, W: MarkdownMarginGap, H: 1}, color, 0)
-						paint.Fill(ui.Rect{X: x + MarkdownMarginGap - 1, Y: y, W: 1, H: place.Top - place.AnchorY + 1}, color, 0)
-					}
-				}
-			}
+			b.md.DrawPassageLeaders(paint, places)
 			return true
 		})
 	})
@@ -213,25 +134,18 @@ func (b *decisionBasis) cursorY() float32 {
 	if c := b.choiceEls[r.choice]; r.choice != "" && c.ID() != 0 {
 		return c.Bounds().Y
 	}
-	if b.rendered.ID() == 0 {
-		return 0
-	}
-	if caret, ok := b.caret(); ok {
-		return caret.Y
-	}
-	blocks := b.blocks(r.source)
-	if i := basisBlock(blocks, r.point.BlockStart); i >= 0 {
-		return blocks[i].Element.Bounds().Y
+	if row := b.cursorBlock(); row.Valid() {
+		return row.Bounds().Y
 	}
 	return b.root.Bounds().Y
 }
 
 func (b *decisionBasis) paint(p *ui.Painter, box ui.Rect) {
 	ui.Untrack(func() bool {
-		if b.rendered.ID() == 0 {
+		if b.md == nil || b.md.Element.ID() == 0 {
 			return false
 		}
-		vp, rendered := b.viewport.Bounds(), b.rendered.Bounds()
+		vp, rendered := b.viewport.Bounds(), b.md.Element.Bounds()
 		d := b.facts().row
 		drawn := b.drawn.Peek()
 		if d.HasText && (d.Ref != drawn.Ref || d.Basis != drawn.Basis || d.Text != drawn.Text) {
@@ -256,18 +170,15 @@ func (b *decisionBasis) paint(p *ui.Painter, box ui.Rect) {
 				}
 			})
 		}
-		caret, ok := b.caret()
-		if !ok {
+		r := b.reader.Peek()
+		if r.choice != "" || r.whole || r.link != (Target{}) || b.cursorBlock().Bounds().H <= 0 {
 			return false
 		}
-		line := max(Type("ui").Line, caret.H)
+		line := max(Type("ui").Line, Type("prose").Line)
 		color := b.cursorColor(true)
 		p.Fill(ui.Rect{X: box.X, Y: y, W: 2, H: line}, color, 0)
-		if caret.W > 0 && b.a.CursorActive(StageRegion) && b.editing.Peek() == nil {
-			p.Fill(caret, color.Alpha(0.34), 0)
-		}
 		if b.a.CursorActive(StageRegion) && b.editing.Peek() == nil && b.facts().row.Status == "open" &&
-			b.drafts.state.Peek().Written < 3 && len(b.localNotes()) < 3 && b.reader.Peek().visual == 0 {
+			b.drafts.state.Peek().Written < 3 && len(b.localNotes()) < 3 && r.visual == 0 {
 			for _, binding := range b.a.Keymap().ActiveBindings(keys.Decision, keys.Normal) {
 				if binding.Command == "note.annotate" && slices.Equal(binding.Design, []keys.Key{"c"}) {
 					glyph := p.ShapeText("+ note "+keys.Display(binding.Sequence), Type("hint").Style(), 96)
@@ -302,12 +213,7 @@ func (p *decisionPage) revealAbovePanel() {
 		return
 	}
 	if b := p.basis; b != nil {
-		blocks := b.blocks(r.source)
-		if i := basisBlock(blocks, r.point.BlockStart); i >= 0 {
-			row := blocks[i].Element
-			if r.source {
-				row = b.lineText[blocks[i].Range.Start]
-			}
+		if row := b.cursorBlock(); row.Valid() {
 			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		}
 	}

@@ -317,7 +317,6 @@ type readTask struct {
 	id         uint64
 	due, tried Stamp
 	watched    bool // metrics only; retain an in-flight reply even when unwatched
-	explicit   bool // opening Home or Faults refreshes even without focus
 	once       bool // independent decision request, kept across canceled attempts
 }
 
@@ -340,17 +339,6 @@ func (m *Model) queueDecisionOnce(ref DecisionRef, at Stamp) {
 	r := m.reads[i]
 	r.once = true
 	m.reads = withRow(m.reads, i, r)
-}
-
-func (m *Model) queueFaultsNow(project ProjectID, at Stamp) {
-	k := readKey{kind: faultsRead, project: project}
-	m.queue(k, at)
-	i := indexBy(m.reads, k, func(r readTask) readKey { return r.key })
-	r := m.reads[i]
-	if r.id == 0 {
-		r.explicit = true
-		m.reads = withRow(m.reads, i, r)
-	}
 }
 
 func (m *Model) queueCatalogue(at Stamp) {
@@ -551,7 +539,7 @@ func (m *Model) metricReply(q Query, v readResult, at Stamp) int64 {
 func (m *Model) readEnabled(r readTask) bool {
 	switch r.key.kind {
 	case conversationsRead, faultsRead:
-		return (m.session.focused || r.explicit) && m.projectIndex(r.key.project) >= 0
+		return m.session.focused && m.projectIndex(r.key.project) >= 0
 	case metricsCall:
 		return m.session.focused && r.watched
 	case decisionCall:
@@ -576,7 +564,7 @@ func (m *Model) startReads(at Stamp, fx *[]effect) {
 			req.max, req.cursor = c.olderMax, c.olderCursor
 		}
 		req.id = m.nextID()
-		r.id, r.tried, r.due, r.explicit = req.id, at, Stamp{}, false
+		r.id, r.tried, r.due = req.id, at, Stamp{}
 		m.reads = withRow(m.reads, i, r)
 		*fx = append(*fx, effect{run: req})
 	}

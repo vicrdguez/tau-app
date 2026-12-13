@@ -157,7 +157,7 @@ func (c *keyAudit) conversationCoverage() {
 }
 
 func (c *keyAudit) decisionCoverage() {
-	c.checkTextObjectHelp("Decision", "ciw")
+	c.checkTextObjectHelp("Decision", "c{motion} · note on blocks")
 	c.press("Gk") // the fixture's revise choice
 	if c.openFloat("Answer readback", "<leader>ad", keys.Readback) {
 		// A root modal must not let an inherited global route take its keys.
@@ -177,8 +177,10 @@ func (c *keyAudit) decisionCoverage() {
 	c.audit("Note")
 	c.checkEditorNewline("Note", "Note")
 	c.press("<Esc>q")
-	c.readerMotions("Decision")
+	// Check exact page stops before the command audit moves the viewport.
 	c.decisionPages()
+	c.tt.Resize(1280, 800)
+	c.readerMotions("Decision")
 }
 
 func (c *keyAudit) checkTextObjectHelp(name, example string) {
@@ -188,6 +190,11 @@ func (c *keyAudit) checkTextObjectHelp(name, example string) {
 	if !c.tt.HasText(example) || c.a.Focus() != FloatRegion || c.a.active().scope.Peek().ctx != keys.Picker {
 		c.gap("%s :textobjects did not show reader-specific %s grammar", name, example)
 	} else {
+		for _, retired := range []string{"ciw", "caw", "cis", "cas"} {
+			if c.tt.HasText(retired + " ·") {
+				c.gap("%s :textobjects still advertises %s", name, retired)
+			}
+		}
 		c.audit(name + " textobject help")
 	}
 	if c.a.Focus() == FloatRegion {
@@ -205,9 +212,27 @@ func (c *keyAudit) checkEditorNewline(name, label string) {
 }
 
 func (c *keyAudit) projectCoverage() {
-	c.checkTextObjectHelp("Project", "␣yiw")
+	for _, seq := range declaredBuiltins(c.t)["list_motions"] {
+		if !hasEffectiveBinding(c.a.Keymap().ActiveBindings(keys.Project, keys.Normal), seq, "") {
+			c.gap("Project [builtin] list_motions %s missing from effective bindings", seq)
+		}
+	}
+	for _, step := range []struct {
+		seq   string
+		place RouteKind
+	}{
+		{"gg", 0}, {"2j", RouteHome}, {"k", RouteConversations},
+	} {
+		c.press(step.seq)
+		if got := c.a.Target(StageRegion); got.Project != testProject || got.Place != step.place || got.Option != (client.OptionKey{}) {
+			c.gap("Project %s did not reach the expected Work stop: %+v", step.seq, got)
+		}
+	}
+	c.press("G")
+	if c.a.Target(StageRegion).Option == (client.OptionKey{}) {
+		c.gap("Project G did not reach the final option")
+	}
 	c.tt.Resize(1280, 480)
-	c.readerMotions("Project")
 	c.projectHalfPages()
 	c.tt.Resize(1280, 800)
 	c.tt.Frame()
@@ -243,12 +268,9 @@ func (c *keyAudit) auditChart() {
 	bindings := c.a.Keymap().ActiveBindings(keys.Chart, keys.Normal)
 	for seq, want := range map[string]keys.CommandID{"j": "chart.strip", "k": "chart.strip", "h": "chart.time", "l": "chart.time", "K": "chart.limits"} {
 		if !hasEffectiveBinding(bindings, seq, want) {
-			c.gap("Chart chart/n %s did not shadow parent with %s", seq, want)
+			c.gap("Chart chart/n %s did not bind to %s", seq, want)
 		}
 	}
-	// Chart's document cursor is independent of its data target and it has
-	// no yank command. Its inherited motions are tested on the painted
-	// histogram and overflowing split plot in chart_key_coverage_test.go.
 }
 
 func hasEffectiveBinding(bindings []keys.Binding, seq string, command keys.CommandID) bool {
@@ -458,23 +480,6 @@ func (c *keyAudit) readerSearch(query string) bool {
 	return true
 }
 
-func (c *keyAudit) visualCharacter() string {
-	c.tt.SetClipboard("")
-	c.press("v")
-	if c.a.active().scope.Peek().mode != keys.Visual {
-		return ""
-	}
-	if c.a.Route().Kind == RouteProject {
-		c.press("<leader>y")
-	} else {
-		c.press("y")
-	}
-	if c.a.active().scope.Peek().mode == keys.Visual {
-		c.press("<Esc>")
-	}
-	return c.tt.Clipboard()
-}
-
 const standaloneColumn = "Second visible column"
 const standaloneTable = "| Left anchor | " + standaloneColumn + " | Third visible column | Fourth visible column | Right anchor |\n" +
 	"|---|---|---|---|---|\n| first data | second data | third data | fourth data | fifth data"
@@ -550,7 +555,7 @@ func TestWorkspaceConversationTableSourceKeyCoverage(t *testing.T) {
 	}
 }
 
-func TestWorkspaceProjectFittedHorizontalBuiltins(t *testing.T) {
+func TestWorkspaceProjectLongLabelsWrapAndSearch(t *testing.T) {
 	// The launcher permits 640×480. Even long workdir and option values
 	// wrap inside the actual Project column at that size.
 	path := "/home/vrod/src/render/" + strings.Repeat("long-project-directory/", 12) + "path-tail"
@@ -582,13 +587,6 @@ func TestWorkspaceProjectFittedHorizontalBuiltins(t *testing.T) {
 		if !found || box.X < stage.X || box.X+box.W > stage.X+stage.W || box.H <= Type("mono.small").Line {
 			t.Fatalf("long Project text did not wrap inside the reachable stage: text=%+v stage=%+v", box, stage)
 		}
-		target := a.Target(StageRegion)
-		for _, key := range []string{"zl", "zh"} {
-			press(key)
-			if got, ok := tt.Find(text); !ok || got != box || a.Target(StageRegion) != target {
-				t.Fatalf("Project %s panned or moved off a fitted text row: %+v -> %+v", key, box, got)
-			}
-		}
 	}
 	check(path)
 	press("/")
@@ -617,23 +615,23 @@ func (c *keyAudit) projectHalfPages() {
 		c.t.Fatal("Project fixture did not overflow vertically")
 	}
 	c.tt.Scroll(point, 0, -10_000)
-	c.press("ggM") // start inside the first half page, not on its first row
+	c.press("4G") // start inside the first half page, not on its first row
 	before := anchor()
 	start := c.a.Target(StageRegion)
 	c.press("<C-d>")
 	down := anchor()
 	if down.Y >= before.Y || c.a.Target(StageRegion) == start || !c.tt.HasText("designer") {
-		c.gap("Project [builtin] reader_motions <C-d> did not move from gg")
+		c.gap("Project [builtin] list_motions <C-d> did not move and reveal a later row")
 	}
 	// Start on the top visible row of the last page. A half page up
 	// must reveal a row above the current viewport.
 	c.tt.Scroll(point, 0, 10_000)
-	c.press("H")
+	c.press("G5k")
 	before = anchor()
 	start = c.a.Target(StageRegion)
 	c.press("<C-u>")
 	if anchor().Y <= before.Y || c.a.Target(StageRegion) == start {
-		c.gap("Project [builtin] reader_motions <C-u> did not move from G")
+		c.gap("Project [builtin] list_motions <C-u> did not move and reveal an earlier row: y %g -> %g, field %v -> %v", before.Y, anchor().Y, start.Option, c.a.Target(StageRegion).Option)
 	}
 }
 
@@ -697,8 +695,10 @@ func (c *keyAudit) decisionPages() {
 	c.press("<C-b>")
 	after, got := anchor().Y, copyHere()
 	c.t.Logf("Decision <C-b>: heading Y %.1f -> %.1f DIP, yanked %q", before, after, got)
-	if after <= before || got != "## Export path" {
-		c.gap("Decision [builtin] reader_motions <C-b> from G did not reach Export path and scroll up")
+	const openPoints = "1. Should the export start with a line that names the log's conversation? I left it out, so that every line is an event.\n" +
+		"2. 500 entries a page is a guess. A page of `w1.event` entries is about 120 KB."
+	if after <= before || got != openPoints {
+		c.gap("Decision [builtin] reader_motions <C-b> from G did not reach the Open points list and scroll up")
 	}
 }
 
@@ -777,8 +777,8 @@ func (c *keyAudit) conversationViewport() {
 }
 
 func (c *keyAudit) readerMotions(name string) {
-	// Decision's prose cursor is finer than Target. Use the currently
-	// selected paragraph's actual yank to distinguish those stops.
+	// Observe the original source at the Decision stop as well as
+	// the Conversation's drawn reader target.
 	stop := func() string {
 		if c.a.Route().Kind == RouteDecision {
 			c.tt.SetClipboard("")
@@ -814,48 +814,25 @@ func (c *keyAudit) readerMotions(name string) {
 		return out.String()
 	}
 	ctx := c.a.active().scope.Peek().ctx
-	query := "the"
-	if ctx == keys.Project {
-		query = "claude" // designer and implementer in the recorded options
-	}
-	bindings := c.a.Keymap().ActiveBindings(ctx, keys.Normal)
-	motions := declaredBuiltins(c.t)["reader_motions"]
-	if ctx == keys.Conversation {
-		// Review 8 retires exactly these shared keys in Conversation. Checking
-		// only the active inventory would let removed/inert bindings disappear.
-		for _, seq := range motions {
-			if !slices.Contains(conversationRetiredMotions, seq) && !hasEffectiveBinding(bindings, seq, "") {
-				c.gap("Conversation [builtin] reader_motions %s missing from effective bindings", seq)
+	const query = "the"
+	for _, seq := range declaredBuiltins(c.t)["reader_motions"] {
+		for _, mode := range []keys.Mode{keys.Normal, keys.Visual} {
+			if !hasEffectiveBinding(c.a.Keymap().ActiveBindings(ctx, mode), seq, "") {
+				c.gap("%s/%s [builtin] reader_motions %s missing from effective bindings", name, mode, seq)
 			}
 		}
-		motions = nil
-		for _, binding := range bindings {
-			if binding.Command == "" && binding.Context != keys.Global {
-				motions = append(motions, keys.Written(binding.Sequence))
-			}
-		}
-	}
-	for _, seq := range motions {
-		if ctx != keys.Conversation && !hasEffectiveBinding(bindings, seq, "") {
-			continue // e.g. Chart j/k/h/l have nearer command bindings
-		}
-		if (ctx == keys.Project && (seq == "<C-d>" || seq == "<C-u>")) ||
-			(ctx == keys.Decision && slices.Contains([]string{"<C-d>", "<C-u>", "<C-f>", "<C-b>"}, seq)) {
+		if ctx == keys.Decision && slices.Contains([]string{"<C-d>", "<C-u>", "<C-f>", "<C-b>"}, seq) {
 			continue // exact half-page probes on the overflowing readers
 		}
 		if ctx == keys.Conversation {
-			if slices.Contains(conversationRetiredMotions, seq) {
-				c.gap("Conversation still advertises retired reader motion %s", seq)
-				continue
-			}
-			if slices.Contains([]string{"j", "k", "<Up>", "<Down>", "{", "}", "v", "V", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zt", "zz", "zb"}, seq) {
+			if slices.Contains([]string{"j", "k", "{", "}", "v", "V", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zt", "zz", "zb"}, seq) {
 				continue // whole-block copy/paint, 10n stops, and viewport probes
 			}
 		}
 		switch seq {
-		case "j", "G", "}", ")":
+		case "j", "G", "}":
 			moved("gg", seq, stop)
-		case "k", "gg", "{", "(":
+		case "k", "gg", "{":
 			moved("G", seq, stop)
 		case "H":
 			moved("G", seq, stop)
@@ -867,17 +844,6 @@ func (c *keyAudit) readerMotions(name string) {
 			moved("G", seq, viewport)
 		case "zt", "zz", "zb":
 			moved("gg5j", seq, viewport)
-		case "zh", "zl":
-			switch ctx {
-			case keys.Decision:
-				// Native Markdown keeps wheel-only table scrolling (review 6).
-				// TestWorkspaceNativeTableKeyCoverage drives mixed content in
-				// both routes, with separate standalone and plain-source probes.
-			case keys.Project:
-				// TestWorkspaceProjectFittedHorizontalBuiltins checks wrapped values.
-			default:
-				c.gap("%s [builtin] reader_motions %s has no horizontal behavior probe", name, seq)
-			}
 		case "v", "V":
 			c.press("ggj" + seq)
 			if c.a.active().scope.Peek().mode != keys.Visual {
@@ -893,39 +859,11 @@ func (c *keyAudit) readerMotions(name string) {
 			if c.openFloat(label, seq, keys.Picker) {
 				c.dismiss(label)
 			}
-		case "h", "l", "w", "b", "e", "0", "$":
-			start := "0"
-			if slices.Contains([]string{"h", "b", "0"}, seq) {
-				start = "$"
-			}
+		case "n", "N":
 			if c.readerSearch(query) {
-				if seq != "e" && !(ctx == keys.Project && seq == "h") {
-					c.press(start)
-				}
-				before := c.visualCharacter()
+				before := stop()
 				c.press(seq)
-				after := c.visualCharacter()
-				if before == "" || after == "" || before == after {
-					c.gap("%s [builtin] reader_motions %s did not move the prose character", name, seq)
-				}
-			} else {
-				c.gap("%s [builtin] reader_motions %s needs a prose search stop", name, seq)
-			}
-		case "n", "N", "*", "#":
-			if c.readerSearch(query) {
-				position := stop
-				if ctx == keys.Project {
-					// Search can change the column within one row. Yank its
-					// suffix without moving the Project cursor to witness that.
-					position = func() string {
-						c.tt.SetClipboard("")
-						c.press("<leader>y$")
-						return stop() + ":" + c.tt.Clipboard()
-					}
-				}
-				before := position()
-				c.press(seq)
-				if position() == before {
+				if stop() == before {
 					c.gap("%s [builtin] reader_motions %s did not advance a search match", name, seq)
 				}
 			} else {

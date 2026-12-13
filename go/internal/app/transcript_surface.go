@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"tau/go/internal/client"
 	"tau/go/internal/content"
@@ -74,14 +73,9 @@ func (v *conversationView) linkAt(stop ReaderStop) bool {
 	if !ok || stop.Kind != ReaderText {
 		return false
 	}
-	doc := markdownDocument(row.Source)
-	for i := 1; i < doc.Len(); i++ {
-		for _, n := range doc.Inlines(i) {
-			if n.Kind == parser.Link && !n.Pending && safeMarkdownLink(n.Dest) {
-				v.confirmLink(stop, n.Dest)
-				return true
-			}
-		}
+	if dest := firstMarkdownLink(row.Source); dest != "" {
+		v.confirmLink(stop, dest)
+		return true
 	}
 	return false
 }

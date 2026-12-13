@@ -43,7 +43,6 @@ type MarkdownOptions struct {
 type MarkdownSurface struct {
 	Element ui.Element
 
-	context  *ui.Context
 	opts     MarkdownOptions
 	read     func() string
 	document func() []MarkdownBlock
@@ -56,7 +55,7 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 	if opts.Variant == nil {
 		opts.Variant = func() Variant { return Ember }
 	}
-	s := &MarkdownSurface{context: ui.Current(), opts: opts, read: source}
+	s := &MarkdownSurface{opts: opts, read: source}
 	s.Element = ui.Themed(func() *ui.Theme { return markdownPalette(opts.Variant()) }).
 		Style(style.Background(style.Transparent), style.MinWidth(0))
 	width := opts.ColumnWidth
@@ -112,10 +111,8 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 	return s
 }
 
-// Source and CopySource are explicit access to the unmodified input. Native
-// Copy instead uses prepared Markdown/display text, including its escapes.
+// Source returns the unmodified input, not the text prepared for display.
 func (s *MarkdownSurface) Source() string { return s.read() }
-func (s *MarkdownSurface) CopySource()    { s.context.WriteClipboard(s.Source()) }
 
 func markdownBody(kind MarkdownKind) TypeStyle {
 	if kind == MarkdownPeek {

@@ -3,7 +3,6 @@ package app
 import (
 	"net/url"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -65,39 +64,25 @@ func readerInlineText(n parser.Inline) string {
 	}
 }
 
-// For gx, inspect the original parser link under the logical column.
-// Native pointer activation uses the same guarded confirmation.
-func (s *MarkdownSurface) ConfirmAt(p MarkdownPoint) bool {
-	if s.opts.ConfirmLink == nil || p.Rune < 0 {
-		return false
-	}
-	for _, b := range s.Blocks() {
-		if b.Range.Start != p.BlockStart {
-			continue
-		}
-		d := markdownDocument(b.raw)
-		at := 0
-		for i := 1; i < d.Len(); i++ {
-			in := d.Inlines(i)
-			for j, n := range in {
-				if n.Kind == parser.Link && !n.Pending {
-					count := 0
-					for _, child := range in[j+1 : n.Next] {
-						count += utf8.RuneCountInString(readerInlineText(child))
-					}
-					if at <= p.Rune && p.Rune < at+count {
-						return s.requestLink(n.Dest)
-					}
-				}
-				at += utf8.RuneCountInString(readerInlineText(n))
-			}
-			if len(in) != 0 {
-				at++
-			}
-		}
-		break
+// ConfirmBlock offers the first eligible link in the rendered block.
+func (s *MarkdownSurface) ConfirmBlock(start int) bool {
+	blocks := s.Blocks()
+	if i := basisBlock(blocks, start); i >= 0 {
+		return s.requestLink(firstMarkdownLink(blocks[i].raw))
 	}
 	return false
+}
+
+func firstMarkdownLink(raw string) string {
+	d := markdownDocument(raw)
+	for i := 1; i < d.Len(); i++ {
+		for _, n := range d.Inlines(i) {
+			if n.Kind == parser.Link && !n.Pending && safeMarkdownLink(n.Dest) {
+				return n.Dest
+			}
+		}
+	}
+	return ""
 }
 
 func (s *MarkdownSurface) requestLink(dest string) bool {
@@ -120,7 +105,7 @@ func safeMarkdownLink(dest string) bool {
 // mygo reports only the displayed URL, not its position. A prepared
 // escape must never become a different, actionable URL. If an unsafe URL
 // projects to the same text as a literal safe URL, refuse the mouse click;
-// gx can still authorize the original safe link by its logical position.
+// gx can still authorize an original safe link in the selected block.
 func (s *MarkdownSurface) activatePreparedLink(src, dest string) {
 	if s.opts.ConfirmLink == nil || dest == "" {
 		return

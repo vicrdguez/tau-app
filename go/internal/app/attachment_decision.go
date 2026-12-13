@@ -117,7 +117,7 @@ func (p *decisionPage) inspectFigure() bool {
 		return false
 	}
 	for _, b := range p.basis.md.Blocks() {
-		if b.Range.Start == p.reader.Peek().point.BlockStart && b.figure.ID != "" {
+		if b.Range.Start == p.reader.Peek().blockStart && b.figure.ID != "" {
 			u.open(p.ref.Project, figureRef(b.figure), true)
 			return true
 		}

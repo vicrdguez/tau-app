@@ -199,11 +199,11 @@ func DecisionScreen(o DecisionOptions) Screen {
 			"note.annotate": bind((*decisionPage).annotate), "note.here": bind(func(p *decisionPage, _ Run) { p.noteHere() }),
 			"note.whole": bind(func(p *decisionPage, _ Run) { p.startNote(MarkdownSelection{}) }),
 			"note.next":  bind((*decisionPage).nextNote), "draft.edit": bind(func(p *decisionPage, _ Run) { p.editNote(false) }),
-			"draft.discard": bind(func(p *decisionPage, _ Run) { p.editNote(true) }),
-			"draft.undo":    bind(func(p *decisionPage, _ Run) { p.stepDraft(true) }),
-			"draft.redo":    bind(func(p *decisionPage, _ Run) { p.stepDraft(false) }),
-			"toggle.source": bind((*decisionPage).toggleSource), "toggle.details": bind(func(p *decisionPage, _ Run) { p.toggleDetails() }),
-			"goto.linked": bind((*decisionPage).gotoLinked), "link.external": bind(func(p *decisionPage, _ Run) { p.confirmAt() }),
+			"draft.discard":  bind(func(p *decisionPage, _ Run) { p.editNote(true) }),
+			"draft.undo":     bind(func(p *decisionPage, _ Run) { p.stepDraft(true) }),
+			"draft.redo":     bind(func(p *decisionPage, _ Run) { p.stepDraft(false) }),
+			"toggle.details": bind(func(p *decisionPage, _ Run) { p.toggleDetails() }),
+			"goto.linked":    bind((*decisionPage).gotoLinked), "link.external": bind(func(p *decisionPage, _ Run) { p.confirmAt() }),
 			"fold.toggle": bind((*decisionPage).foldEarlier), "float.close": bind(func(p *decisionPage, _ Run) {
 				if p.editing.Peek() != nil {
 					p.finishNote()
@@ -273,7 +273,7 @@ func (s *decisionScreenState) mount(a *App, r Route) {
 	ui.OnCleanup(func() {
 		p.dead = true
 		reader := p.reader.Peek()
-		reader.visual, reader.operator = 0, ""
+		reader.visual, reader.annotating = 0, false
 		s.pages[p.ref] = reader
 		p.keepEditor()
 		if s.current == p {

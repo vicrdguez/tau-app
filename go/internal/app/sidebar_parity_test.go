@@ -7,9 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"tau/design"
 	"tau/go/internal/client"
-	"tau/go/internal/keys"
 	"tau/go/internal/local"
 )
 
@@ -89,21 +87,8 @@ func sidebarInk(img *image.RGBA, slot image.Rectangle) bool {
 
 func TestSidebarActionsUseOneBoundButton(t *testing.T) {
 	profile := local.Memory()
-	for _, edit := range []local.SettingEdit{
-		{Path: []string{"motion"}, Value: false},
-		{Path: []string{"keys", "conv.new", "<leader>cn"}, Value: "<leader>cv"},
-		{Path: []string{"keys", "find.object", "<leader>."}, Value: "<leader>cb"},
-	} {
-		if err := profile.EditSetting(edit.Path, edit.Value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	settings, err := profile.Settings()
-	if err != nil {
+	if err := profile.EditSetting([]string{"motion"}, false); err != nil {
 		t.Fatal(err)
-	}
-	if _, problems, err := keys.Load(design.Keymap, settings.Source); err != nil || len(problems) != 0 {
-		t.Fatal(err, problems)
 	}
 	blocked := ui.NewSignal(false)
 	starts := 0
@@ -133,10 +118,10 @@ func TestSidebarActionsUseOneBoundButton(t *testing.T) {
 		}
 		return b.Bounds
 	}
-	newBox := button("New", "Space c v", false)
-	findBox := button("Find", "Space c b", false)
-	if !tt.HasExactText("␣cv") || !tt.HasExactText("␣cb") || tt.HasExactText("␣cn") || tt.HasExactText("␣.") {
-		t.Errorf("Sidebar did not advertise only the effective bindings: %q", tt.Texts())
+	newBox := button("New", "Space c n", false)
+	findBox := button("Find", "Space Period", false)
+	if !tt.HasExactText("␣cn") || !tt.HasExactText("␣.") {
+		t.Errorf("Sidebar did not advertise the default bindings: %q", tt.Texts())
 	}
 	// The leading icon and trailing chip aren't separate controls. A click
 	// on the leading glyph and on the trailing key must run the row action.
@@ -147,12 +132,8 @@ func TestSidebarActionsUseOneBoundButton(t *testing.T) {
 	a.Show(Route{Kind: RouteHome})
 	tt.Frame()
 	workspaceKeys(tt, ui.KeySpace, ui.KeyC, ui.KeyN)
-	if starts != 1 {
-		t.Fatal("the original New binding still ran")
-	}
-	workspaceKeys(tt, ui.KeySpace, ui.KeyC, ui.KeyV)
 	if a.Route().Kind != RouteStart || starts != 2 {
-		t.Fatal("rebound New did not open Start once")
+		t.Fatal("Default New did not open Start once")
 	}
 	a.Show(Route{Kind: RouteHome})
 	tt.Frame()
@@ -166,14 +147,14 @@ func TestSidebarActionsUseOneBoundButton(t *testing.T) {
 	}
 	blocked.Set(false)
 	tt.Frame()
-	chip := convBounds(t, tt, "␣cb")
+	chip := convBounds(t, tt, "␣.")
 	tt.ClickAt(chip.Center())
 	if !tt.Focused(search) || !tt.HasExactText("findable") {
 		t.Fatal("clicking the bound chip did not open and focus the real Find picker")
 	}
 	workspaceKeys(tt, ui.KeyEscape)
-	workspaceKeys(tt, ui.KeySpace, ui.KeyC, ui.KeyB)
+	workspaceKeys(tt, ui.KeySpace, ui.KeyPeriod)
 	if !tt.Focused(search) {
-		t.Fatal("rebound Find did not focus the picker")
+		t.Fatal("Default Find did not focus the picker")
 	}
 }

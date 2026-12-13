@@ -215,7 +215,7 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			basis := selectDecisionFacts(a, from.route.Decision)().row.Text
 			const heading = "Why"
 			at := strings.Index(basis, "## "+heading)
-			if from.route.Kind != RouteDecision || at <= 0 || from.target.Basis.Point.BlockStart == at {
+			if from.route.Kind != RouteDecision || at <= 0 || from.target.Basis.BlockStart == at {
 				t.Fatalf("need a different painted Decision passage from gg: %+v", from)
 			}
 			read := func(doc local.Document) []byte {
@@ -314,7 +314,7 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			physical(label)
 			assertEditing(false)
 			want := from.target
-			want.Basis.Point = MarkdownPoint{BlockStart: at}
+			want.Basis.BlockStart = at
 			if a.Target(StageRegion) != want || a.jumps.next != len(jumps)+1 || !slices.Equal(a.jumps.spots, append(jumps, from)) {
 				t.Fatalf("physical gs %s on %q: basis=%+v, want %+v; jumps added=%d, want 1", label, heading, a.Target(StageRegion).Basis, want.Basis, len(a.jumps.spots)-len(jumps))
 			}
@@ -408,7 +408,7 @@ func TestPlacesHintsFollowPaintedEventColumn(t *testing.T) {
 				c.Blocks = append(c.Blocks, client.Block{Entry: id, Kind: client.TextBlock, Text: fmt.Sprintf("Recorded event %02d", id)})
 			}
 			p := NewListPlaces(PlaceOptions{Server: placeServer(t), Now: func() time.Time { return now }})
-			tt, a := mountPlaces(t, ui.NewStore(m), p, kind, 720, "", false)
+			tt, a := mountPlaces(t, ui.NewStore(m), p, kind, 720, false)
 			t.Cleanup(tt.Close)
 			const event = "Recorded event 12"
 			const overflow = "1 older in the timeline"

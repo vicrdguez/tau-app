@@ -45,13 +45,7 @@ func (a *App) FieldView(region Region, field *ModalField, insertOnFocus bool) ui
 			}
 		}
 	}
-	field.opts.Keys = ui.Untrack(a.Keymap)
-	ui.Watch(a.Keymap, func(m, _ *keys.Map) {
-		if field.opts.Keys != m {
-			field.opts.Keys = m
-			field.resolver.Reset()
-		}
-	})
+	field.opts.Keys = a.Keymap()
 	field.state.OnInput = func(ev editor.InputEvent) bool {
 		if a.active() != s {
 			return true

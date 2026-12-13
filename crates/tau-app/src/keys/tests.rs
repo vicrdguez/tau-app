@@ -900,8 +900,7 @@ fn a_moved_binding_hands_its_handler_the_design_keys() {
 
 #[test]
 fn every_key_the_keymap_writes_reads_back_from_its_written_form() {
-    let toml: toml::Value =
-        toml::from_str(include_str!("../../../../design/keymap.toml")).expect("toml");
+    let toml: toml::Value = toml::from_str(include_str!("../../keymap.toml")).expect("toml");
     let mut seqs: Vec<String> = Vec::new();
     for c in toml["command"].as_array().expect("commands") {
         for b in c["keys"].as_array().into_iter().flatten() {

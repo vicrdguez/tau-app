@@ -78,7 +78,7 @@ func (m *metricsPage) click(id keys.CommandID, pin string) {
 	m.Run(id, 0, 1, pin)
 }
 
-func (m *metricsPage) chartAction(v *metricView, name, value string, id keys.CommandID, fact chartFact) ui.Element {
+func (m *metricsPage) chartAction(name, value string, id keys.CommandID, fact chartFact) ui.Element {
 	label := name
 	if value != "" {
 		label += " " + value
@@ -93,7 +93,6 @@ func (m *metricsPage) chartAction(v *metricView, name, value string, id keys.Com
 		Role(ui.RoleButton).Label(label).Focusable().IgnoreInput(func() bool { return !m.stageKeys() }).
 		AccessDisabled(func() bool { return !m.stageKeys() }).OnClick(func() { m.click(id, "") })
 	if fact != 0 {
-		v.reader.register(chartTextID{kind: chartControl, n: int(fact)}, el, func() string { return label }, face)
 		selected := func() bool { return m.Fact != nil && m.Fact() == fact }
 		el.AccessSelected(selected).Style(style.Dynamic(func() style.Attr {
 			if selected() {
@@ -297,14 +296,13 @@ func (m *metricsPage) chart(v *metricView) {
 	ui.OnCleanup(func() { v.shown = nil })
 	ui.Row().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.Align(style.Stretch)).Children(func() {
 		scroll := ui.ScrollView().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0))
-		v.reader.viewport(scroll, false)
 		scroll.Children(func() {
 			ui.Column().Style(style.Padding(28, 40), style.MinWidth(0)).Children(func() {
 				m.chartHeader(v, shown)
 				m.storageCopy()
 				ui.Dynamic(func() {
 					d := shown.Get()
-					m.chartSummary(v, d)
+					m.chartSummary(d)
 					if d.available {
 						m.plotRows(d, v, false)
 					}
@@ -317,9 +315,8 @@ func (m *metricsPage) chart(v *metricView) {
 				details := ui.ScrollView().Style(style.Width(func() float32 { return min(340, m.width(ctx)*.38) }), style.Shrink(0), style.MinHeight(0),
 					style.BorderWidth(0, 0, 0, 1), style.Dynamic(func() style.Attr { return style.BorderColor(m.variant().Color("border.hairline")) })).
 					Role(ui.RoleGroup).Label("Chart details")
-				v.reader.viewport(details, true)
 				details.Children(func() {
-					ui.Column().Style(style.Padding(20, 24), style.Gap(8)).Children(func() { ui.Dynamic(func() { m.chartDetails(v, shown.Get()) }) })
+					ui.Column().Style(style.Padding(20, 24), style.Gap(8)).Children(func() { ui.Dynamic(func() { m.chartDetails(shown.Get()) }) })
 				})
 			})
 		}
@@ -328,7 +325,7 @@ func (m *metricsPage) chart(v *metricView) {
 
 func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metricDrawing]) {
 	c := v.chart
-	m.chartText(v, chartTextID{kind: chartTitle}, func() string { return metricPlain(string(c.Metric)) }, "title.page", "state.attn").Role(ui.RoleHeading)
+	m.text(metricPlain(string(c.Metric)), "title.page", "state.attn", style.MinWidth(0)).Role(ui.RoleHeading)
 	kind := ui.NewMemo(func() string { return shown.Get().cut.kind })
 	ui.Dynamic(func() {
 		original := c
@@ -354,7 +351,7 @@ func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metricDrawing]) 
 						if changed {
 							m.text("edit", "ui.small", "kind.project")
 						}
-						m.chartAction(v, label, value, stop.command(), stop)
+						m.chartAction(label, value, stop.command(), stop)
 					})
 				}
 				fact("range", metricRanges[c.Range].words, factRange, c.Range != original.Range)
@@ -363,56 +360,42 @@ func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metricDrawing]) 
 				fact("plot", metricPlotWords(c.Plot, kind.Get(), c.Range), factPlot, c.Plot != original.Plot)
 			})
 			if m.Details != nil {
-				m.chartAction(v, "details ›", "", "toggle.details", 0).Style(style.Shrink(0))
+				m.chartAction("details ›", "", "toggle.details", 0).Style(style.Shrink(0))
 			}
 		})
 	})
 }
 
-func (m *metricsPage) chartSummary(v *metricView, d metricDrawing) {
-	id := chartTextID{kind: chartSummary}
-	value := func() string { return d.summary }
+func (m *metricsPage) chartSummary(d metricDrawing) {
 	if !d.available {
-		m.chartText(v, id, value, "ui", "fg.alt", style.MarginTop(24))
+		m.text(d.summary, "ui", "fg.alt", style.MinWidth(0), style.MarginTop(24))
 		return
 	}
 	lead := d.cut.summaryLead()
-	face := Type("ui").Style()
-	el := ui.Spans(func() []ui.Span {
+	ui.Spans(func() []ui.Span {
 		variant := m.variant()
 		return []ui.Span{
 			{Text: lead, Style: style.TextColor(variant.Color("fg.default"))},
 			{Text: d.summary[len(lead):], Style: style.TextColor(variant.Color("fg.alt"))},
 		}
-	}).Style(face, style.MinWidth(0), style.MarginTop(24))
-	v.reader.register(id, el, value, face)
+	}).Style(Type("ui").Style(), style.MinWidth(0), style.MarginTop(24))
 }
 
-func (m *metricsPage) chartText(v *metricView, id chartTextID, text func() string, role, token string, extra ...style.Attr) ui.Element {
-	face := style.Of(Type(role).Style(), style.Of(extra...))
-	el := ui.Text(text).Style(style.MinWidth(0), style.Dynamic(func() style.Attr { return style.TextColor(m.variant().Color(token)) }), face)
-	if v != nil {
-		v.reader.register(id, el, text, face)
-	}
-	return el
-}
-
-func (m *metricsPage) chartDetails(v *metricView, d metricDrawing) {
+func (m *metricsPage) chartDetails(d metricDrawing) {
 	c, r := d.cut.chart, metricRanges[d.cut.chart.Range]
-	for i, part := range []struct{ label, body string }{
+	for _, part := range []struct{ label, body string }{
 		{"About", fmt.Sprintf("%s · from %s · %s · unit %s · bucket %s · refresh every %s", c.Metric, d.def.Source, d.cut.kind, d.cut.unit, r.bucket, r.refresh)},
 		{"Description", d.def.Description},
 		{"Attributes", strings.Join(d.attrs, ", ")},
 		{"It can't show", d.limits()},
 	} {
 		if part.body != "" {
-			m.chartText(v, chartTextID{kind: chartDetail, n: 2 * i}, func() string { return part.label }, "group", "fg.muted")
+			m.text(part.label, "group", "fg.muted", style.MinWidth(0))
 			lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(part.body), "\n")
 			for j := range lines {
 				lines[j] = metricPlain(lines[j])
 			}
-			body := strings.Join(lines, "\n")
-			m.chartText(v, chartTextID{kind: chartDetail, n: 2*i + 1}, func() string { return body }, "ui", "fg.alt")
+			m.text(strings.Join(lines, "\n"), "ui", "fg.alt", style.MinWidth(0))
 		}
 	}
 }
