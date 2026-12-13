@@ -1,4 +1,4 @@
-# The files the app reads at run time: the two Iosevka families the design names (v34.9.1, SIL OFL 1.1),
+# Runtime assets include the three Iosevka families (v34.9.1, SIL OFL 1.1).
 { pkgs, root }:
 let
   iosevka = pkgs.fetchzip {
@@ -9,6 +9,11 @@ let
   etoile = pkgs.fetchzip {
     url = "https://github.com/be5invis/Iosevka/releases/download/v34.9.1/PkgTTF-IosevkaEtoile-34.9.1.zip";
     hash = "sha256-Q8yAcqciqary1uubOU0o0vsmne8rCAW1aaqqxxB2wVI=";
+    stripRoot = false;
+  };
+  aile = pkgs.fetchzip {
+    url = "https://github.com/be5invis/Iosevka/releases/download/v34.9.1/PkgTTF-IosevkaAile-34.9.1.zip";
+    hash = "sha256-MhaApsmKw3133PWZf5y1ZH5tzmSkmE5bTtvXIPjO71E=";
     stripRoot = false;
   };
   carbon = pkgs.fetchzip {
@@ -25,6 +30,18 @@ let
         "IosevkaEtoile-SemiBoldItalic"
         "IosevkaEtoile-Bold"
         "IosevkaEtoile-BoldItalic"
+      ];
+    }
+    {
+      dir = aile;
+      names = [
+        "IosevkaAile-Light"
+        "IosevkaAile-Regular"
+        "IosevkaAile-Italic"
+        "IosevkaAile-SemiBold"
+        "IosevkaAile-SemiBoldItalic"
+        "IosevkaAile-Bold"
+        "IosevkaAile-BoldItalic"
       ];
     }
     {

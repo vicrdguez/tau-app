@@ -108,7 +108,7 @@ func TestMarkdownLiveAndThinkingStayMuted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tt := ui.NewTester(func() {
-				MountMarkdown(func() string { return "# Quiet heading" }, MarkdownOptions{Kind: tc.kind, Done: tc.done})
+				MountMarkdown(func() string { return "# Quiet heading" }, MarkdownOptions{Kind: tc.kind, Done: tc.done, Variant: func() Variant { return Ember }})
 			}, 600, 120)
 			defer tt.Close()
 			bounds := markdownPixelRect(convBounds(t, tt, "Quiet heading"))

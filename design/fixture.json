@@ -26300,7 +26300,7 @@
    "server": "https://tau.tail4e2f.ts.net",
    "device": "laptop",
    "token": "in the macOS Keychain, item 'tau https://tau.tail4e2f.ts.net'",
-   "theme": "ember"
+   "theme": "tau-ink"
   },
   "sinceBase": {
    "at": 1794659400000,

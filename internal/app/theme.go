@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,35 +13,86 @@ import (
 	"tau/design"
 )
 
-// Variant is the name persisted in settings.toml. The zero value uses Ember.
+// Variant is the name persisted in settings.toml. The zero value uses tau-ink.
 type Variant string
 
 const (
+	Ink        Variant = "tau-ink"
+	Paper      Variant = "tau-paper"
 	Ember      Variant = "ember"
 	EmberSoft  Variant = "ember-soft"
 	EmberLight Variant = "ember-light"
+
+	defaultVariant = Ink
 )
 
-// Color returns a named Ember token, including tau aliases and syntax colours.
+var settingsVariants = []Variant{Ink, Paper, Ember, EmberSoft, EmberLight}
+
+func (v Variant) dark() bool     { return v != EmberLight && v != Paper }
+func (v Variant) inkPaper() bool { return v == "" || v == Ink || v == Paper }
+
+func (v Variant) font() string {
+	if v.inkPaper() {
+		return "Iosevka Aile"
+	}
+	return Type("ui").Family
+}
+
+func (v Variant) radius() float32 {
+	if v.inkPaper() {
+		return themeTokens.pillRadius
+	}
+	return themeTokens.surfaceRadius
+}
+
+func (a *App) inkPaper() bool         { return a.theme.Get().inkPaper() }
+func (a *App) surfaceRadius() float32 { return a.theme.Get().radius() }
+
+func (a *App) inkPaperStyle(attrs ...style.Attr) style.Attr {
+	overrides := style.Of(attrs...)
+	return style.Dynamic(func() style.Attr {
+		if a.inkPaper() {
+			return overrides
+		}
+		return style.Attr{}
+	})
+}
+
+func (v Variant) titleWeight() style.Weight {
+	if v.inkPaper() {
+		return 300
+	}
+	return Type("title.page").Weight
+}
+
+func textStyle(role string, variant func() Variant) style.Attr {
+	face := Type(role).Style()
+	if role == "title.page" {
+		return style.Of(face, style.FontWeight(func() style.Weight { return variant().titleWeight() }))
+	}
+	return face
+}
+
+// Color returns a named theme token, including tau aliases and syntax colours.
 func (v Variant) Color(token string) style.Color {
-	p := emberTokens.palettes[v]
+	p := themeTokens.palettes[v]
 	if p == nil {
-		p = emberTokens.palettes[Ember]
+		p = themeTokens.palettes[defaultVariant]
 	}
 	c, ok := p[token]
 	if !ok {
-		panic("unknown Ember color: " + token)
+		panic("unknown theme color: " + token)
 	}
 	return c
 }
 
 // UITheme supplies mygo's palette and control defaults. Install it with
-// Context.SetTheme; the metrics stay the same across all three variants.
+// Context.SetTheme.
 func (v Variant) UITheme() *ui.Theme {
 	c := v.Color
-	font := Type("ui")
+
 	return &ui.Theme{
-		Dark:           v != EmberLight,
+		Dark:           v.dark(),
 		Background:     c("surface.read"),
 		Surface:        c("surface.bar"),
 		SurfaceHover:   c("surface.cursor.side"),
@@ -61,10 +113,10 @@ func (v Variant) UITheme() *ui.Theme {
 		Focus:          c("rule.focus"),
 		FocusRingWidth: 1,
 		Scrollbar:      c("rule.note_leader"),
-		Radius:         emberTokens.surfaceRadius,
-		Spacing:        emberTokens.spacing,
-		Font:           font.Family,
-		FontSize:       font.Size,
+		Radius:         v.radius(),
+		Spacing:        themeTokens.spacing,
+		Font:           v.font(),
+		FontSize:       Type("ui").Size,
 	}
 }
 
@@ -76,14 +128,20 @@ type TypeStyle struct {
 }
 
 func (t TypeStyle) Style() style.Attr {
-	return style.Of(style.Font(t.Family), style.FontSize(t.Size), style.LineHeight(t.Line/t.Size), style.FontWeight(t.Weight))
+	// Proportional text inherits the native theme's family, including when
+	// measuring a row with Context.ShapeText. Fixed columns keep Iosevka.
+	attrs := style.Of(style.FontSize(t.Size), style.LineHeight(t.Line/t.Size), style.FontWeight(t.Weight))
+	if t.Family == Type("mono").Family {
+		return style.Of(style.Font(t.Family), attrs)
+	}
+	return attrs
 }
 
 // Type returns the typography for a role such as "prose", "ui.small" or "peek.h1".
 func Type(role string) TypeStyle {
-	t, ok := emberTokens.types[role]
+	t, ok := themeTokens.types[role]
 	if !ok {
-		panic("unknown Ember type role: " + role)
+		panic("unknown theme type role: " + role)
 	}
 	return t
 }
@@ -100,9 +158,9 @@ type tokenTable struct {
 	surfaceRadius, pillRadius, spacing float32
 }
 
-var emberTokens = loadEmberTokens()
+var themeTokens = loadThemeTokens()
 
-func loadEmberTokens() tokenTable {
+func loadThemeTokens() tokenTable {
 	var raw struct {
 		Variants map[Variant]map[string]json.RawMessage
 		Type     map[string][4]json.RawMessage
@@ -115,8 +173,8 @@ func loadEmberTokens() tokenTable {
 	}
 	decodeToken(design.Tokens, &raw)
 
-	palettes := make(map[Variant]map[string]style.Color, 3)
-	for _, variant := range []Variant{Ember, EmberSoft, EmberLight} {
+	palettes := make(map[Variant]map[string]style.Color, len(settingsVariants))
+	for _, variant := range settingsVariants {
 		colors := make(map[string]style.Color)
 		for group, data := range raw.Variants[variant] {
 			if group == "syntax" {
@@ -136,7 +194,7 @@ func loadEmberTokens() tokenTable {
 		for alias, token := range raw.Tau.Aliases {
 			color, ok := colors[token]
 			if !ok {
-				panic("unknown Ember alias target: " + token)
+				panic("unknown theme alias target: " + token)
 			}
 			colors[alias] = color
 		}
@@ -165,6 +223,41 @@ func decodeToken(data []byte, dst any) {
 	}
 }
 
+// tau-ink and tau-paper use the single-colour versions of tau's existing marks.
+func brandSVG(name string) func() *ui.SVG {
+	return sync.OnceValue(func() *ui.SVG {
+		raw, err := design.Brand.ReadFile("brand/" + name + ".svg")
+		if err != nil {
+			panic(err)
+		}
+		return ui.MustParseSVG(raw)
+	})
+}
+
+var (
+	sidebarAvatar = brandSVG("tau-icon-small-coral")
+	sidebarGlyph  = brandSVG("tau-mark-small")
+	wordmark      = brandSVG("tau-wordmark")
+	wordmarkDark  = brandSVG("tau-wordmark-on-dark-coral")
+	wordmarkLight = brandSVG("tau-wordmark-on-light-coral")
+)
+
+func (a *App) wordmark() ui.Element {
+	w, h := wordmark().Size()
+	return ui.Box().Style(style.Size(44*w/h, 44)).Role(ui.RoleImage).Label("tau").Children(func() {
+		ui.DynamicOn(a.theme.Get, func(v Variant) {
+			switch {
+			case v.inkPaper():
+				ui.Icon(wordmark()).Style(style.Size(style.Percent(100)), style.TextColor(v.Color("fg.default")))
+			case v.dark():
+				ui.Image(wordmarkDark()).Style(style.Size(style.Percent(100)))
+			default:
+				ui.Image(wordmarkLight()).Style(style.Size(style.Percent(100)))
+			}
+		})
+	})
+}
+
 // RegisterFonts loads the Nix-packaged faces from $TAU_ASSETS/fonts.
 // Call it before mounting a window. Missing or unreadable faces are errors;
 // mygo keeps the registered bytes for the life of the process.
@@ -178,6 +271,7 @@ func RegisterFonts() error {
 		faces          []string
 	}{
 		{Type("prose").Family, "IosevkaEtoile", []string{"Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic"}},
+		{Ink.font(), "IosevkaAile", []string{"Light", "Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic"}},
 		{Type("mono").Family, "Iosevka", []string{"Regular", "Italic", "Medium", "SemiBold", "Bold"}},
 	} {
 		for _, face := range group.faces {

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"tau/design"
@@ -98,7 +99,8 @@ func TestFS5RecordedLongInputKeepsProjectAndNumberInSeparateSlots(t *testing.T) 
 	// Conversations shows the project once in the group head and #3
 	// in the row's own fixed slot. Measure the grouped surface as drawn.
 	project := convBounds(t, tt, "hostile")
-	if project.Y+project.H > item.Y || project.W+0.5 < ui.ShapeText("hostile", Type("group").Style(), 0).Width {
+	face := Type("group")
+	if project.Y+project.H > item.Y || project.W+0.5 < ui.ShapeText("hostile", style.Of(face.Style(), style.Font(face.Family)), 0).Width {
 		t.Errorf("project heading was cut or misplaced: %+v, item %+v", project, item)
 	}
 	facts := catalogueRect(item)

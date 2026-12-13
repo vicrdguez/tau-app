@@ -184,7 +184,7 @@ func TestNativeOrdinaryFence(t *testing.T) {
 	tt := ui.NewTesterWith(func() {
 		ui.Current().SetTheme(Ember.UITheme())
 		ui.Column().Style(style.Padding(16)).Children(func() {
-			MountMarkdown(source.Get, MarkdownOptions{Kind: MarkdownTranscript})
+			MountMarkdown(source.Get, MarkdownOptions{Kind: MarkdownTranscript, Variant: func() Variant { return Ember }})
 		})
 	}, 720, 800, ui.TesterOptions{Dark: true, ReduceMotion: true})
 	defer tt.Close()

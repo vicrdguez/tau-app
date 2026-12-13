@@ -29,19 +29,19 @@ func (r *ConversationReader) variant() Variant {
 	if r.options.Variant != nil {
 		return r.options.Variant()
 	}
-	return Ember
+	return defaultVariant
 }
 
 func (r *ConversationReader) fg(token string) style.Attr {
 	if r.options.Variant == nil {
-		return style.TextColor(Ember.Color(token))
+		return style.TextColor(defaultVariant.Color(token))
 	}
 	return style.TextColor(func() style.Color { return r.variant().Color(token) })
 }
 
 func (r *ConversationReader) bg(token string) style.Attr {
 	if r.options.Variant == nil {
-		return style.Background(Ember.Color(token))
+		return style.Background(defaultVariant.Color(token))
 	}
 	return style.Background(func() style.Color { return r.variant().Color(token) })
 }

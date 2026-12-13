@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/svg/tau-wordmark-on-dark-coral.svg">
-    <source media="(prefers-color-scheme: light)" srcset="brand/svg/tau-wordmark-on-light-coral.svg">
-    <img alt="tau" src="brand/svg/tau-wordmark-on-light-coral.svg" height="72">
+    <source media="(prefers-color-scheme: dark)" srcset="brand/svg/tau-wordmark-on-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="brand/svg/tau-wordmark-on-light.svg">
+    <img alt="tau" src="brand/svg/tau-wordmark-on-light.svg" height="72">
   </picture>
 </p>
 
@@ -11,12 +11,25 @@
 </p>
 
 <p align="center">
-  Built in Go with <a href="https://github.com/egoist/mygo">mygo</a> · themed in <a href="https://github.com/ember-theme">Ember</a> · built and run with Nix
+  Built in Go with <a href="https://github.com/egoist/mygo">mygo</a> · built and run with Nix
 </p>
 
 ---
 
 The app shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project on the server. It knows no workflow of its own: it is complete for the bare agent and shows any workflow through the core's own shapes. Keys follow nvim and Doom Emacs habits: modes, a leader with which-key, the `:` line and pickers rising from the bottom.
+
+## Themes
+
+**`tau-ink`** is the default dark theme. **`tau-paper`** is its light companion. [Sanrok Studio](https://sanrok.studio/) inspired their warm paper, deep blue-green ink, thin dividers and simple navigation. Both use Iosevka Aile for the interface and prose, with monospaced Iosevka for code and shortcuts.
+
+| `tau-ink` | `tau-paper` |
+| --- | --- |
+| ![Home in tau-ink](internal/app/testdata/golden/1280x800/home-tau-ink.png) | ![Home in tau-paper](internal/app/testdata/golden/1280x800/home-tau-paper.png) |
+
+Use the sun or moon in the header to switch between the two. [Settings](#local-settings) also offers the three [Ember](https://github.com/ember-theme) variants. See the [visual language guide](design/reference/ink-paper.md) for the palette and typography.
+
+<details>
+<summary>More demo screens in Ember</summary>
 
 <table>
   <tr>
@@ -37,7 +50,7 @@ The app shows what needs you (open decisions), what broke (failed runs and fault
   </tr>
 </table>
 
-<p align="center"><sub>Native screenshots from the offline demo.</sub></p>
+</details>
 
 ## What is here
 
@@ -100,10 +113,10 @@ go test ./internal/app -count=1 \
 
 The app stores `client.toml`, `settings.toml` and per-server state under `~/.config/tau`. Device tokens use the system secret store, with the service name `tau <server URL>`. Demo does not read or modify this profile.
 
-Open Settings with `␣hs`, `:settings` or `⌘,`. Changes save immediately. If you edit `settings.toml` by hand, restart the app to load it.
+Open Settings with `␣hs`, `:settings` or `⌘,`. Choose `tau-ink`, `tau-paper`, `ember`, `ember-soft` or `ember-light` on the theme row. Changes save immediately. If you edit `settings.toml` by hand, restart the app to load it.
 
 ```toml
-theme = "ember"
+theme = "tau-ink"
 reading_width = 840
 motion = true
 ```

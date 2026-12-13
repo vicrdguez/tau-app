@@ -685,6 +685,7 @@ func TestAnswerPaneLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newAuthorityHarness(t, authorityRoute, 999, nil)
+	h.a.SetVariant(Ember)
 	h.a.SetReduceMotion(false)
 	h.tt.Frame()
 	bounds := func(s string) ui.Rect { return decisionNativeBounds(t, h.tt, s) }

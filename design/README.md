@@ -1,6 +1,6 @@
 # tau desktop
 
-The `tau` desktop client is built in Go with mygo and connects to one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom), and it looks calm and modern in the Ember theme: a left sidebar of places and open items, a quiet stage, one container style used rarely, small coloured marks.
+The `tau` desktop client is built in Go with mygo and connects to one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom). Its default theme is [`tau-ink`](reference/ink-paper.md). A thin divider separates the sidebar from the reading pane.
 
 The core it talks to is tau, in the `render-core` branch of the tau repository: start with `docs/protocol.md` and `docs/host.md`, then `core/src/host`. Where this folder and the core disagree, the core wins.
 
@@ -27,9 +27,10 @@ The desktop entry point is in `cmd/tau/`. The UI, protocol client, and device-lo
 | `keymap.toml` | every key: one declarative table, lint-clean |
 | `tools/` | `keymap_answer_rule.py`, the package's own keymap rule (KL4g), and `keymap-mutants.toml`, the seeded faults each lint rule must catch |
 | `reference/grammar.md` | what the keymap means: modes, contexts and focus (the sidebar, the start page), verbs and objects, the leader, resolution, the float shell, the answer dialect, printed keys, the lint rules |
-| `reference/visual-language.md` | type (`title.page`), colour, coral and its one-cursor rule, the container style, radii, tints and the note leader, small marks, chrome versus content, brand use, how charts draw |
-| `tokens.json` | every colour, size and timing, in three variants: Ember (default), Ember Soft, Ember Light |
-| `brand/` | the logo files the app uses (the coral avatar and wordmarks, the Dock icon), the macOS icon sizes, and where each goes |
+| [`reference/ink-paper.md`](reference/ink-paper.md) | the default dark theme `tau-ink` and its light companion `tau-paper` |
+| `reference/visual-language.md` | Ember type (`title.page`), colour, coral and its one-cursor rule, the container style, radii, tints and the note leader, small marks, chrome versus content, brand use, how charts draw |
+| `tokens.json` | shared colours, type, spacing and timing for the five themes |
+| `brand/` | the logo files the app uses (the single-colour and coral marks, the Dock icon), the macOS icon sizes, and where each goes |
 | `fixture.json`, `fixture.py` | test data in the protocol's exact shapes: three projects, conversations in every state, open and answered decisions, two timelines, faults, options with a secret and models, the start page's `create` and `input`, refusals (the start page's `create` ones included), a `hostile` block of content that tries to pass as chrome, telemetry definitions and metric rows with a project that refuses them, device-local state (open items, places, Metrics pins, last project and workflow). `python3 -B fixture.py` regenerates it |
 | `failure-catalogue.md` | how this client could mislead its user, the defence, and the check for each |
 | `evidence.md` | what was measured, looked at, or only reasoned |

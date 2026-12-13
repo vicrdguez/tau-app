@@ -53,7 +53,7 @@ const markdownExtensions = content.MarkdownExtensions
 
 func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface {
 	if opts.Variant == nil {
-		opts.Variant = func() Variant { return Ember }
+		opts.Variant = func() Variant { return defaultVariant }
 	}
 	s := &MarkdownSurface{opts: opts, read: source}
 	s.Element = ui.Themed(func() *ui.Theme { return markdownPalette(opts.Variant()) }).
@@ -65,7 +65,7 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 	}
 	options := func(raw func() string, share, clipped bool) *markdown.Options {
 		muted := opts.Kind == MarkdownThinking || opts.Kind == MarkdownTranscript && opts.Done != nil
-		theme := tauMarkdownTheme(opts.Kind, muted)
+		theme := tauMarkdownTheme(ui.Untrack(opts.Variant), opts.Kind, muted)
 		// The pin has one line-height ratio per view. Committed heading
 		// rows and basis headings already have their own view.
 		if opts.Done == nil || share {
@@ -87,21 +87,26 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 			},
 		}
 	}
+	// mygo snapshots font metrics and syntax colours when it mounts Markdown.
+	// Rebuild only when the type family changes. Light/dark switches within
+	// a family update the existing text, stream and selection in place.
 	s.Element.Children(func() {
-		if opts.Kind == MarkdownBasis {
-			s.mountBasisBlocks(source, options)
-		} else {
-			// Only the changed view observes streaming text. Reader metadata is
-			// evaluated on demand, not as part of each text update.
-			s.document = func() []MarkdownBlock { return markdownBlocks(source()) }
-			opt := options(source, false, opts.Clipped)
-			display := ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) })
-			if opts.Done != nil {
-				markdown.Stream(display.Get, opts.Done, opt).Style(style.MinWidth(0))
+		ui.DynamicOn(func() bool { return opts.Variant().inkPaper() }, func(_ bool) {
+			if opts.Kind == MarkdownBasis {
+				s.mountBasisBlocks(source, options)
 			} else {
-				markdown.View(display.Get, opt).Style(style.MinWidth(0))
+				// Only the changed view observes streaming text. Reader metadata is
+				// evaluated on demand, not as part of each text update.
+				s.document = func() []MarkdownBlock { return markdownBlocks(source()) }
+				opt := options(source, false, opts.Clipped)
+				display := ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) })
+				if opts.Done != nil {
+					markdown.Stream(display.Get, opts.Done, opt).Style(style.MinWidth(0))
+				} else {
+					markdown.View(display.Get, opt).Style(style.MinWidth(0))
+				}
 			}
-		}
+		})
 		omitted := ui.NewMemo(func() int { _, n := content.Clip(source()); return n })
 		ui.Show(func() bool { return omitted.Get() != 0 }, func() {
 			ui.Text(func() string { return fmt.Sprintf("… %d more lines", omitted.Get()) }).
@@ -155,34 +160,31 @@ func markdownPalette(v Variant) *ui.Theme {
 	return t
 }
 
-func markdownLightDark(role string) style.Color {
-	return style.LightDark(EmberLight.Color(role), Ember.Color(role))
-}
-
-var (
-	markdownAlt  = markdownLightDark("fg.alt")
-	markdownGold = markdownLightDark("kind.code")
-)
-
-func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
+func tauMarkdownTheme(v Variant, kind MarkdownKind, muted bool) *markdown.Theme {
+	light, dark := EmberLight, Ember
+	if v.inkPaper() {
+		light, dark = Paper, Ink
+	}
+	pair := func(role string) style.Color { return style.LightDark(light.Color(role), dark.Color(role)) }
+	alt := pair("fg.alt")
 	p := style.Palette
 	body, mono := markdownBody(kind), Type("mono")
 	rule := p.BorderStrong
 	th := &markdown.Theme{
-		Font: body.Family, FontSize: body.Size, LineHeight: body.Line / body.Size,
+		Font: v.font(), FontSize: body.Size, LineHeight: body.Line / body.Size,
 		CodeFont: mono.Family, CodeSize: mono.Size / body.Size, CodeLineHeight: mono.Line / mono.Size,
 		Text: p.Text, Muted: p.TextMuted, Link: p.AccentHover,
 		Strong: p.AccentPressed, StrongWeight: style.Bold,
-		Code: markdownGold, CodeBackground: p.SurfaceHover,
+		Code: pair("kind.code"), CodeBackground: p.SurfaceHover,
 		InlineCodeSize: Type("prose.code").Size / body.Size,
 		BlockSpacing:   12 / body.Size, ListIndent: 24 / body.Size,
-		QuoteText: markdownAlt, QuoteBar: rule, Rule: rule,
+		QuoteText: alt, QuoteBar: rule, Rule: rule,
 		Alerts:              [5]style.Color{rule, rule, rule, rule, rule},
 		CodeBlockBackground: p.SurfaceHover, CodeBlockBorder: p.Border,
-		CodeColors:  markdownNativeCodeColors,
+		CodeColors:  markdownNativeCodeColors(pair),
 		TableBorder: p.Border, TableHeader: p.Surface,
 		TableCellPadding: [2]float32{12 / body.Size, 6 / body.Size},
-		Checkbox:         markdownAlt,
+		Checkbox:         alt,
 	}
 	for i := range th.Headings {
 		h := markdownHeading(kind, i+1)
@@ -193,7 +195,7 @@ func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 		case "content.h2":
 			ink = p.Success
 		case "fg.alt":
-			ink = markdownAlt
+			ink = alt
 		}
 		if muted {
 			ink = p.TextMuted
@@ -209,20 +211,22 @@ func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 	return th
 }
 
-var markdownNativeCodeColors = markdownCodeColors(func(role string) style.Color {
-	switch role {
-	case "fg.default":
-		return style.Palette.Text
-	case "syntax.comment":
-		return style.Palette.TextMuted
-	case "syntax.constant":
-		return style.Palette.Warning
-	case "syntax.diff.minus":
-		return style.Palette.Danger
-	default:
-		return markdownLightDark(role)
-	}
-})
+func markdownNativeCodeColors(pair func(string) style.Color) *markdown.CodeColors {
+	return markdownCodeColors(func(role string) style.Color {
+		switch role {
+		case "fg.default":
+			return style.Palette.Text
+		case "syntax.comment":
+			return style.Palette.TextMuted
+		case "syntax.constant":
+			return style.Palette.Warning
+		case "syntax.diff.minus":
+			return style.Palette.Danger
+		default:
+			return pair(role)
+		}
+	})
+}
 
 func tauCodeColors(v Variant) *markdown.CodeColors { return markdownCodeColors(v.Color) }
 
