@@ -1,4 +1,4 @@
-# tau desktop keymap: the one declarative table for the rune client and a future TUI.
+# tau desktop keymap: the declarative table for the native client and a future TUI.
 # Semantics: reference/grammar.md. Lint rules: reference/grammar.md §12. Calls named in `wire`: client.md §4.
 # Tiers: local (no server effect) · write (a call that changes server state) · decide (an answer: readback + y).
 # Key syntax: <leader> <C-x> <M-x> <S-x> <D-x> (D = Cmd, GUI only) <CR> <Esc> <Tab> <BS>, printable keys otherwise.

@@ -1,0 +1,105 @@
+package app
+
+import (
+	"maps"
+
+	"tau/internal/client"
+	"tau/internal/keys"
+)
+
+// workspaceMount assembles the completed paired screens. MountRoot supplies
+// the store, keymap and appearance; its lifetime is one paired session.
+func workspaceMount(s PairedSession) ShellOptions {
+	start := newStartPage(s)
+	attachments := InstallAttachments(s)
+	attachments.installStart(start)
+	now := s.now
+	lastProject := func() client.ProjectID { return start.doc.LastProject }
+	peek := NewPeek(s)
+	places := NewListPlaces(PlaceOptions{Server: s.Server, Client: s.Client, Now: now, Peek: peek, StartLabel: func(ref client.ConvRef) string {
+		for _, pending := range s.Model.Peek().Outbox {
+			if pending.Started == ref {
+				if draft, ok := pending.StartedDraft(); ok {
+					return draft.Text
+				}
+			}
+		}
+		return ""
+	}})
+	drafts := LoadConversationDrafts(s.Server)
+	recovery := NewRecovery(s.Client, s.Server.Device())
+	recovery.RestoreInput = drafts.RestoreInput
+	recovery.FaultRestarted = places.FaultRestarted
+	project := NewProjectDetail(ProjectDetailOptions{
+		Session: s, LastProject: lastProject,
+		FilterPlace: func(a *App, kind RouteKind, id client.ProjectID) {
+			places.SetPlaceFilter(a, kind, PlaceFilter{Project: id})
+		},
+	})
+	start.openBind, start.openOption = project.OpenBind, project.OpenOptionsAt
+	pages := places.Screens()
+	pages.Start, pages.Project = start.screen(), project.ProjectScreen()
+	o := ShellOptions{
+		Initial: Route{Kind: RouteStart}, Pages: pages,
+		Global: map[keys.CommandID]Handler{"conv.new": start.open},
+		BottomRight: func(a *App) {
+			start.observe(a)
+			places.Observe(a)
+			recovery.Observe(a)
+			project.BottomDrafts(a)
+		},
+	}
+	maps.Copy(o.Global, recovery.Commands())
+	maps.Copy(o.Global, project.ProjectHandlers())
+	w := InstallWorkspace(&o, s, WorkspaceOptions{
+		Now: now, Places: places,
+		Counts: places.Counts, ShowFailed: places.ShowFailed, FailureHidden: places.FailureHidden,
+		Outbox: recovery.OpenOutbox, Peek: peek,
+	})
+	start.opened = func(ref client.ConvRef) { w.Track(Route{Kind: RouteConversation, Conversation: ref}) }
+	saveDetails := func(bool) { w.saveWorkspace() }
+	decision := DecisionOptions{
+		Client: s.Client, Model: s.Model, Local: s.Server, Recovery: recovery,
+		Details: w.details, SaveDetails: saveDetails, Now: now, RegisterHint: (*App).hintDecision,
+	}
+	conversation := ConversationOptions{
+		Client: s.Client, Drafts: drafts, Details: w.details, SaveDetails: saveDetails,
+		Measure: (*App).ReadingWidth, Now: now, RegisterHint: (*App).hintTarget,
+	}
+	attachments.InstallDecision(&decision)
+	attachments.InstallConversation(&conversation)
+	o.Pages.Decision = DecisionScreen(decision)
+	o.Pages.Conversation = ConversationScreen(conversation)
+	InstallMetrics(&o, s.Server, s.Client, MetricsOptions{
+		Places: places, DetailsVisible: w.DetailsVisible, LastProject: lastProject, RegisterHint: (*App).hintTarget,
+	})
+	InstallCommands(&o, s.Profile)
+	return o
+}
+
+func (s *startPage) open(a *App, r Run) {
+	target := r.Route.target()
+	if a.Focus() == SidebarRegion {
+		target = r.Target
+	}
+	project := target.Project
+	if target.Conv.Project != "" {
+		project = target.Conv.Project
+	} else if target.Decision.Project != "" {
+		project = target.Decision.Project
+	}
+	if project != "" && s.attempt.Peek().id == "" && project != s.line.Peek().Project {
+		s.choose(startSelection{Project: project})
+	}
+	alreadyStart := a.Route().Kind == RouteStart
+	a.Show(Route{Kind: RouteStart})
+	if alreadyStart && s.field != nil && s.attempt.Peek().id == "" {
+		field := s.field
+		a.ctx.Post(func() {
+			if a.Focus() == StageRegion && a.Route().Kind == RouteStart && field == s.field {
+				field.BeginInsert()
+				field.Focus()
+			}
+		})
+	}
+}

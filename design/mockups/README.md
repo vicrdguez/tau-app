@@ -1,6 +1,6 @@
 # Mockups
 
-Renders of the HTML prototype built from `../spec.md` and `../fixture.json`, at 1512 × 982 in Ember dark unless the name says otherwise. They are a model of the layout, not the rune client: **the text wins over any image.** `../evidence.md` says what was checked on them.
+Renders of the HTML prototype built from `../spec.md` and `../fixture.json`, at 1512 × 982 in Ember dark unless the name says otherwise. They are a model of the layout, not screenshots of the native client. **The text wins over any image.** `../evidence.md` says what was checked on them.
 
 The 55 states in `../../tools/proto/states.md` produce 57 renders because the 800 px sheet holds three frames. Every check family passed on all 57. See `../../tools/proto/README.md` for the build and copy commands.
 

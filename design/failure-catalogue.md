@@ -1,6 +1,6 @@
 # Failure catalogue
 
-The ways this client can mislead or fail its user, each with its defence and the check that keeps it. **Render** checks run on the client's own layout (rune's element tree and pixels, as the prototype's families did). **Fixture** checks feed `fixture.json` to the client and compare what it shows (`client.md` §9). **Unit** checks test one module. **Lint** is `keymap.toml`'s lint (`reference/grammar.md` §12). **Trial** means a person must try it.
+The ways this client can mislead or fail its user, each with its defence and the check that keeps it. **Render** checks inspect the native layout and pixels. The HTML prototype checks its own renders against the same design rules. **Fixture** checks feed `fixture.json` to the client and compare what it shows (`client.md` §9). **Unit** checks test one module. **Lint** is `keymap.toml`'s lint (`reference/grammar.md` §12). **Trial** means a person must try it.
 
 ## Answering (FA)
 
@@ -78,7 +78,7 @@ The ways this client can mislead or fail its user, each with its defence and the
 | FM5 | The since-line counts the wrong things | it counts only items with a time after the window-blur base, and says "on this device" | Unit; Trial: leave and return |
 | FM6 | A model switch is silently undone by a workflow | the model picker's head and the details panel say `w1 may set the model again when it next sends work here` | Render: the details panel in `conversation-records` |
 | FM7 | A filter hides something that needs you | Home has no filter; a place's filter is its own and shown in its breadcrumb | Render: Home's breadcrumb never names a project |
-| FM8 | A stopped run is shown as a failure | if `stop` leaves a `runFailure`, a reason naming an abort shows `stopped`, outside Failed and the `×` tag | First implementation test (`open-questions.md` §3) |
+| FM8 | A stopped run is shown as a failure | if `stop` leaves a `runFailure`, a reason naming an abort shows `stopped`, outside Failed and the `×` tag | Real-server check (`open-questions.md` §3) |
 | FM9 | A hidden sidebar hides what needs you | while it is not drawn, the count tags sit at the bottom bar's right end; a count above 0 always has exactly one visible tag | Render: PRESENCE: a count above 0 has exactly one visible tag (the Home row, or the bottom bar while the sidebar is not drawn), with a seeded fault that removes it; `server-stopped` and `narrow-800` |
 | FM10 | An open item shows a state its object no longer has | an item's mark follows the inbox and the polls; an answered or withdrawn decision loses its diamond; an object the server no longer has reads `gone from the server` | Fixture: `streams.inbox.later[2]`: the open item `Review the design #2` loses its diamond |
 | FM11 | Closing an item loses work | drafts belong to the object on this device, not to the item; `x` and `:q` never ask and never discard | Unit: close a decision with drafts, reopen it |

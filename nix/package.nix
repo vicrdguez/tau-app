@@ -1,96 +1,80 @@
 {
   pkgs,
-  crane,
-  toolchain,
+  go,
   assets,
   root,
 }:
 let
   inherit (pkgs) lib;
-  craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
-  src = lib.fileset.toSource {
-    inherit root;
-    fileset = lib.fileset.unions [
-      (root + /Cargo.toml)
-      (root + /Cargo.lock)
-      (root + /crates)
-      (root + /design/fixture.json)
-      (root + /design/tokens.json)
-      (root + /design/brand)
-    ];
-  };
-  runtimeLibraries = lib.optionals pkgs.stdenv.isLinux [
-    pkgs.wayland
-    pkgs.libxkbcommon
-    pkgs.vulkan-loader
-    pkgs.xorg.libX11
-    pkgs.xorg.libXcursor
-    pkgs.xorg.libXi
-    pkgs.xorg.libXrandr
-  ];
-  common = {
-    inherit src;
-    pname = "tau-app";
-    version = "0.1.0";
-    strictDeps = true;
-    TAU_ASSETS = assets;
-    cargoVendorDir = craneLib.vendorCargoDeps {
-      inherit src;
-      overrideVendorGitCheckout =
-        _: drv:
-        drv.overrideAttrs (old: {
-          # Rune checks in registry archives whose Cargo.toml.orig cannot be repackaged.
-          postPatch = (old.postPatch or "") + ''
-            find . -name Cargo.toml.orig -delete
-          '';
-        });
-    };
-    nativeBuildInputs = [ pkgs.pkg-config ];
-    buildInputs =
-      lib.optionals pkgs.stdenv.isDarwin [
-        pkgs.apple-sdk
-        pkgs.libiconv
-      ]
-      ++ lib.optionals pkgs.stdenv.isLinux [
-        pkgs.wayland
-        pkgs.libxkbcommon
-      ];
-  };
-  cargoArtifacts = craneLib.buildDepsOnly common;
-  package = craneLib.buildPackage (
-    common
-    // {
-      inherit cargoArtifacts;
-      cargoExtraArgs = "--locked -p tau-app";
-      doCheck = false;
-      nativeBuildInputs =
-        common.nativeBuildInputs ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.makeWrapper ];
-      postFixup = lib.optionalString pkgs.stdenv.isLinux ''
-        wrapProgram "$out/bin/tau-app" --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}
-      '';
-      postInstall = ''
-        mkdir -p "$out/share/tau"
-        ln -s ${assets}/fonts "$out/share/tau/fonts"
-        ln -s ${assets}/icons "$out/share/tau/icons"
-      '';
-      meta.mainProgram = "tau-app";
-    }
+  rootTests = lib.mapAttrsToList (name: _: root + "/${name}") (
+    lib.filterAttrs (name: type: type == "regular" && lib.hasSuffix "_test.go" name) (
+      builtins.readDir root
+    )
   );
-  bundle = pkgs.runCommand "tau-app-bundle" { } ''
+  sourceFiles = lib.fileset.unions (
+    [
+      (root + /go.mod)
+      (root + /go.sum)
+      (root + /cmd/tau)
+      (root + /internal)
+      (root + /e2e)
+      (root + /design/embed.go)
+      (root + /design/keymap.toml)
+      (root + /design/tokens.json)
+      (root + /design/fixture.json)
+      (root + /design/brand)
+    ]
+    ++ rootTests
+  );
+  # mygo's Linux desktop backend opens these libraries by SONAME via purego.
+  runtimeLibraries = lib.optionals pkgs.stdenv.isLinux [
+    pkgs.glib
+    pkgs.gtk4
+    pkgs.cairo
+    pkgs.gdk-pixbuf
+    pkgs.pango
+    pkgs.libx11
+    pkgs.libsecret
+    pkgs.vulkan-loader
+  ];
+  package = (pkgs.buildGoModule.override { inherit go; }) {
+    pname = "tau";
+    version = "0.1.0";
+    src = lib.fileset.toSource {
+      inherit root;
+      fileset = sourceFiles;
+    };
+    vendorHash = "sha256-LPaa/X6Q9QHkY4SGFOgkW1qG+YEOV2gYLJh6P4qFIS8=";
+    subPackages = [ "cmd/tau" ];
+    env.CGO_ENABLED = "0";
+    tags = [ "mygo_noinspector" ];
+    # buildGoModule adds -trimpath.
+    ldflags = [
+      "-s"
+      "-w"
+      "-X=github.com/egoist/mygo.production=1"
+      "-X=main.assetsDir=${assets}"
+    ];
+    doCheck = false; # The untagged suite runs in checks.test.
+    nativeBuildInputs = lib.optionals pkgs.stdenv.isLinux [ pkgs.makeWrapper ];
+    postFixup = lib.optionalString pkgs.stdenv.isLinux ''
+      wrapProgram "$out/bin/tau" --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibraries}
+    '';
+    meta.mainProgram = "tau";
+  };
+  bundle = pkgs.runCommand "tau-app" { } ''
     app="$out/Applications/tau.app/Contents"
     mkdir -p "$app/MacOS" "$app/Resources"
-    cp ${package}/bin/tau-app "$app/MacOS/tau-app"
-    cp ${root}/brand/png/tau-icon-coral-1024.png "$app/Resources/tau.png"
+    cp ${package}/bin/tau "$app/MacOS/tau"
+    cp ${root + /brand/png/tau-icon-coral-1024.png} "$app/Resources/tau.png"
     cp ${./Info.plist} "$app/Info.plist"
   '';
 in
 {
   inherit
-    craneLib
-    common
-    cargoArtifacts
-    package
     bundle
+    package
     runtimeLibraries
+    sourceFiles
     ;
 }

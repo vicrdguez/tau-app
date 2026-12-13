@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// tau desktop prototype: builds index.html (base CSS from the Brief's style frame, Carbon sprite, tau brand symbols, the fixture)
-// and renders the states of states.md headlessly to png/. Adapted from e10-modern/proto/build.mjs.
+// Builds the tau desktop prototype and renders the states in states.md to png/.
 // Usage: node build.mjs [state ...]          (no args: every state; writes png/checks.json from checks.js)
 //        node build.mjs --wire [state ...]   greyscale renders with each frame region outlined and labelled, to png/wire/
 import { createRequire } from 'node:module';
@@ -25,7 +24,7 @@ const symbols = ICONS.map((n) => {
   const inner = readFileSync(join(CARBON, `${n}.svg`), 'utf8').replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').replace(/<title>.*?<\/title>/g, '');
   return `<symbol id="${n}" viewBox="0 0 32 32">${inner}</symbol>`;
 });
-// The Brief's custom glyphs: the diamond (filled, outline), the drawn leader mark, the offline ring.
+// Custom status and key glyphs: the filled and outlined diamonds, the leader mark, and the offline ring.
 symbols.push('<symbol id="diamond" viewBox="0 0 16 16"><path d="M8 .7 15.3 8 8 15.3.7 8z"/></symbol>');
 symbols.push('<symbol id="diamond-o" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 .7 15.3 8 8 15.3.7 8zm0 2.6L3.3 8 8 12.7 12.7 8z"/></symbol>');
 symbols.push('<symbol id="space" viewBox="0 0 16 16"><path d="M1 8h2v3h10V8h2v5H1z"/></symbol>');
