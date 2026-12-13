@@ -1,0 +1,10 @@
+{
+  "name": "Tau",
+  "slug": "tau-phone",
+  "identifier": "dev.tau.phone",
+  "version": "0.1.0",
+  "icon": "../brand/png/tau-icon-coral-512.png",
+  "android": {
+    "splash": "#1e2829"
+  }
+}

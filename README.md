@@ -57,6 +57,7 @@ Use the sun or moon in the header to switch between the two. [Settings](#local-s
 | Folder | What it holds |
 |---|---|
 | [`cmd/tau/`](cmd/tau/) | Desktop entry point. |
+| [`mobile/`](mobile/README.md) | Android app, phone-sized desktop Demo and device smoke steps. |
 | [`internal/app/`](internal/app/) | Native screens, commands, theme and screenshot tests. |
 | [`internal/client/`](internal/client/) | Pairing, HTTP, event streams, [writes and readback](internal/client/write_runtime.md), and Demo. |
 | [`internal/local/`](internal/local/) | Device profile, settings, drafts and per-server state. |

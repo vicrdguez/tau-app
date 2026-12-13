@@ -29,8 +29,10 @@ const (
 	keysPackage    = internalTree + "/keys"
 	localPackage   = internalTree + "/local"
 	commandPackage = modulePath + "/cmd/tau"
+	mobilePackage  = modulePath + "/mobile"
 	mygoPackage    = "github.com/egoist/mygo"
-	markdownParser = mygoPackage + "/ui/markdown/parser"
+	markdownView   = mygoPackage + "/ui/markdown"
+	markdownParser = markdownView + "/parser"
 	automation     = mygoPackage + "/plugins/automation"
 	tomlPackage    = "github.com/BurntSushi/toml"
 	sketchPackage  = "tuios.dev/sketch"
@@ -106,7 +108,7 @@ func inTree(path, root string) bool {
 
 func checkImports(t *testing.T, packages map[string]listedPackage) {
 	t.Helper()
-	for _, path := range []string{clientPackage, contentPackage, editPackage, keysPackage, localPackage, appPackage, commandPackage} {
+	for _, path := range []string{clientPackage, contentPackage, editPackage, keysPackage, localPackage, appPackage, commandPackage, mobilePackage} {
 		if len(packages[path].CompiledGoFiles) == 0 {
 			t.Errorf("required package has no production Go files: %s", path)
 		}
@@ -141,8 +143,10 @@ func checkImports(t *testing.T, packages map[string]listedPackage) {
 					t.Errorf("%s imports %s; only %s may import the automation plugin", path, dep, commandPackage)
 				}
 			case inTree(dep, mygoPackage):
-				if !app && !(content && dep == markdownParser) && !(command && dep == mygoPackage) {
-					t.Errorf("%s imports %s; mygo is reserved for app, cmd's window, and content's parser", path, dep)
+				phoneUI := path == mobilePackage && (dep == mygoPackage || dep == mygoPackage+"/ui" || dep == mygoPackage+"/style" ||
+					dep == markdownView || dep == markdownParser)
+				if !app && !phoneUI && !(content && dep == markdownParser) && !(command && dep == mygoPackage) {
+					t.Errorf("%s imports %s; mygo is reserved for app, cmd's window, content's parser, and mobile's root/ui/style and Markdown view/parser", path, dep)
 				}
 			}
 		}

@@ -57,7 +57,7 @@ in
       exec go run ./cmd/tau "$@"
     '';
     test = mkCommand "test" [ ] ''
-      unformatted=$(gofmt -l ./*.go cmd internal e2e design/embed.go)
+      unformatted=$(gofmt -l ./*.go cmd internal mobile e2e design/embed.go)
       if [ -n "$unformatted" ]; then
         printf 'Run gofmt on:\n%s\n' "$unformatted" >&2
         exit 1
