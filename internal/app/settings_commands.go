@@ -43,16 +43,20 @@ var readingWidths = func() struct{ Measure, Min, Max, Step int } {
 	}
 	return r
 }()
-var settingsVariants = []Variant{Ember, EmberSoft, EmberLight}
 
 func parsePreferences(values map[string]any) (commandPreferences, []string) {
-	p := commandPreferences{Ember, readingWidths.Measure, true}
+	p := commandPreferences{defaultVariant, readingWidths.Measure, true}
 	var problems []string
 	if v, ok := values["theme"]; ok {
-		if x, ok := v.(string); ok && slices.Contains(settingsVariants, Variant(x)) {
-			p.variant = Variant(x)
+		name, _ := v.(string)
+		// Profiles saved with the preview names keep their appearance.
+		if name == "ink" || name == "paper" {
+			name = "tau-" + name
+		}
+		if slices.Contains(settingsVariants, Variant(name)) {
+			p.variant = Variant(name)
 		} else {
-			problems = append(problems, "theme must be ember, ember-soft or ember-light")
+			problems = append(problems, "theme must be tau-ink, tau-paper, ember, ember-soft or ember-light")
 		}
 	}
 	if v, ok := values["reading_width"]; ok {

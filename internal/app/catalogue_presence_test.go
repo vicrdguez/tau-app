@@ -39,6 +39,9 @@ func catalogueMount(t *testing.T, fixture []byte, scenario client.DemoScenario, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := profile.EditSetting([]string{"theme"}, "ember"); err != nil {
+		t.Fatal(err)
+	}
 	if err := profile.EditSetting([]string{"motion"}, false); err != nil {
 		t.Fatal(err)
 	}

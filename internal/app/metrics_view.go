@@ -17,7 +17,7 @@ func (m *metricsPage) variant() Variant {
 	if m.Variant != nil {
 		return m.Variant()
 	}
-	return Ember
+	return defaultVariant
 }
 
 func (m *metricsPage) stageKeys() bool { return m.StageKeys == nil || m.StageKeys() }
@@ -65,7 +65,7 @@ func (m *metricsPage) Mount() {
 }
 
 func (m *metricsPage) text(s, role, token string, extra ...style.Attr) ui.Element {
-	return ui.Text(s).Style(Type(role).Style(), style.Dynamic(func() style.Attr {
+	return ui.Text(s).Style(textStyle(role, m.variant), style.Dynamic(func() style.Attr {
 		return style.TextColor(m.variant().Color(token))
 	}), style.Of(extra...))
 }

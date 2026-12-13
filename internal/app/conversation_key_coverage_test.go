@@ -308,7 +308,7 @@ func TestWorkspaceConversationNativeMouseCopyCoverage(t *testing.T) {
 	a, tt := coverageConversationText(t, source)
 	box := convBounds(t, tt, source)
 	y := box.Center().Y
-	at := func(prefix string) float32 { return box.X + ui.ShapeText(prefix, Type("prose").Style(), 0).Width }
+	at := func(prefix string) float32 { return box.X + a.ctx.ShapeText(prefix, Type("prose").Style(), 0).Width }
 	drag := func(x1, x2 float32) { tt.Drag(ui.Point{X: x1, Y: y}, ui.Point{X: x2, Y: y}) }
 	drag(box.X+1, at(picked)-1)
 	stop := a.Target(StageRegion)
@@ -340,7 +340,7 @@ func TestWorkspaceConversationNativeVerticalSelectionKeyCoverage(t *testing.T) {
 	a, tt := coverageConversationText(t, source)
 	box := convBounds(t, tt, source)
 	y := box.Y + Type("prose").Line/2
-	x := box.X + ui.ShapeText("Prefix", Type("prose").Style(), 0).Width
+	x := box.X + a.ctx.ShapeText("Prefix", Type("prose").Style(), 0).Width
 	tt.Drag(ui.Point{X: box.X + 1, Y: y}, ui.Point{X: x - 1, Y: y})
 	stop := a.Target(StageRegion)
 	for _, tc := range []struct {

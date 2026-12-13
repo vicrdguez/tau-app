@@ -55,15 +55,17 @@ func TestNativeProjectAndCommands(t *testing.T) {
 	w.Run("wait", "--text", "Bind a project", "--gone", "--timeout", "6s")
 	w.Visible(`/home/vrod/src/render`)
 
+	w.Run("press", w.Element(`[button] "Switch to tau-paper"`), "--settle")
+	w.Run("press", w.Element(`[button] "Switch to tau-ink"`), "--settle")
 	w.Key("CmdOrCtrl+k")
 	assertField(t, w, `[textField] "Filter commands"`, "", true)
 	w.Run("type", "theme", "--settle")
-	w.Visible("theme: ember / soft / light")
+	w.Visible("cycle theme")
 	w.Key("Enter")
 	w.Visible("· a path on the server")
 	w.Key("CmdOrCtrl+,")
 	assertField(t, w, `[textField] "Filter settings"`, "", true)
-	w.Visible("ember-soft")
+	w.Visible("tau-paper")
 	w.Run("type", "motion", "--settle")
 	assertField(t, w, `[textField] "Filter settings"`, "motion", true)
 	w.Visible(`"on"`)
@@ -72,7 +74,7 @@ func TestNativeProjectAndCommands(t *testing.T) {
 	w.Key("Escape")
 	w.Visible("· a path on the server")
 	w.Key("Space", "h")
-	w.Visible("theme: ember / soft / light") // which-key is observed, not slept for
+	w.Visible("cycle theme") // which-key is observed, not slept for
 	w.Key("Escape")
 	w.Visible("· a path on the server")
 }

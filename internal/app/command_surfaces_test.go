@@ -284,7 +284,7 @@ func TestSettingsPreferencesPersistAndHelpShowsDefaultKeys(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	colon(tt, "theme")
 	tt.Key(0, ui.KeyEnter)
-	if a.theme.Get() != EmberSoft {
+	if a.theme.Get() != "tau-paper" {
 		t.Fatal("theme did not change live")
 	}
 }

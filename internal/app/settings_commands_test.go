@@ -117,10 +117,10 @@ func TestSettingsPreferencesIgnoreAndPreserveLegacyKeys(t *testing.T) {
 }
 
 func TestSettingsApplyForSessionWhenSaveFails(t *testing.T) {
-	for _, tc := range []struct{ name, why string }{
-		{"malformed", "line 2: invalid settings TOML"},
-		{"unreadable", "could not read settings.toml"},
-		{"unwritable", "could not save settings.toml"},
+	for _, tc := range []struct{ name, why, nextTheme string }{
+		{"malformed", "line 2: invalid settings TOML", "tau-paper"},
+		{"unreadable", "could not read settings.toml", "tau-paper"},
+		{"unwritable", "could not save settings.toml", "ember-soft"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, file := diskCommandProfile(t)
@@ -159,7 +159,7 @@ func TestSettingsApplyForSessionWhenSaveFails(t *testing.T) {
 			tt.Key(0, ui.KeyEscape)
 			tt.Key(ui.Cmd, ui.KeyComma)
 			tt.Type("theme")
-			assertSettingsText(t, tt, "ember-soft")
+			assertSettingsText(t, tt, tc.nextTheme)
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type("reading width")
 			tt.Key(ui.Ctrl, ui.KeyL)
@@ -167,7 +167,7 @@ func TestSettingsApplyForSessionWhenSaveFails(t *testing.T) {
 			assertSettingsText(t, tt, "not saved, so this lasts until you quit")
 			tt.Key(ui.Cmd, ui.KeyA)
 			tt.Type("theme")
-			assertSettingsText(t, tt, "ember-soft")
+			assertSettingsText(t, tt, tc.nextTheme)
 			assertSettingsSource(t, file, source)
 		})
 	}

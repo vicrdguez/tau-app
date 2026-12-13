@@ -1580,7 +1580,7 @@ fixture = {
     "hostile": hostile,
     "local": {
         "_note": "Device-local state of the laptop at 'now'. Not protocol.",
-        "config": {"server": "https://tau.tail4e2f.ts.net", "device": "laptop", "token": "in the macOS Keychain, item 'tau https://tau.tail4e2f.ts.net'", "theme": "ember"},
+        "config": {"server": "https://tau.tail4e2f.ts.net", "device": "laptop", "token": "in the macOS Keychain, item 'tau https://tau.tail4e2f.ts.net'", "theme": "tau-ink"},
         "sinceBase": {"at": BASE, "newestEvent": {"render-core": RCK["ev.b3"]["id"], "forecasts": FCK["ev.ask.linux"]["id"], "notes-cli": None}},
         "firstInput": {
             "notes-cli": {"2": "Add a `--json` flag to `notes list` so scripts can read the output.",

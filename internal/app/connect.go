@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"tau/design"
 	"tau/internal/client"
 	"tau/internal/edit"
 	"tau/internal/keys"
@@ -241,7 +239,7 @@ func connectFailure(err error, origin string) (connectProblemArea, string) {
 func (f *connectForm) view(a *App, _ Route) {
 	field := func(label, text string, next func() *ModalField) *ModalField {
 		return NewModalField(ModalFieldOptions{
-			Context: keys.Connect, Variant: f.root.Variant,
+			Context: keys.Connect, Variant: a.theme.Peek(),
 			Label: label, Text: text, Selection: edit.Selection{Anchor: len(text), Head: len(text)},
 			OnFocusMove: func(bool) { next().Focus() },
 		})
@@ -253,13 +251,7 @@ func (f *connectForm) view(a *App, _ Route) {
 		style.Align(style.Center), style.PaddingX(20)).Children(func() {
 		ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(600), style.Shrink(0),
 			style.PaddingTop(96), style.PaddingBottom(24), style.Gap(16)).Children(func() {
-			marks := connectWordmarks()
-			logo := marks[0]
-			if f.root.Variant == EmberLight {
-				logo = marks[1]
-			}
-			w, h := logo.Size()
-			ui.Icon(logo).Style(style.Height(44), style.Width(44*w/h)).Label("tau")
+			a.wordmark()
 			a.text("Connect to a tau server", "title.page", "state.attn")
 			f.drawField(a, "Server", f.server, false)
 			ui.Show(func() bool {
@@ -300,18 +292,6 @@ func (f *connectForm) drawProblem(a *App, area connectProblemArea) {
 			style.TextColor(a.paint("text.failed")), style.MarginLeft(120)).Role(ui.RoleStatus)
 	})
 }
-
-var connectWordmarks = sync.OnceValue(func() [2]*ui.SVG {
-	var marks [2]*ui.SVG
-	for i, theme := range []string{"dark", "light"} {
-		b, err := design.Brand.ReadFile("brand/tau-wordmark-on-" + theme + "-coral.svg")
-		if err != nil {
-			panic(err)
-		}
-		marks[i] = ui.MustParseSVG(b)
-	}
-	return marks
-})
 
 func (f *connectForm) drawField(a *App, label string, field *ModalField, masked bool) {
 	ui.Row().Style(style.Align(style.Center)).Children(func() {

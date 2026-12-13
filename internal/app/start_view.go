@@ -45,18 +45,11 @@ func (s *startPage) view(a *App, _ Route) {
 			preferred := .325*(a.width.Get().Height-headerHeight-bottomHeight) - 80
 			return max(12, min(preferred, viewport.Get().Height-size.Get().Height-8))
 		})).Children(func() {
-			marks := connectWordmarks()
-			w, h := marks[0].Size()
-			ui.Image(func() ui.ImageSource {
-				if a.theme.Get() == EmberLight {
-					return marks[1]
-				}
-				return marks[0]
-			}).Style(style.Size(44*w/h, 44), style.AlignSelf(style.Center), style.MarginBottom(36)).Label("tau")
+			a.wordmark().Style(style.AlignSelf(style.Center), style.MarginBottom(36))
 			// mygo includes the 1 DIP border in layout. Insets here give the
 			// reference's 19/11 DIP vertical and 15 DIP right insets.
 			ui.Column().Style(style.MinHeight(112), style.Padding(18, 14, 10, 7), style.Gap(6),
-				style.Background(a.paint("surface.raised")), style.Radius(emberTokens.surfaceRadius), style.BorderWidth(1),
+				style.Background(a.paint("surface.raised")), style.Radius(a.surfaceRadius), style.BorderWidth(1),
 				style.BorderColor(func() style.Color {
 					if !frozen() && a.Focus() == StageRegion && owner.scope.Get().mode == keys.Insert {
 						return a.Color("state.attn")
@@ -97,7 +90,6 @@ func (s *startPage) editor(a *App, owner *regionState, frozen func() bool) {
 	if s.attachmentUI != nil {
 		f.opts.OnPaste = func(clip ui.Clipboard) bool { return s.pasteAttachment(a, clip) }
 	}
-	f.state.Theme.Background = a.theme.Peek().Color("surface.raised")
 	f.state.LineNumbers = editor.LineNumbersOff
 	input := f.state.OnInput
 	var pin startLine

@@ -36,11 +36,7 @@ func Launch(demo bool) error {
 
 	const title = "tau"
 	mygo.App.SetName(title)
-	if o.Variant == EmberLight {
-		mygo.Theme.SetSource(mygo.ThemeLight)
-	} else {
-		mygo.Theme.SetSource(mygo.ThemeDark)
-	}
+	setNativeAppearance(o.Variant.dark())
 	background := o.Variant.Color("surface.read")
 	mygo.App.WhenReady(func() {
 		var window *mygo.Window
@@ -52,8 +48,22 @@ func Launch(demo bool) error {
 			Content: ui.View(func() {
 				o.Platform = NativePlatform(window)
 				MountRoot(o)
+				ctx := ui.Current()
+				ui.Watch(ctx.Theme, func(theme, prev *ui.Theme) {
+					if prev != nil && theme.Dark != prev.Dark {
+						setNativeAppearance(theme.Dark)
+					}
+				})
 			}),
 		})
 	})
 	return mygo.App.Run()
+}
+
+func setNativeAppearance(dark bool) {
+	if dark {
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	} else {
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	}
 }
