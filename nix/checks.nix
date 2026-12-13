@@ -1,32 +1,43 @@
 {
   pkgs,
+  go,
+  assets,
   release,
   root,
 }:
-let
-  inherit (release) craneLib common cargoArtifacts;
-in
 {
   package = release.package;
-  fmt = craneLib.cargoFmt {
-    inherit (common) src pname version;
-    cargoExtraArgs = "--all";
-  };
-  clippy = craneLib.cargoClippy (
-    common
-    // {
-      inherit cargoArtifacts;
-      cargoExtraArgs = "--locked --workspace";
-      cargoClippyExtraArgs = "--all-targets -- -D warnings";
-    }
-  );
-  test = craneLib.cargoTest (
-    common
-    // {
-      inherit cargoArtifacts;
-      cargoExtraArgs = "--locked --workspace";
-    }
-  );
+  test =
+    pkgs.runCommand "tau-test"
+      {
+        nativeBuildInputs = [ go ];
+        src = pkgs.lib.fileset.toSource {
+          inherit root;
+          fileset = pkgs.lib.fileset.unions [
+            release.sourceFiles
+            (root + /design/failure-catalogue.md)
+            (root + /design/tools/keymap-mutants.toml)
+          ];
+        };
+        TAU_ASSETS = assets;
+        GOENV = "off";
+        GOWORK = "off";
+        GOTOOLCHAIN = "local";
+        GOFLAGS = "-mod=vendor";
+        GOPROXY = "off";
+        GOSUMDB = "off";
+        CGO_ENABLED = "0";
+      }
+      ''
+        export GOCACHE="$TMPDIR/go-cache" GOPATH="$TMPDIR/go"
+        cp -R "$src" source
+        chmod u+w source
+        cd source
+        ln -s ${release.package.goModules} vendor
+        go vet ./...
+        go test ./...
+        touch "$out"
+      '';
   nixfmt =
     pkgs.runCommand "tau-nixfmt"
       {

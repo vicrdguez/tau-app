@@ -1,0 +1,195 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"tau/design"
+)
+
+// Variant is the name persisted in settings.toml. The zero value uses Ember.
+type Variant string
+
+const (
+	Ember      Variant = "ember"
+	EmberSoft  Variant = "ember-soft"
+	EmberLight Variant = "ember-light"
+)
+
+// Color returns a named Ember token, including tau aliases and syntax colours.
+func (v Variant) Color(token string) style.Color {
+	p := emberTokens.palettes[v]
+	if p == nil {
+		p = emberTokens.palettes[Ember]
+	}
+	c, ok := p[token]
+	if !ok {
+		panic("unknown Ember color: " + token)
+	}
+	return c
+}
+
+// UITheme supplies mygo's palette and control defaults. Install it with
+// Context.SetTheme; the metrics stay the same across all three variants.
+func (v Variant) UITheme() *ui.Theme {
+	c := v.Color
+	font := Type("ui")
+	return &ui.Theme{
+		Dark:           v != EmberLight,
+		Background:     c("surface.read"),
+		Surface:        c("surface.bar"),
+		SurfaceHover:   c("surface.cursor.side"),
+		SurfacePressed: c("surface.selection"),
+		Border:         c("border.hairline"),
+		BorderStrong:   c("border.strong"),
+		Text:           c("fg.default"),
+		TextMuted:      c("fg.muted"),
+		Accent:         c("state.attn"),
+		AccentHover:    c("state.attn"),
+		AccentPressed:  c("state.attn"),
+		AccentText:     c("surface.read"),
+		InactiveAccent: c("fg.muted"),
+		Danger:         c("state.blocked"),
+		Warning:        c("kind.code"),
+		Success:        c("state.ok"),
+		Selection:      c("surface.selection"),
+		Focus:          c("rule.focus"),
+		FocusRingWidth: 1,
+		Scrollbar:      c("rule.note_leader"),
+		Radius:         emberTokens.surfaceRadius,
+		Spacing:        emberTokens.spacing,
+		Font:           font.Family,
+		FontSize:       font.Size,
+	}
+}
+
+// TypeStyle holds one role from the shared type scale. Size and Line are DIPs.
+type TypeStyle struct {
+	Family     string
+	Size, Line float32
+	Weight     style.Weight
+}
+
+func (t TypeStyle) Style() style.Attr {
+	return style.Of(style.Font(t.Family), style.FontSize(t.Size), style.LineHeight(t.Line/t.Size), style.FontWeight(t.Weight))
+}
+
+// Type returns the typography for a role such as "prose", "ui.small" or "peek.h1".
+func Type(role string) TypeStyle {
+	t, ok := emberTokens.types[role]
+	if !ok {
+		panic("unknown Ember type role: " + role)
+	}
+	return t
+}
+
+// MotionEnabled applies the app's motion preference and the desktop's
+// Reduce Motion setting to app-owned animations and timers.
+func MotionEnabled(enabled bool, prefs ui.Preferences) bool {
+	return enabled && !prefs.ReduceMotion
+}
+
+type tokenTable struct {
+	palettes                           map[Variant]map[string]style.Color
+	types                              map[string]TypeStyle
+	surfaceRadius, pillRadius, spacing float32
+}
+
+var emberTokens = loadEmberTokens()
+
+func loadEmberTokens() tokenTable {
+	var raw struct {
+		Variants map[Variant]map[string]json.RawMessage
+		Type     map[string][4]json.RawMessage
+		Space    map[string]float32
+		Radius   struct{ Surface, Pill float32 }
+		Tau      struct {
+			Aliases map[string]string
+			Type    map[string][4]json.RawMessage
+		}
+	}
+	decodeToken(design.Tokens, &raw)
+
+	palettes := make(map[Variant]map[string]style.Color, 3)
+	for _, variant := range []Variant{Ember, EmberSoft, EmberLight} {
+		colors := make(map[string]style.Color)
+		for group, data := range raw.Variants[variant] {
+			if group == "syntax" {
+				var syntax map[string]struct{ Color string }
+				decodeToken(data, &syntax)
+				for name, token := range syntax {
+					colors[group+"."+name] = style.Hex(token.Color)
+				}
+			} else {
+				var entries map[string]string
+				decodeToken(data, &entries)
+				for name, hex := range entries {
+					colors[group+"."+name] = style.Hex(hex)
+				}
+			}
+		}
+		for alias, token := range raw.Tau.Aliases {
+			color, ok := colors[token]
+			if !ok {
+				panic("unknown Ember alias target: " + token)
+			}
+			colors[alias] = color
+		}
+		palettes[variant] = colors
+	}
+
+	types := make(map[string]TypeStyle)
+	for _, entries := range []map[string][4]json.RawMessage{raw.Type, raw.Tau.Type} {
+		for name, fields := range entries {
+			var t TypeStyle
+			for i, field := range []any{&t.Family, &t.Size, &t.Line, &t.Weight} {
+				decodeToken(fields[i], field)
+			}
+			types[name] = t
+		}
+	}
+	return tokenTable{
+		palettes: palettes, types: types, spacing: raw.Space["2"],
+		surfaceRadius: raw.Radius.Surface, pillRadius: raw.Radius.Pill,
+	}
+}
+
+func decodeToken(data []byte, dst any) {
+	if err := json.Unmarshal(data, dst); err != nil {
+		panic(fmt.Errorf("design/tokens.json: %w", err))
+	}
+}
+
+// RegisterFonts loads the Nix-packaged faces from $TAU_ASSETS/fonts.
+// Call it before mounting a window. Missing or unreadable faces are errors;
+// mygo keeps the registered bytes for the life of the process.
+func RegisterFonts() error {
+	dir := os.Getenv("TAU_ASSETS")
+	if dir == "" {
+		return fmt.Errorf("TAU_ASSETS is not set; it must name the tau runtime asset directory")
+	}
+	for _, group := range []struct {
+		family, prefix string
+		faces          []string
+	}{
+		{Type("prose").Family, "IosevkaEtoile", []string{"Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic"}},
+		{Type("mono").Family, "Iosevka", []string{"Regular", "Italic", "Medium", "SemiBold", "Bold"}},
+	} {
+		for _, face := range group.faces {
+			path := filepath.Join(dir, "fonts", group.prefix+"-"+face+".ttf")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if err := ui.RegisterFont(data, group.family); err != nil {
+				return fmt.Errorf("register %s: %w", path, err)
+			}
+		}
+	}
+	return nil
+}

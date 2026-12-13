@@ -10,7 +10,10 @@
 // back, so a test can (re)write the file at any time, e.g. just before an `input`:
 //   "some text"                              -> a text answer
 //   {"tool": "record_forecast", "arguments": {...}}  -> a tool call (stopReason toolUse)
+//   {"blocks":[{"thinking":"Plan"}, {"text":"Answer"}, {"tool":"read","arguments":{...}}]}
+// Streams the blocks in order; a tool call ends the message with toolUse.
 // An empty or missing file falls back to echo.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -18,6 +21,8 @@ import {
 	createModels,
 	fauxAssistantMessage,
 	fauxProvider,
+	fauxText,
+	fauxThinking,
 	fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -35,17 +40,34 @@ const nextStep = () => {
 	return steps[0];
 };
 
-const lastUserText = (context) => {
-	const user = [...context.messages].reverse().find((m) => m.role === "user");
-	if (user === undefined) return "";
-	return typeof user.content === "string"
-		? user.content
-		: user.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+const echo = (context) => {
+	const content = context.messages.findLast((m) => m.role === "user")?.content ?? "";
+	if (typeof content === "string") return `echo: ${content}`;
+	const image = content.find((block) => block.type === "image");
+	if (image) {
+		const digest = createHash("sha256").update(Buffer.from(image.data, "base64")).digest("hex");
+		return `image digest ${digest.slice(0, 16)}`;
+	}
+	return `echo: ${content.filter((c) => c.type === "text").map((c) => c.text).join("")}`;
 };
 const answer = (context) => {
 	const step = nextStep();
-	if (step === undefined) return fauxAssistantMessage(`echo: ${lastUserText(context)}`);
+	if (step === undefined) return fauxAssistantMessage(echo(context));
 	if (typeof step === "string") return fauxAssistantMessage(step);
+	if (Array.isArray(step.blocks)) {
+		const blocks = step.blocks.map((b) => {
+			if (typeof b.thinking === "string") return fauxThinking(b.thinking);
+			if (typeof b.text === "string") return fauxText(b.text);
+			return fauxToolCall(b.tool, b.arguments ?? {});
+		});
+		return fauxAssistantMessage(blocks, { stopReason: blocks.some((b) => b.type === "toolCall") ? "toolUse" : "stop" });
+	}
+	if (step.expectImage) {
+		const content = context.messages.findLast((m) => m.role === "user")?.content;
+		const matches = Array.isArray(content) && content.some((block) => block.type === "image"
+			&& createHash("sha256").update(Buffer.from(block.data, "base64")).digest("hex") === step.expectImage);
+		if (!matches) return fauxAssistantMessage("The test model did not receive the expected review image.");
+	}
 	return fauxAssistantMessage([fauxToolCall(step.tool, step.arguments ?? {})], {
 		stopReason: "toolUse",
 	});

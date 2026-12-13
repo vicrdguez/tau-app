@@ -1,4 +1,4 @@
-# tau desktop keymap: the one declarative table for the rune client and a future TUI.
+# tau desktop keymap: the declarative table for the native client and a future TUI.
 # Semantics: reference/grammar.md. Lint rules: reference/grammar.md §12. Calls named in `wire`: client.md §4.
 # Tiers: local (no server effect) · write (a call that changes server state) · decide (an answer: readback + y).
 # Key syntax: <leader> <C-x> <M-x> <S-x> <D-x> (D = Cmd, GUI only) <CR> <Esc> <Tab> <BS>, printable keys otherwise.
@@ -20,10 +20,12 @@ jumplist_size = 100
 global = ""
 list = "global"                    # Home, Conversations, Timeline, Faults, Projects
 sidebar = "list"                   # the sidebar while it has the keys: places, open items, Server
+metrics = "list"
 reader = "global"
+chart = "global"
 conversation = "reader"
 decision = "reader"
-project = "reader"                 # the Project view's option fields
+project = "global"                 # the Project view's rows
 editor = "global"                  # editable text; never authority
 composer = "editor"                # a conversation's input
 note = "editor"                    # a decision note (range or whole)
@@ -33,10 +35,10 @@ start = "editor"                   # the start page's composer
 hint = "global"
 # Floats that take the keys: each a root of its own, so nothing of global passes (no leader, no :, no ⌘K under them).
 picker = ""                        # palette, find, project, workflow (with the models), model, thinking, filter
-bind = ""                          # the bind float's two text fields (Insert) and the bind and add-extension checklists (Command)
+bind = ""                          # Bind's text fields (Insert) and the Bind, Add, and Remove checklists (Command)
 readback = ""                      # the answer readback and send-again
 reply = ""                         # the not-recorded reply an answer readback turns into
-confirm = ""                       # the y/n float before bind, addExtensions and pairing over plain HTTP
+confirm = ""                       # the y/n float before Bind, Add, Remove, and plain-HTTP pairing
 outbox = ""                        # the outbox float
 server = ""                        # the Server float
 peek = ""                          # the K float over a list or an open item
@@ -60,14 +62,14 @@ settings = ""                      # the settings float (␣hs, :settings, ⌘,)
 
 # Reserved builtin sets: local tier by definition, countable, used by KL2 for prefix checks.
 [builtin]
-reader_motions = ["j", "k", "h", "l", "w", "b", "e", "0", "$", "gg", "G", "{", "}", "(", ")", "H", "M", "L",
-                  "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zz", "zt", "zb", "zl", "zh", "n", "N", "*", "#", "/", "?",
-                  "v", "V"]                # v V enter Visual in a reader (grammar §2)
+reader_motions = ["j", "k", "gg", "G", "{", "}", "H", "M", "L",
+                  "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>", "zz", "zt", "zb", "/", "?", "n", "N",
+                  "v", "V"]                # v V select whole blocks (grammar §2)
 list_motions = ["j", "k", "gg", "G", "<C-d>", "<C-u>", "n", "N", "/", "?"]
-editor_normal = ["h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "gg", "G", "f", "t", "F", "T", ";", ",",
-                 "d", "c", "y", "dd", "yy", "cc", "D", "C", "x", "p", "P", "J", "u", "<C-r>", ".", "v", "V",
-                 "i", "a", "I", "A", "o", "O", "r", "n", "N", "/", "?", "%"]
-editor_textobjects = ["iw", "aw", "ip", "ap", "is", "as", "i\"", "a\"", "i(", "a(", "i[", "a[", "i{", "a{", "iq", "aq", "ib", "ab"]
+editor_normal = ["h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "gg", "G",
+                 "d", "c", "y", "dd", "yy", "cc", "D", "C", "x", "p", "P", "J", "u", "<C-r>", "v", "V",
+                 "i", "a", "I", "A", "o", "O", "r"]
+editor_textobjects = ["iw", "aw"]
 editor_insert = ["<Esc>", "jk", "<C-w>", "<C-u>", "<C-CR>", "<S-Tab>", "<C-t>", "<C-d>", "<C-j>", "<C-k>", "<C-f>", "<C-n>", "<C-p>", "<Tab>", "<BS>"]
 visual = ["<Esc>"]                 # leaves Visual, in readers and editors
 hint = ["<Esc>", "a", "s", "d", "f", "g", "h", "j", "k", "l"]
@@ -144,8 +146,10 @@ ex = "yank-clip"
 desc = "yank to clipboard"
 tier = "local"
 kind = "operator"
-ctx = ["reader", "editor"]
-keys = [{ mode = "n", ctx = "global", seq = "<leader>y" }, { mode = "v", ctx = "global", seq = "<leader>y" }]
+ctx = ["conversation", "decision", "composer", "note", "connect", "start"]
+keys = [{ mode = "n", ctx = "conversation", seq = "<leader>y" }, { mode = "v", ctx = "conversation", seq = "<leader>y" },
+        { mode = "n", ctx = "decision", seq = "<leader>y" }, { mode = "v", ctx = "decision", seq = "<leader>y" },
+        { mode = "n", ctx = "editor", seq = "<leader>y" }, { mode = "v", ctx = "editor", seq = "<leader>y" }]
 
 [[command]]
 id = "open.messages"
@@ -260,6 +264,16 @@ ctx = ["global"]
 keys = [{ mode = "n", ctx = "global", seq = "<leader>op" }]
 
 [[command]]
+id = "open.metrics"
+ex = "metrics"
+desc = "metrics"
+tier = "local"
+kind = "command"
+jump = true
+ctx = ["global"]
+keys = [{ mode = "n", ctx = "global", seq = "<leader>om" }]
+
+[[command]]
 id = "open.server"
 ex = "server"
 desc = "server and streams"
@@ -292,11 +306,11 @@ keys = [{ mode = "n", ctx = "global", seq = "<leader>ht" }]
 [[command]]
 id = "help.settings"
 ex = "settings"
-desc = "settings: theme, width, keys"
+desc = "settings: theme, width, motion"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "The settings float: the theme, the reading width, motion, and every key a command has, each movable to another (settings.toml at the client root keeps them). ⌘, is the macOS alias."
+note = "The settings float: the theme, the reading width, and motion. settings.toml at the client root keeps them. ⌘, is the macOS alias."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>hs" }, { mode = "n", ctx = "global", seq = "<D-,>" }]
 
 [[command]]
@@ -308,16 +322,6 @@ kind = "command"
 ctx = ["conversation"]
 note = "G on the last entry also resumes follow."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>tf" }]
-
-[[command]]
-id = "toggle.source"
-ex = "source"
-desc = "basis as source text"
-tier = "local"
-kind = "command"
-ctx = ["decision"]
-note = "Shows the basis text in mono with no Markdown, so a note can take any exact character range."
-keys = [{ mode = "n", ctx = "global", seq = "<leader>ts" }]
 
 [[command]]
 id = "toggle.hidden"
@@ -344,8 +348,8 @@ ex = "details"
 desc = "details panel"
 tier = "local"
 kind = "command"
-ctx = ["conversation", "decision"]
-note = "The right panel of a view's secondary facts: a conversation's settings, decisions and events; a decision's extension, conversation, basis and then task. Hidden at first; remembered on this device. 'details' in the title block does the same."
+ctx = ["conversation", "decision", "chart"]
+note = "The right panel of a view's secondary facts: a conversation's settings, decisions and events; a decision's extension, conversation, basis and then task; a chart's metric schema and limits. Hidden at first; remembered on this device. 'details' in the title block does the same."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>td" }]
 
 # ───────────────────────────── moving: jumps, hints, goto ─────────────────────────────
@@ -407,8 +411,8 @@ desc = "open external link"
 tier = "local"
 kind = "command"
 confirm_local = true
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "gx" }]
+ctx = ["conversation", "decision"]
+keys = [{ mode = "n", ctx = "conversation", seq = "gx" }, { mode = "n", ctx = "decision", seq = "gx" }]
 
 [[command]]
 id = "float.close"
@@ -441,9 +445,11 @@ desc = "open / edit under cursor"
 tier = "local"
 kind = "command"
 jump = true
-ctx = ["list", "reader"]
-note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation). In the sidebar: the place or open item, and the stage gets the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
-keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" }, { mode = "n", ctx = "reader", seq = "<CR>" }]
+ctx = ["list", "conversation", "decision", "project"]
+note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: the place or open item, and the stage gets the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
+keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" },
+        { mode = "n", ctx = "conversation", seq = "<CR>" }, { mode = "n", ctx = "decision", seq = "<CR>" },
+        { mode = "n", ctx = "project", seq = "<CR>" }]
 
 [[command]]
 id = "group.next"
@@ -468,6 +474,129 @@ ctx = ["list", "outbox"]
 note = "A fault row or a failed-run row: hidden on this device until it fails again (x again shows it while ␣th is on). An outbox entry: forgotten on this device. Never a server call."
 keys = [{ mode = "n", ctx = "list", seq = "x" }, { mode = "ob", ctx = "outbox", seq = "x" }]
 
+# ───────────────────────────── Metrics ─────────────────────────────
+
+[[command]]
+id = "metrics.unpin"
+ex = "unpin-chart"
+desc = "unpin chart"
+tier = "local"
+kind = "command"
+ctx = ["metrics"]
+keys = [{ mode = "n", ctx = "metrics", seq = "x", shadows = "parent" }]
+
+[[command]]
+id = "metrics.restore"
+ex = "restore-pin"
+desc = "restore the last unpin"
+tier = "local"
+kind = "command"
+ctx = ["metrics"]
+keys = [{ mode = "n", ctx = "metrics", seq = "u" }]
+
+[[command]]
+id = "chart.new"
+ex = "new-chart"
+desc = "new chart"
+tier = "local"
+kind = "command"
+ctx = ["metrics", "chart"]
+keys = [{ mode = "n", ctx = "metrics", seq = "<leader>mn" }, { mode = "n", ctx = "chart", seq = "<leader>mn" }]
+
+[[command]]
+id = "chart.time"
+ex = "chart-time"
+desc = "move the time cursor"
+tier = "local"
+kind = "motion"
+jump = false
+countable = true
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "h" }, { mode = "n", ctx = "chart", seq = "l" }]
+
+[[command]]
+id = "chart.strip"
+ex = "chart-strip"
+desc = "move between strips"
+tier = "local"
+kind = "motion"
+jump = false
+countable = true
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "j" }, { mode = "n", ctx = "chart", seq = "k" }]
+
+[[command]]
+id = "chart.metric"
+ex = "chart-metric"
+desc = "choose metric"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mm" }]
+
+[[command]]
+id = "chart.project"
+ex = "chart-project"
+desc = "choose project"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>pf" }]
+
+[[command]]
+id = "chart.range"
+ex = "chart-range"
+desc = "choose range"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mr" }]
+
+[[command]]
+id = "chart.split"
+ex = "chart-split"
+desc = "split by attribute"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mg" }]
+
+[[command]]
+id = "chart.keep"
+ex = "chart-keep"
+desc = "keep only a value"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mf" }]
+
+[[command]]
+id = "chart.plot"
+ex = "chart-plot"
+desc = "choose plot"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mt" }]
+
+[[command]]
+id = "chart.pin"
+ex = "pin-chart"
+desc = "pin / update pin"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "<leader>mp" }]
+
+[[command]]
+id = "chart.limits"
+ex = "chart-limits"
+desc = "what the chart can't show"
+tier = "local"
+kind = "command"
+ctx = ["chart"]
+keys = [{ mode = "n", ctx = "chart", seq = "K", shadows = "parent" }]
+
 # ───────────────────────────── conversation (␣c) ─────────────────────────────
 
 [[command]]
@@ -488,8 +617,8 @@ desc = "start the conversation"
 tier = "write"
 kind = "command"
 ctx = ["start"]
-wire = ["create", "input"]
-note = "Sends create for the drawn project and workflow (or model), then input with the text; the page becomes that conversation. Empty or white-space text: nothing. Over 1 MiB: nothing is sent. Off, with the text read-only, from the press until create replies or times out; auto-repeat never fires it. A workflow whose options have errors opens them instead and keeps the text. A lost create reply is never resent (client.md §2.4)."
+wire = ["create", "setModel", "input"]
+note = "Sends create for the drawn project and workflow (or model), then, for a bare agent thinking above off, setModel with its level, then input with the text once setModel has any reply; the page becomes that conversation. Empty or white-space text: nothing. Over 1 MiB: nothing is sent. Off, with the text read-only, from the press until create replies or times out; auto-repeat never fires it. A workflow whose options have errors opens them instead and keeps the text. A lost create reply is never resent (client.md §2.4)."
 keys = [{ mode = "n", ctx = "start", seq = "<D-CR>", tui_alt = "<CR>" },
         { mode = "i", ctx = "start", seq = "<D-CR>", tui_alt = "<C-CR>" }]
 
@@ -511,7 +640,7 @@ desc = "start page: workflow or model"
 tier = "local"
 kind = "command"
 ctx = ["start"]
-note = "One flat list: the project's workflows, then one bare-agent row per model. In Normal and in Insert, like start.project. Off while create is in flight."
+note = "One flat list: the project's workflows, then one bare-agent row per model. A model row keeps the bare agent's thinking level (else off) and opens the thinking picker; Esc there keeps the model. In Normal and in Insert, like start.project. Off while create is in flight."
 keys = [{ mode = "n", ctx = "start", seq = "<M-w>", tui = "kitty", tui_alt = "<leader>pw" },
         { mode = "i", ctx = "start", seq = "<M-w>", tui = "kitty", tui_alt = "<leader>pw" }]
 
@@ -622,10 +751,12 @@ ex = "fold"
 desc = "toggle fold"
 tier = "local"
 kind = "command"
-ctx = ["reader"]
+ctx = ["conversation", "decision"]
 note = "Tool blocks, folded tool groups, thinking blocks, long inputs. In a conversation reader, za and Enter toggle the fold under the cursor; a press also toggles a tool row, tool group or thinking line and puts the cursor there. An opened tool row shows full input above output when its summary omits fields or lines."
-keys = [{ mode = "n", ctx = "reader", seq = "za" }, { mode = "n", ctx = "reader", seq = "zo" }, { mode = "n", ctx = "reader", seq = "zc" },
-        { mode = "n", ctx = "reader", seq = "zR" }, { mode = "n", ctx = "reader", seq = "zM" }]
+keys = [{ mode = "n", ctx = "conversation", seq = "za" }, { mode = "n", ctx = "conversation", seq = "zo" }, { mode = "n", ctx = "conversation", seq = "zc" },
+        { mode = "n", ctx = "conversation", seq = "zR" }, { mode = "n", ctx = "conversation", seq = "zM" },
+        { mode = "n", ctx = "decision", seq = "za" }, { mode = "n", ctx = "decision", seq = "zo" }, { mode = "n", ctx = "decision", seq = "zc" },
+        { mode = "n", ctx = "decision", seq = "zR" }, { mode = "n", ctx = "decision", seq = "zM" }]
 
 [[command]]
 id = "textobject.tau"
@@ -633,8 +764,8 @@ ex = "textobjects"
 desc = "message / paragraph objects"
 tier = "local"
 kind = "textobject"
-ctx = ["reader"]
-chars = { m = "message", p = "paragraph", s = "sentence", w = "word" }
+ctx = ["conversation", "decision"]
+chars = { m = "message", p = "paragraph" }
 keys = []
 
 [[command]]
@@ -643,8 +774,9 @@ ex = "yank"
 desc = "yank text"
 tier = "local"
 kind = "operator"
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "y" }, { mode = "v", ctx = "reader", seq = "y" }]
+ctx = ["conversation", "decision"]
+keys = [{ mode = "n", ctx = "conversation", seq = "y" }, { mode = "v", ctx = "conversation", seq = "y" },
+        { mode = "n", ctx = "decision", seq = "y" }, { mode = "v", ctx = "decision", seq = "y" }]
 
 # ───────────────────────────── decision: notes ─────────────────────────────
 
@@ -655,7 +787,7 @@ desc = "note on a range"
 tier = "local"
 kind = "operator"
 ctx = ["decision"]
-note = "c{motion} or c in Visual: a note on that source range of the basis text (UTF-16 code units of text). gc is its alias."
+note = "c{motion} or c in Visual: a note on whole blocks (UTF-16 code units of the basis text). gc is its alias."
 keys = [{ mode = "n", ctx = "decision", seq = "c" }, { mode = "v", ctx = "decision", seq = "c" },
         { mode = "n", ctx = "decision", seq = "gc", alias_of = "note.annotate" }, { mode = "v", ctx = "decision", seq = "gc", alias_of = "note.annotate" }]
 
@@ -666,7 +798,7 @@ desc = "note on paragraph or selection"
 tier = "local"
 kind = "command"
 ctx = ["decision"]
-note = "Normal: the block under the cursor. Visual: the selection, or the blocks it touches when it crosses markup."
+note = "Normal: the block under the cursor or blocks touched by a mouse selection. Visual: the selected blocks."
 keys = [{ mode = "n", ctx = "decision", seq = "<leader>mn" }, { mode = "v", ctx = "decision", seq = "<leader>mn" }]
 
 [[command]]
@@ -718,8 +850,8 @@ desc = "undo draft change"
 tier = "local"
 kind = "command"
 countable = true
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "u" }]
+ctx = ["decision"]
+keys = [{ mode = "n", ctx = "decision", seq = "u" }]
 
 [[command]]
 id = "draft.redo"
@@ -728,8 +860,8 @@ desc = "redo draft change"
 tier = "local"
 kind = "command"
 countable = true
-ctx = ["reader"]
-keys = [{ mode = "n", ctx = "reader", seq = "<C-r>" }]
+ctx = ["decision"]
+keys = [{ mode = "n", ctx = "decision", seq = "<C-r>" }]
 
 # ───────────────────────────── answer (␣a): the decide tier ─────────────────────────────
 
@@ -780,8 +912,19 @@ tier = "write"
 kind = "command"
 ctx = ["global"]
 wire = ["addExtensions"]
-note = "The project the current view names, else the last one used on this device, else the picker asks first. A checklist of the server's extensions not in the project (Space ticks), then a y/n confirm: an extension can't be removed."
+note = "The project the current view names, else the last one used on this device, else the picker asks first. A checklist of the server's extensions not in the project (Space ticks), then a y/n confirm."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>pa" }]
+
+[[command]]
+id = "project.remove"
+ex = "remove-extensions"
+desc = "remove extensions"
+tier = "write"
+kind = "command"
+ctx = ["global"]
+wire = ["removeExtensions"]
+note = "The project the current view names, else the last one used on this device, else the picker asks first. A checklist of the project's extensions, including missing ones (Space ticks), then a y/n confirm."
+keys = [{ mode = "n", ctx = "global", seq = "<leader>pr" }]
 
 [[command]]
 id = "project.options"
@@ -801,7 +944,7 @@ desc = "filter list: project, state"
 tier = "local"
 kind = "command"
 ctx = ["list"]
-note = "Conversations, Timeline and Faults: a project; Conversations also a state (failed, running, idle). Each place keeps one filter, never global. Home and Projects have none. Opening a place from a Project view, or Home's more-failed-runs line, sets it."
+note = "Conversations, Timeline, Faults and Metrics: a project; Conversations also a state (failed, running, idle). Each place keeps one filter, never global. Home and Projects have none. Opening a place from a Project view, or Home's more-failed-runs line, sets it."
 keys = [{ mode = "n", ctx = "list", seq = "<leader>pf" }]
 
 [[command]]
@@ -811,7 +954,7 @@ desc = "edit option field"
 tier = "local"
 kind = "command"
 ctx = ["project"]
-note = "model: the model picker; enum: the choice picker; string and number: an inline editor; secret: a masked editor, never prefilled; boolean: toggles."
+note = "model: the model picker, then the thinking picker; the model is drafted at the value's level at once, and a level drafts model:level; enum: the choice picker; string and number: an inline editor; secret: a masked editor, never prefilled; boolean: toggles."
 keys = [{ mode = "n", ctx = "project", seq = "i" }]
 
 [[command]]
@@ -884,7 +1027,7 @@ desc = "retry the call, same body"
 tier = "write"
 kind = "command"
 ctx = ["outbox", "conversation", "project"]
-wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions"]
+wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions"]
 note = "The outbox entry under the cursor, or the view's unknown outcome: the exact stored body and request ID. Never an answer: an answer entry reads 'open the decision to send it again' (␣ar there). Never a create either: the start page keeps its text and Cmd-Enter there tries again. setModel and setOptions entries restored after a restart can't be retried; set the value again where it lives."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>rt" }, { mode = "ob", ctx = "outbox", seq = "<leader>rt" }]
 
@@ -958,7 +1101,7 @@ desc = "confirm or cancel"
 tier = "local"
 kind = "modal"
 ctx = ["confirm"]
-note = "The bind, add-extension and plain-HTTP pairing confirm. y goes on; n, Esc, q cancel. The badge reads READBACK in its plain form (not the answer's solid coral)."
+note = "The confirm float for Bind, Add, Remove, and plain-HTTP pairing. y goes on; n, Esc, q cancel. The badge reads READBACK in its plain form (not the answer's solid coral)."
 keys = [{ mode = "rb", ctx = "confirm", seq = "y" }, { mode = "rb", ctx = "confirm", seq = "n" },
         { mode = "rb", ctx = "confirm", seq = "<Esc>" }, { mode = "rb", ctx = "confirm", seq = "q" }]
 
@@ -997,16 +1140,26 @@ keys = [{ mode = "c", ctx = "picker", seq = "<C-j>" }, { mode = "c", ctx = "pick
         { mode = "c", ctx = "picker", seq = "<Esc>" }, { mode = "c", ctx = "picker", seq = "<C-c>" }]
 
 [[command]]
+id = "picker.refresh-models"
+ex = "-"
+desc = "refresh models"
+tier = "local"
+kind = "modal"
+ctx = ["picker"]
+note = "Ask the server to refresh its model list. Available in pickers that list models."
+keys = [{ mode = "c", ctx = "picker", seq = "<C-r>" }]
+
+[[command]]
 id = "settings.keys"
 ex = "-"
 desc = "settings float keys"
 tier = "local"
 kind = "modal"
 ctx = ["settings"]
-note = "C-j C-k move (the float's own Down and Up too); C-h C-l change a value (Left and Right too); Enter changes a value or takes a new key for the row: the keys pressed next bypass the keymap, Enter keeps them, BS takes the last back, Esc and C-c cancel, four at most; C-x puts back the row's design key; Esc and C-c close. Typing filters. These keys never move."
+note = "C-j C-k move (Down and Up too); C-h C-l change a value (Left and Right too); Enter changes the selected value. Esc and C-c close. Typing filters."
 keys = [{ mode = "c", ctx = "settings", seq = "<C-j>" }, { mode = "c", ctx = "settings", seq = "<C-k>" },
         { mode = "c", ctx = "settings", seq = "<C-h>" }, { mode = "c", ctx = "settings", seq = "<C-l>" },
-        { mode = "c", ctx = "settings", seq = "<CR>" }, { mode = "c", ctx = "settings", seq = "<C-x>" },
+        { mode = "c", ctx = "settings", seq = "<CR>" },
         { mode = "c", ctx = "settings", seq = "<Esc>" }, { mode = "c", ctx = "settings", seq = "<C-c>" }]
 
 [[command]]

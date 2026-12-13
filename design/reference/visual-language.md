@@ -72,7 +72,7 @@ Chrome is told from content by lane, surface, size and case, not by face: conten
 ## 3. Reading layout
 
 - **Measure:** prose in reading columns wraps at **840 px**, about 112 average characters of Etoile at 14 px. The conversation's column is the measure plus 56 px, 896 px by default: its boxes reach 16 px past the text on each side, and a 24 px gutter left of them holds the speaker marks (§6). Every line of its text starts on one x. Forms keep their 600/640 px columns. Wider panes centre the column.
-- **Wrapping:** rune's native wrap (UAX #14), no inserted hyphens, no inserted characters: copied text equals the source bytes. IDs, paths, key names and inline code up to 40 characters never break: inline code is a drawn pill; IDs and paths in prose are transparent pills, only when they contain a break opportunity (`-`, `/`, `.`). A longer token wraps anywhere.
+- **Wrapping:** follow Unicode line-break rules (UAX #14). Never insert hyphens or other characters. Copied text equals the source bytes. IDs, paths, key names and inline code up to 40 characters never break: inline code is a drawn pill; IDs and paths in prose are transparent pills, only when they contain a break opportunity (`-`, `/`, `.`). A longer token wraps anywhere.
 - **Line breaks:** in every rendered Markdown (basis, inputs, agent text, records, peek), a single newline is a line break, as in a chat or a GitHub comment. Paragraphs are separated by a blank line.
 - **Blocks that don't wrap** (tables) start at the text column's left edge and grow right to the pane's content edge, or to the column's edge where a margin or a panel sits beside it (the decision's notes margin, the details panel); beyond it they scroll, and each clipped edge shows a 32 px fade, a 2 px `fg.muted` edge rule and a `caret--right`.
 - **Truncation:** labels end in `…`; paths keep their leaf (`…/notes-cli`); IDs never truncate, and a span that holds one (a faulted task's `after w1:6:design#1`) shows whole or not at all; the one exception is a faulted task's kind in a Failed row, which is cut with `…` before its `after` span drops (`spec.md` §4.7); a facts or since-line drops whole parts from its end; numbers and times drop whole, never cut. Rows drop whole fields from the right.
@@ -190,7 +190,7 @@ Every state mark has its own silhouette, so colour-vision deficiency loses nothi
 
 ### 4.7 Syntax
 
-rune-kit's scanners, colour only (never weight or slant): keyword orange, string olive, number and constant mauve, comment `fg.muted`, type and function gold, property and punctuation `fg.alt`, diff `+` olive and `−` rose. No coral and no background. Languages the kit doesn't know render plain, with the label still shown.
+The mygo syntax highlighter changes colour only, never weight or slant: keyword orange, string olive, number and constant mauve, comment `fg.muted`, type and function gold, property and punctuation `fg.alt`, diff `+` olive and `−` rose. No coral and no background. Unsupported languages render as plain text with the language label.
 
 ## 5. Surfaces, elevation, radius
 
@@ -200,7 +200,7 @@ rune-kit's scanners, colour only (never weight or slant): keyword orange, string
 | 1 | the containers (§1.1); chips, count tags, code blocks, the notice band | containers 1 px `border.hairline`; code a 2 px gold left rule | none |
 | 2 | floats | 1 px `border.hairline` and a 2 px coral top rule | upward: `0 -14px 40px rgba(0,0,0,.45)` (Light `rgba(60,48,24,.22)`) |
 
-**Radius:** `radius.surface` 6 on containers and floats; `radius.pill` 4 on key chips, count tags, hint labels, inline code, the coral Answer and the failed-row tint; 0 on rows, bands, the sidebar and every region. Inline code takes `radius.pill` where rune's in-text pill accepts a radius; at the pinned rune version that pill has fixed metrics (about 5 pt), unmeasured (`../open-questions.md` §3). No translucency, no blur.
+**Radius:** `radius.surface` 6 on containers and floats; `radius.pill` 4 on key chips, count tags, hint labels, inline code, the coral Answer and the failed-row tint; 0 on rows, bands, the sidebar and every region. No translucency, no blur.
 
 ## 6. Icons and marks
 
@@ -221,7 +221,7 @@ IBM Carbon icons (`@carbon/icons` 11.90.0, Apache-2.0), drawn as SVG paths and t
 | a waiting or queued task | Carbon `hourglass` | `fg.muted` |
 | local draft | Carbon `edit` | sage |
 | offline, reconnecting | ring | `fg.muted` |
-| sidebar rows and kinds | `add` new, `search` find, `home`, `chat` conversation and Conversations, `time` Timeline, `folder` project and Projects, outline diamond decision, `settings` Server | `fg.muted`; `fg.alt` on the current row |
+| sidebar rows and kinds | `add` new, `search` find, `home`, `chat` conversation and Conversations, `time` Timeline, `folder` project and Projects, `chart--column` Metrics, outline diamond decision, `settings` Server | `fg.muted`; `fg.alt` on the current row |
 | the sidebar toggle | `side-panel--close` (shown), `side-panel--open` (hidden) | `fg.muted` |
 | who speaks: your message, the agent's | Carbon `user` by `input`, Carbon `bot` by `agent`; 14 px | steel (`state.stale`); `fg.muted` |
 
@@ -233,7 +233,7 @@ The failed `×` replaces the octagon everywhere: the sidebar, Home, the lists, t
 
 ## 7. Motion
 
-Motion shows what your own key or press just did. Each motion uses a critically damped rune spring, with no overshoot. The `motion_ms` tokens specify perceptual durations, not a deadline for the last settling frame.
+Motion shows what your own key or press just did. Each motion uses a critically damped spring, with no overshoot. The `motion_ms` tokens specify perceptual durations, not a deadline for the last settling frame.
 
 - A bottom float, which-key included, is one opaque surface at the stage's foot, and its top edge is the only thing that moves: it glides on the 200 ms `panel` spring whenever the float's height changes. Opening rises from behind the bottom bar, the coral top rule and the head leading. Closing is the same motion back down; the float is inert from the key that closes it, and the next key acts on the page at once. A new height (which-key's next table, a query that keeps fewer rows, a float that replaces another) glides from wherever the edge is, while the content changes at once. The page is hidden up to the edge on every frame. What the float would cover rides the edge: it stays still until the edge reaches it, then keeps the same distance above it on every frame, and comes back down with it (`spec.md` §4). Nothing the edge doesn't reach moves.
 - The sidebar slides from the window's left edge and back on the 200 ms `panel` spring, beside the stage or over it. Beside, the stage moves with it. The sidebar stays opaque on exit, so its text never mixes with the page beneath it.
@@ -279,3 +279,20 @@ From `../brand/`. The name is written `tau` everywhere but the logo.
 - **The Dock icon:** `tau-icon-coral`, with a badge carrying the `◆` count while it is above 0.
 
 Coral in the brand is the one coral that doesn't follow the keyboard or mean "needs you". It sits only in these three places, never beside a count, so it can't be read as one.
+
+## 12. Charts
+
+A Metrics chart (`../spec.md` §5.10) plots time buckets along x and scales values along y. Stroke widths stay in points. Axis labels and the readout are ordinary text beside the plot. Charts use the existing colour tokens.
+
+- **Marks.** Bars fill `fg.muted`, 6.09 / 6.30 / 5.95 : 1 on `surface.read` (Ember / Soft / Light), with a 1 px gap between bars. The bar under the time cursor fills `fg`, so the cursor shows in the data as well as under it. A measured zero draws a 1 px mark in the bar's ink and width at the baseline or signed zero line, while a gap draws nothing. A line is 1.5 px `fg`. A histogram's band from min to max fills `border.strong`, with the mean line over it, and the band under the time cursor fills `fg.muted`.
+- **Why those tokens.** Bars in `fg.alt` stand 7.8:1 against the stage and 1.5:1 from body text, so a board of strips would be the loudest thing in the app. A band in `border.hairline` is 1.30:1 on the stage and 1.11:1 under the cursor column, below `tau.fill_cue_min` (1.15, §4.4). `border.strong` is 1.67 / 1.72 / 1.84 on the stage and 1.43 / 1.45 / 1.56 under the cursor.
+- **Signed bars** stand about a zero line (`border.strong`) at half height. Both signs fill `fg.muted`. Olive and rose label outcomes only (§4.2, rule 5).
+- **The newest bucket** draws as a 1 px `fg.muted` outline. A histogram's last line segment is dashed.
+- **Axes.** A 1 px `border.strong` baseline and two `border.hairline` rules at the middle and top ticks. The y ticks stand in a 56 px column at the plot's right (`mono.small` `fg.muted`), so every number on the page sits at the right: the ticks, the strips' figures and the pins' figures. The top tick has half a line of headroom so its text stays inside the chart. The x labels (`mono.small` `fg.muted`) read in the copy rules' forms (`../spec.md` §8): `Nov 8` at each midnight for 7 days; `20:00` every 4 hours for 24 hours, with `Nov 14` at midnight; and every 10 minutes for 1 hour. Leave out a label if it overlaps the previous visible label or extends past the plot's right edge.
+- **Sharing the width.** Text stays inside the chart and clear of other text and the plot. Reserve at least a quarter of the chart for the plot: even a 392 px peek then has 98 px for up to 96 time buckets. Measure the widest figure first (minimum 64 px in a split, 44 px in a peek; 56 px for full-chart ticks). In a split, use a 180 px label unless that leaves less than 400 px of plot, then use 120 px. A peek starts at 140 px. To keep the plot floor, narrow the label first, cutting it with `…`. Stop at 72 px so a name still shows a few characters. Only then break a figure that doesn't fit at its ` · `, with mean above max, both right-aligned inside the row. Never cut a number.
+- **The time cursor.** Its column gets a `surface.cursor.read` band behind the marks, through every strip. In a split chart the selected strip gets the same band as a row, and its label and figure turn `fg`. While the stage has the keys, a 2 px coral bar sits under the column, 2 px below the selected strip's baseline, so it shows only where the column crosses the selected strip. That bar is the page's one coral cursor (§4.3). Without the keys, the column and the row keep their bands and the bar goes (§1). On the board, the pin under the cursor gets the list's usual band and coral bar. The peek has no cursor.
+- **Unknown.** A bucket with a null value draws no mark. The outline `?` (Carbon `help`, 11 px, `state.unknown`) sits under the baseline at that bucket, the silhouette §4.6 gives unknown, so it can't read as an empty bucket. The readout's unknown line says why.
+- **Content.** Descriptions, attribute values and strip labels are extension text. They render as plain lines, never as chips or coloured text (§8).
+- **Motion.** None. A refresh, a new cut, a range and every cursor move land within one frame (§7). No bar grows in.
+
+**Strips replace series colours.** A split chart draws one strip per value on one shared scale, not one plot with a colour per series. §4.2 gives every hue one meaning: olive means ok, rose means failed, sage means a project. A palette of six series colours would either break those meanings or need six new neutral tones that look alike. Strips need no new colour, and they read like the app's lists. They also need no "top 4 and others" rule that could hide a group.

@@ -1,25 +1,14 @@
 {
-  description = "tau app: the native desktop client of a tau server";
+  description = "tau: the native desktop client of a tau server";
 
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0";
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-    crane.url = "github:ipetkov/crane";
-    # The tau server the end-to-end test runs against (nix run .#e2e).
-    tau.url = "github:vicrdguez/tau/render-core";
+    # The server used by the end-to-end tests.
+    tau.url = "github:vicrdguez/tau/trunk";
   };
 
   outputs =
-    {
-      nixpkgs,
-      rust-overlay,
-      crane,
-      tau,
-      ...
-    }:
+    { nixpkgs, tau, ... }:
     let
       inherit (nixpkgs) lib;
       root = ./.;
@@ -31,48 +20,34 @@
       perSystem = lib.genAttrs supportedSystems (
         system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ rust-overlay.overlays.default ];
-          };
-          toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          pkgs = import nixpkgs { inherit system; };
           assets = import ./nix/assets.nix { inherit pkgs root; };
+          go = import ./nix/go-toolchain.nix { inherit pkgs; };
           release = import ./nix/package.nix {
             inherit
               pkgs
-              crane
-              toolchain
+              go
               assets
               root
               ;
           };
-          launchers = {
-            default = pkgs.writeShellScriptBin "tau" ''
-              exec ${release.package}/bin/tau-app "$@"
-            '';
-            demo = pkgs.writeShellScriptBin "demo" ''
-              exec ${release.package}/bin/tau-app --demo "$@"
-            '';
-          };
           commands = import ./nix/commands.nix {
             inherit
               pkgs
-              toolchain
+              go
               assets
+              release
               ;
-            inherit (release.common) buildInputs;
-            inherit (release) runtimeLibraries;
             tau = tau.packages.${system};
           };
         in
         {
           inherit
             pkgs
-            toolchain
+            go
             assets
-            commands
             release
-            launchers
+            commands
             ;
         }
       );
@@ -84,10 +59,9 @@
     {
       apps = lib.mapAttrs (
         _: s:
-        (lib.mapAttrs (name: command: app "${command}/bin/${name}") s.commands.apps)
+        lib.mapAttrs (name: command: app "${command}/bin/${name}") s.commands.apps
         // {
-          default = app "${s.launchers.default}/bin/tau";
-          demo = app "${s.launchers.demo}/bin/demo";
+          default = app "${s.release.package}/bin/tau";
         }
       ) perSystem;
       devShells = lib.mapAttrs (_: s: { default = s.commands.shell; }) perSystem;
@@ -104,7 +78,12 @@
       checks = lib.mapAttrs (
         _: s:
         import ./nix/checks.nix {
-          inherit (s) pkgs release;
+          inherit (s)
+            pkgs
+            go
+            assets
+            release
+            ;
           inherit root;
         }
       ) perSystem;

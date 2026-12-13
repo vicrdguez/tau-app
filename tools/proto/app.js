@@ -254,6 +254,14 @@
     'conversation-hostile': { screen: 'conv', conv: 'hostile/2', hostile: true, extraOpenAll: [{ project: 'hostile', kind: 'conversation', id: 2 }, { project: 'hostile', kind: 'decision', id: 'w1:4:design#1' }, { project: 'hostile', kind: 'conversation', id: 3 }] },
     'home-light': { of: 'home', light: true },
     'decision-light': { of: 'decision-note-insert', light: true },
+    'metrics-board': { screen: 'metrics', cur: 0 },
+    'metrics-board-light': { of: 'metrics-board', light: true },
+    'metrics-board-empty': { screen: 'metrics', pins: [] },
+    'metrics-chart': { screen: 'metrics', chart: 'tokens', details: true },
+    'metrics-chart-split': { screen: 'metrics', chart: 'tokens-split' },
+    'metrics-chart-histogram': { screen: 'metrics', chart: 'phase' },
+    'metrics-metric-picker': { of: 'metrics-board', float: 'metric', mode: 'COMMAND', focus: 'float' },
+    'metrics-keep-picker': { of: 'metrics-chart-split', float: 'keep', mode: 'COMMAND', focus: 'float' },
     'narrow-800': { sheet: ['narrow-home', 'narrow-conversation', 'narrow-decision'], width: 800, labels: ['home at 800 px · the sidebar hidden by itself', 'conversation at 800 px', 'decision at 800 px · notes inline'] },
     'narrow-home': { of: 'home', width: 800, sub: true },
     'narrow-conversation': { of: 'conversation-streaming', width: 800, sub: true },
@@ -306,7 +314,7 @@
     const homeOn = v === 'home' || v === 'faults';
     return `<aside class="side${sideFocus ? ' focused' : ''}" data-ctx="${sideFocus ? 'sidebar' : 'global'}"><div class="brand"><img class="appicon" src="../../design/brand/tau-icon-small-coral.svg" alt=""><div class="bt"><div class="bn">tau</div>${srv}</div></div>
       <div class="nav">${place('add', 'New', v === 'start', K('␣cn'))}${place('search', 'Find', false, K('␣.'))}</div>
-      <div class="nav">${place('home', 'Home', homeOn, `<span class="tags">${tagsHTML(ctx)}</span>`, 'home')}${place('chat', 'Conversations', v === 'convs')}${place('time', 'Timeline', v === 'timeline')}${place('folder', 'Projects', false)}</div>
+      <div class="nav">${place('home', 'Home', homeOn, `<span class="tags">${tagsHTML(ctx)}</span>`, 'home')}${place('chat', 'Conversations', v === 'convs')}${place('time', 'Timeline', v === 'timeline')}${place('folder', 'Projects', false)}${place('chart--column', 'Metrics', v === 'metrics')}</div>
       ${open ? `<div class="seclab">Open</div><div class="opens">${open}</div>` : ''}
       <div class="sfoot">${place('settings', 'Server')}</div></aside>`;
   }
@@ -579,7 +587,8 @@
     doc += `<div class="cgh first">Work</div><div class="fsec">
       <div class="frow"><span class="fw">Conversations</span><span class="fs">${cs.length}${nr ? ` ${dot} ${nr} running` : ''}${nf ? ` ${dot} ${nf} failed` : ''}</span></div>
       <div class="frow"><span class="fw">Open decisions</span><span class="fs">${nd2}</span></div>
-      <div class="frow"><span class="fw">Faults</span><span class="fs">${nfa}</span></div></div>`;
+      <div class="frow"><span class="fw">Faults</span><span class="fs">${nfa}</span></div>
+      <div class="frow"><span class="fw">Metrics</span></div></div>`;
     doc += `<div class="cgh">Extensions</div><div class="fsec">${P.extensions.map((n) => { const o = opts.find((x) => x.extension === n); const nerr = o ? o.errors.length : 0;
       return `<div class="frow"><span class="fk">${n}</span><span class="fv al">${extInfo(n).workflow ? 'workflow' : 'tool'}</span><span class="fs${nerr ? ' rosew' : ''}">${nerr ? `${nerr} to set` : 'all set'}</span></div>`; }).join('')}</div>
       <div class="fnote">An extension can't be removed from a project.</div>`;
@@ -603,6 +612,172 @@
     ctx.crumb = crumbOf(['Projects', `<span class="pj">${P.project}</span>`]);
     ctx.save = nd ? `<span class="save">${I('edit')}<span>${nd} not saved</span>${K(':w')}</span>` : '';
     return `<div class="wpage" data-ctx="project"><div class="doc">${doc}</div></div>`;
+  }
+
+  // ───────────── Metrics ─────────────
+  const MXs = window.MX;
+  const tokenPin = MXs.pins[0];
+  const tokenChart = { ...tokenPin, range: '7d' };
+  const pinKey = MXs.key('chart.pin', 'chart');
+  const sig3 = (x) => (x >= 100 ? String(Math.round(x)) : x >= 10 ? x.toFixed(1) : x.toFixed(2));
+  const fmtTok = (v) => (v < 1000 ? String(Math.round(v)) : v < 1e6 ? `${sig3(v / 1e3)} k` : `${sig3(v / 1e6)} M`);
+  const span = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : ms < 10000 ? `${(ms / 1000).toFixed(1)} s` : ms < 60000 ? `${Math.floor(ms / 1000)} s` : ms < 3600000 ? `${Math.floor(ms / 60000)} m` : `${Math.floor(ms / 3600000)} h ${Math.floor((ms % 3600000) / 60000)} m`);
+  const fmtV = (unit, v) => (unit === 'token' ? `${fmtTok(v)} tokens` : unit === 'USD' ? (v >= 1 ? `$${v.toFixed(2)}` : `$${v.toPrecision(3)}`) : unit === 'ms' ? span(v) : Math.round(v).toLocaleString('en'));
+  const trimZ = (t) => t.replace(/(\.\d*?)0+(?=\s|$)/, '$1').replace(/\.(?=\s|$)/, '');
+  const tickV = (unit, v) => (!v ? '0' : unit === 'token' ? trimZ(fmtTok(v)) : unit === 'USD' ? `$${v < 1 ? v.toFixed(2) : v}` : unit === 'ms' ? span(v) : String(v));
+  const niceTop = (v, unit) => {
+    if (unit === 'ms' && v >= 60000) return niceTop(v / 60000) * 60000;
+    const p = 10 ** Math.floor(Math.log10(v || 1));
+    for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+    return 10 * p;
+  };
+  const sum = (a) => a.reduce((x, y) => x + (y || 0), 0);
+  const dayOf = (t) => `${MON[new Date(t).getUTCMonth()]} ${new Date(t).getUTCDate()}`;
+  const today = (t) => new Date(t).toISOString().slice(0, 10) === new Date(MXs.NOW).toISOString().slice(0, 10);
+  // a bucket in the copy's time forms: today's clock time alone, another day's with its date; the newest bucket ends "now"
+  const bucketWords = (r, i) => { const { b, n } = MXs.R[r]; const s0 = MXs.start(r) + i * b; const a = today(s0) ? hm(s0) : `${dayOf(s0)} ${hm(s0)}`; return i === n - 1 ? `${a} to now` : `${a} to ${hm(s0 + b)}`; };
+  const xLabels = (r) => {
+    const { b, n } = MXs.R[r], s0 = MXs.start(r), all = n * b, out = [];
+    const step = r === '7d' ? 24 * MXs.HOUR : r === '24h' ? 4 * MXs.HOUR : 10 * MXs.MIN;
+    for (let t = Math.ceil(s0 / step) * step; t < s0 + all; t += step) out.push([(t - s0) / all, r === '7d' || hm(t) === '00:00' ? dayOf(t) : hm(t)]);
+    return out;
+  };
+  // Use the app's view box: x counts buckets, y counts thousandths of the scale.
+  const VB = (n, inner) => `<svg class="pl" viewBox="0 0 ${n} 1000" preserveAspectRatio="none">${inner}</svg>`;
+  const NSS = 'vector-effect="non-scaling-stroke" shape-rendering="crispEdges"';
+  function svgBars(vals, top, { cur = null, signed = false } = {}) {
+    const n = vals.length;
+    return VB(n, vals.map((v, i) => {
+      if (!v) return '';
+      const hh = Math.max(signed ? 30 : 12, (Math.abs(v) / top) * (signed ? 480 : 1000));
+      const y = signed ? (v > 0 ? 500 - hh : 500) : 1000 - hh;
+      const st = i === n - 1 ? 'fill:none;stroke:var(--muted);stroke-width:1px' : `fill:var(--${i === cur ? 'fg' : 'muted'})`;
+      return `<rect x="${i + 0.08}" y="${y}" width="0.84" height="${hh}" style="${st}" ${NSS}/>`;
+    }).join(''));
+  }
+  function svgHist(bk, top, { cur = null } = {}) {
+    const n = bk.length, Y = (v) => 1000 - Math.min(1, v / top) * 1000;
+    let band = '', segs = [[]];
+    bk.forEach((x, i) => {
+      if (!x.count || x.sum == null) { segs.push([]); return; }
+      const y1 = Y(x.max), hh = Math.max(14, Y(x.min) - y1);
+      const st = i === n - 1 ? 'fill:none;stroke:var(--muted);stroke-width:1px' : `fill:var(--${i === cur ? 'muted' : 'strong'})`;
+      band += `<rect x="${i + 0.08}" y="${y1}" width="0.84" height="${hh}" style="${st}" ${NSS}/>`;
+      segs[segs.length - 1].push([i + 0.5, Y(x.sum / x.count), i === n - 1]);
+    });
+    const line = (pts, dash) => `<polyline points="${pts.map(([x, y]) => `${x},${y}`).join(' ')}" style="fill:none;stroke:var(--fg);stroke-width:1.5px${dash ? ';stroke-dasharray:3 3' : ''}" vector-effect="non-scaling-stroke"/>`;
+    const lines = segs.filter((g) => g.length > 1).map((g) => (g[g.length - 1][2] ? line(g.slice(0, -1)) + line(g.slice(-2), true) : line(g))).join('');
+    return VB(n, band + lines);
+  }
+  // plots that share one time axis: rows of [label] [plot] [figure, or the y ticks]. The time cursor is one neutral column across
+  // the rows; the selected row has the neutral row band; the coral 2 px bar sits only where the two cross, under the baseline.
+  function grid({ rows, n, cur = null, selRow = 0, lab = 0, fig = 0, gap = 16, h, pt = 4, pb = 6, ticks = null, xl = null, zero = false, cls = '' }) {
+    const x0 = lab ? lab + gap : 0, xr = fig ? fig + gap : 0;
+    const body = rows.map((r, ri) => {
+      const sel = rows.length > 1 && ri === selRow;
+      const col = cur != null ? `<div class="cb" style="left:${(cur / n) * 100}%;width:${100 / n}%;top:-${pt}px;bottom:-${pb}px"></div>` : '';
+      const bar = cur != null && ri === selRow ? `<div class="curbar" style="left:${(cur / n) * 100}%;width:${100 / n}%"></div>` : '';
+      const rules = ticks ? '<div class="rl" style="top:0"></div><div class="rl" style="top:50%"></div>' : '';
+      const unk = (r.unknown || []).map((i) => `<span class="unk" style="left:${((i + 0.5) / n) * 100}%">${I('help')}</span>`).join('');
+      const right = ticks ? `<div class="yt" style="width:${fig}px;top:${pt}px;bottom:${pb}px">${ticks.map(([f, t]) => `<span style="top:${f * 100}%">${t}</span>`).join('')}</div>`
+        : fig ? `<span class="sfig" style="width:${fig}px">${r.figure || ''}</span>` : '';
+      return `<div class="srow${sel ? ' sel' : ''}"><div class="si" style="height:${h + pt + pb}px">${lab ? `<span class="slab" style="width:${lab}px" data-spoof>${esc(r.label)}</span>` : ''}<div class="pa" style="left:${x0}px;right:${xr}px;top:${pt}px;bottom:${pb}px">${col}${rules}${r.svg}<div class="bl${zero ? ' z' : ''}"></div>${bar}${unk}</div>${right}</div></div>`;
+    }).join('');
+    const xh = xl ? `<div class="xl" style="margin-left:${x0}px;margin-right:${xr}px">${xl.filter(([f]) => f < 0.94).map(([f, t]) => `<span style="left:${f * 100}%">${t}</span>`).join('')}</div>` : '';
+    return `<div class="grid${cls ? ' ' + cls : ''}">${body}${xh}</div>`;
+  }
+  const histStats = (bk) => { const ok = bk.filter((x) => x.count && x.sum != null); const c = sum(ok.map((x) => x.count)); return { count: sum(bk.map((x) => x.count)), mean: sum(ok.map((x) => x.sum)) / c, max: Math.max(...ok.map((x) => x.max)), min: Math.min(...ok.map((x) => x.min)) }; };
+  const unknownBuckets = (bk) => bk.flatMap((x, i) => (x.count && x.sum == null ? [i] : []));
+  const totals = (buckets) => buckets.map((b) => b.sum);
+  const strips = (groups) => [...groups].map(([label, buckets]) => {
+    const values = totals(buckets);
+    return { label, values, total: sum(values) };
+  }).sort((a, b) => b.total - a.total);
+  function pinPlot(p) {
+    const { kind, unit } = MXs.definition(p.metric), { all } = MXs.rollup(p), n = all.length;
+    if (kind === 'histogram') {
+      const st = histStats(all);
+      return { n, figure: `mean ${span(st.mean)} ${dot} max ${span(st.max)}`, svg: svgHist(all, niceTop(st.max, unit)), unknown: unknownBuckets(all) };
+    }
+    const v = totals(all), total = sum(v);
+    if (kind === 'upDownCounter') return { n, zero: true, figure: `net ${total > 0 ? '+' : ''}${total}`, svg: svgBars(v, Math.max(...v.map(Math.abs)), { signed: true }) };
+    return { n, figure: fmtV(unit, total), svg: svgBars(v, niceTop(Math.max(...v))) };
+  }
+  const filterWords = (filters = {}) => Object.entries(filters).map(([attr, value]) => `${plain(attr)} ${plain(value)}`);
+  function pinHTML(p, sel) {
+    const d = pinPlot(p);
+    const cut = [...(p.by ? [`by ${plain(p.by)}`] : []), ...filterWords(p.filters)].join(` ${dot} `);
+    return `<div class="rw pin${sel ? ' sel' : ''}" data-row="pin"><div class="pinh"><span class="mname">${plain(p.metric)}</span>${cut ? `<span class="pw">${cut}</span>` : ''}<span class="pr2">${MXs.R[p.range].words}</span><span class="fig">${d.figure}</span></div>${grid({ rows: [{ svg: d.svg, unknown: d.unknown }], n: d.n, h: 40, pt: 2, pb: 6, zero: d.zero })}</div>`;
+  }
+  function pinPeek(p) {
+    const { all: buckets, groups } = MXs.rollup(p), order = strips(groups), all = totals(buckets), n = all.length;
+    const top = niceTop(Math.max(...order.flatMap((s) => s.values)));
+    const rows = order.map(({ label, values, total }) => ({ label, figure: fmtTok(total), svg: svgBars(values, top) }));
+    return `<div class="pt"><span class="mname big">${p.metric}</span></div>
+      <div class="pf"><span class="pj">${p.project}</span> ${dot} by model ${dot} kind output ${dot} ${MXs.R[p.range].words}</div>
+      <div class="pc"><b>${fmtV('token', sum(all))}</b> in the ${MXs.R[p.range].words} where kind is output, summed over every provider</div>
+      <div class="ph">by model<span class="rr">one scale, 0 to ${trimZ(fmtTok(top))} per ${MXs.R[p.range].per}</span></div>
+      ${grid({ rows, n, selRow: -1, lab: 140, fig: 44, gap: 12, h: 26, pt: 3, pb: 5, cls: 'peekgrid' })}
+      <div class="ph">newest bucket<span class="rr">still filling</span></div>
+      <div class="pc"><span class="mrt">${bucketWords(p.range, n - 1)}</span> ${dot} so far <b>${fmtV('token', all[n - 1])}</b></div>`;
+  }
+  function metricsBoard(s, W, ctx) {
+    ctx.viewCtx = 'metrics';
+    ctx.crumb = crumbOf(['Metrics', 'all projects']);
+    const pins = s.pins || MXs.pins;
+    let h = '<div class="ptitle h1">Metrics</div>';
+    if (!pins.length) return `<div class="lcol mboard" data-ctx="metrics">${h}<div class="empty">No pinned charts yet ${dot} ${K(MXs.key('chart.new', 'metrics'))} makes one</div></div>${ctx.peek ? '<aside class="peek" data-ctx="metrics"></aside>' : ''}`;
+    const groups = [];
+    for (const p of pins) { let g = groups.find((x) => x.project === p.project); if (!g) groups.push((g = { project: p.project, pins: [] })); g.pins.push(p); }
+    let k = 0;
+    h += groups.map((g) => `<div class="lgh">${g.project} <span class="s">${g.pins.length} chart${g.pins.length > 1 ? 's' : ''}</span></div><div class="rows">${g.pins.map((p) => pinHTML(p, k++ === s.cur)).join('')}</div>`).join('');
+    return `<div class="lcol mboard" data-ctx="metrics">${h}</div>${ctx.peek ? `<aside class="peek" data-ctx="metrics">${pinPeek(pins[s.cur])}</aside>` : ''}`;
+  }
+  // the chart view: the facts line is the chart's cut, each part a hint target that opens its picker (␣mr ␣mg ␣mf ␣mt)
+  const cutPart = (k, v, edited) => `<span class="cpart">${edited ? I('edit') : ''}<span class="ck">${k}</span><span class="cv">${v}</span></span>`;
+  function metricsChart(s, W, ctx) {
+    ctx.viewCtx = 'chart';
+    const R = MXs.R, at = (t) => Math.round((t - MXs.start('7d')) / R['7d'].b);
+    let c;
+    if (s.chart === 'tokens') {
+      const chart = { ...tokenChart, by: undefined, filters: {} };
+      const v = totals(MXs.rollup(chart).all), n = v.length, cur = v.indexOf(Math.max(...v.slice(0, -1))), top = niceTop(Math.max(...v));
+      const attrs = Object.keys(MXs.definition(chart.metric).attributes);
+      c = { ...chart, split: 'none', keep: 'every value', plotWords: 'default: total per 2 h as bars', act: seg(pinKey, 'pin'),
+        summary: `<b>${fmtV('token', sum(v))}</b> in the last 7 days, summed over every ${esc(attrs.slice(0, -1).join(', '))} and ${esc(attrs.at(-1))}`,
+        plot: grid({ rows: [{ svg: svgBars(v, top, { cur }) }], n, cur, fig: 56, h: 280, pt: 0, pb: 0, ticks: [[0, tickV('token', top)], [0.5, tickV('token', top / 2)], [1, '0']], xl: xLabels('7d') }),
+        read: `<span class="mrt">${bucketWords('7d', cur)}</span>${dot}<b>${fmtV('token', v[cur])}</b>` };
+    } else if (s.chart === 'tokens-split') {
+      const { all: buckets, groups } = MXs.rollup(tokenChart), all = totals(buckets), order = strips(groups);
+      const cur = at(Date.UTC(2026, 10, 13, 14)), selRow = order.findIndex((s) => s.label === 'claude-sonnet-4-5');
+      const selected = order[selRow], top = niceTop(Math.max(...order.flatMap((s) => s.values)));
+      const rows = order.map(({ label, values, total }, ri) => ({ label, figure: fmtTok(total), svg: svgBars(values, top, { cur: ri === selRow ? cur : null }) }));
+      c = { ...tokenChart, changed: 'range', split: tokenChart.by, keep: filterWords(tokenChart.filters).join(` ${dot} `), plotWords: 'default: total per 2 h as bars', act: seg(pinKey, 'update pin'),
+        summary: `<b>${fmtV('token', sum(all))}</b> in the last 7 days where kind is output, summed over every provider`, sub: `one strip per model, on one scale from 0 to ${trimZ(fmtTok(top))} tokens per 2 h`,
+        plot: grid({ rows, n: all.length, cur, selRow, lab: 180, fig: 64, h: 34, pt: 6, pb: 8, xl: xLabels('7d'), cls: 'strips' }),
+        read: `<span class="mrt">${bucketWords('7d', cur)}</span>${dot}<span>${plain(selected.label)}</span>&nbsp;<b>${fmtV('token', selected.values[cur])}</b>${dot}every model <b>${fmtV('token', all[cur])}</b>` };
+    } else {
+      const chart = MXs.pins.find((p) => p.metric === 'pi.durable.phase.duration');
+      const { all: bk } = MXs.rollup(chart), n = bk.length, cur = n - 1, st = histStats(bk), top = niceTop(st.max, 'ms'), unknown = unknownBuckets(bk);
+      const last = bk[cur];
+      c = { ...chart, split: 'none', keep: filterWords(chart.filters).join(` ${dot} `), plotWords: 'default: mean per 15 min over min to max', act: seg(pinKey, 'pin'),
+        summary: `<b>${st.count} measurements</b> in the last 24 hours where phase is implement, merged over every task and outcome ${dot} mean <b>${span(st.mean)}</b> ${dot} max <b>${span(st.max)}</b> ${dot} min <b>${span(st.min)}</b>`,
+        plot: grid({ rows: [{ svg: svgHist(bk, top, { cur }), unknown }], n, cur, fig: 56, h: 280, pt: 0, pb: 0, ticks: [[0, tickV('ms', top)], [0.5, tickV('ms', top / 2)], [1, '0']], xl: xLabels('24h'), cls: 'withunk' }),
+        read: `<span class="mrt">${bucketWords('24h', cur)}</span>${dot}so far <b>${last.count} measurements</b>${dot}mean <b>${span(last.sum / last.count)}</b>${dot}max <b>${span(last.max)}</b>`,
+        read2: unknown.map((i) => `<div class="mread2">${MK.unk}<span class="mrt">${bucketWords('24h', i)}</span>${dot}<span>unknown: a measurement was not a finite number</span></div>`).join('') };
+    }
+    ctx.crumb = crumbOf(['Metrics', `<span class="pj">${plain(c.project)}</span>`, `<span class="mname">${plain(c.metric)}</span>`]);
+    const facts = [cutPart('range', R[c.range].words, c.changed === 'range'), cutPart('split', c.split), cutPart('keep', c.keep), cutPart('plot', c.plotWords)].join(`<span class="dt">·</span>`);
+    const def = MXs.definition(c.metric);
+    const dp = s.details ? `<aside class="dpanel" data-ctx="chart"><div class="lg"><div class="lh">About</div>
+        <div class="li"><span class="k">metric</span><span class="v mono">${plain(def.name)}</span></div><div class="li"><span class="k">from</span><span class="v">${plain(def.source)}</span></div>
+        <div class="li"><span class="k">kind</span><span class="v">${def.kind}</span></div><div class="li"><span class="k">unit</span><span class="v">${plain(def.unit)}</span></div>
+        <div class="li"><span class="k">bucket</span><span class="v">${R[c.range].per}</span></div><div class="li"><span class="k">refresh</span><span class="v">${R[c.range].refresh}</span></div></div>
+      <div class="lg"><div class="lh">Description</div><div class="dtx">${plain(def.description)}</div></div>
+      <div class="lg"><div class="lh">Attributes</div><div class="dtx">${Object.keys(def.attributes).map(plain).join(` ${dot} `)}</div></div>
+      <div class="lg"><div class="lh">It can't show</div><div class="dtx">the tokens of one request</div><div class="dtx">a rate finer than ${R[c.range].per}</div></div></aside>` : '';
+    return { acts: c.act, stage: `<div class="mcol mchart${s.details ? ' withd' : ''}" data-ctx="chart">${titleBlock(`<span class="tl">${c.metric}</span>`, facts, { details: s.details })}
+      <div class="msum">${c.summary}</div>${c.sub ? `<div class="msub">${c.sub}</div>` : ''}${c.plot}<div class="mread">${c.read}</div>${c.read2 || ''}</div>${dp}` };
   }
 
   // ───────────── Connect (spec §5.1) ─────────────
@@ -694,6 +869,32 @@
           <span class="k" style="align-self:start;padding-top:2px">extensions</span><span class="v"><div class="chk">${exts.map((e) => `<div class="ci${e.name === 'w1' ? ' on sel' : ''}">${I(e.name === 'w1' ? 'checkbox--checked' : 'checkbox')}<span class="n">${e.name}</span><span class="s">${e.workflow ? 'workflow' : 'tool'}</span></div>`).join('')}</div></span></div>`,
         hints: fk(['Tab'], 'toggle') + fk(['⏎'], 'bind') + fk(['Esc'], 'cancel') });
     }
+    if (f === 'metric') {
+      const project = MXs.pins[s.cur].project;
+      const extensions = W.projects.find((p) => p.project === project).extensions;
+      const sources = [...extensions, 'tau', 'pi-ai', 'pi-durable'];
+      const groups = sources.map((g) => MXs.catalogue.filter((m) => m.source === g)).filter((ms) => ms.length);
+      const body = groups.map((ms, gi) => `<div class="fgh">${plain(ms[0].source)}<span class="n">${ms.length}</span></div>` + ms.map((m, i) => `<div class="prow${gi === 0 && i === 0 ? ' sel' : ''}"><span class="mname mw">${plain(m.name)}</span><span class="md3" data-spoof>${plain(m.description)}</span><span class="x">${m.kind} ${dot} ${m.unit === 'token' ? 'tokens' : plain(m.unit || 'no unit')}</span></div>`).join('')).join('');
+      return shell({ title: 'Metric', sub: `for a new chart in <span class="pj">${plain(project)}</span>`, body,
+        input: `<span class="fin"><span class="bc"></span><span class="cnt">${groups.flat().length} metrics</span></span>`, hints: fk(['⏎'], 'choose') + fk(['Esc'], 'back') });
+    }
+    if (f === 'keep') {
+      const { metric, project, range, by, filters } = tokenChart, def = MXs.definition(metric);
+      const groups = Object.keys(def.attributes).filter((name) => name !== by).map((name) => {
+        const other = Object.fromEntries(Object.entries(filters).filter(([attr]) => attr !== name));
+        const totals = new Map();
+        for (const r of MXs.rows({ ...tokenChart, filters: other })) {
+          const v = r.attributes[name];
+          totals.set(v, (totals.get(v) || 0) + r.sum);
+        }
+        const values = def.attributes[name].values;
+        const entries = values ? values.filter((v) => totals.has(v)).map((v) => [v, totals.get(v)]) : [...totals].sort(([, a], [, b]) => b - a);
+        return [name, [[undefined, sum([...totals.values()])], ...entries]];
+      });
+      const body = groups.map(([name, rows]) => `<div class="fgh">${plain(name)}<span class="n">${rows.length}</span></div>` + rows.map(([v, fig]) => `<div class="prow${filters[name] !== undefined && filters[name] === v ? ' sel' : ''}"><span class="n">${plain(v ?? `any ${name}`)}</span><span class="x">${filters[name] === v ? `current ${dot} ` : ''}${fmtV(def.unit, fig)}</span></div>`).join('')).join('');
+      return shell({ title: 'Keep only', sub: `<span class="mname">${plain(metric)}</span> in <span class="pj">${plain(project)}</span> ${dot} ${MXs.R[range].words}`, meta: `${plain(by)} is the split, so it is not listed`, body,
+        input: `<span class="fin"><span class="bc"></span><span class="cnt">${sum(groups.map(([, rows]) => rows.length))} values</span></span>`, hints: fk(['⏎'], 'choose') + fk(['Esc'], 'back') });
+    }
     if (f === 'outbox') {
       const ob = W.outbox;
       const rows = ob.map((o) => `<div class="prow${o.state === 'unknown' ? ' sel' : ''}"><span class="m">${o.state === 'unknown' ? MK.unk : MK.ok}</span><span class="n mono" style="min-width:44px;width:44px">${o.call}</span><span class="s" style="width:120px"><span class="pj">${o.body.project}</span> <span class="id">#${o.body.conversation}</span></span><span class="n" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-spoof>${plain(o.body.text)}</span><span class="x">${o.state === 'unknown' ? '<b>no reply</b> · resends when connected' : 'done'} · ${hm(o.sentAt)}</span></div>`).join('');
@@ -734,6 +935,7 @@
     else if (s.screen === 'faults') body = faultsHTML(s, W, ctx);
     else if (s.screen === 'convs') body = convsHTML(s, W, ctx);
     else if (s.screen === 'project') body = projectHTML(s, W, ctx);
+    else if (s.screen === 'metrics') { if (s.chart) { const r = metricsChart(s, W, ctx); acts = r.acts; body = r.stage; } else body = metricsBoard(s, W, ctx); }
     const fl = floatHTML(s, W, ctx);
     const app = document.getElementById('app');
     app.className = [ctx.narrow ? 'narrow' : '', fl ? 'floatopen' : '', ctx.mode === 'INSERT' ? 'insert' : '', sideHidden ? 'sidehidden' : '', !ctx.peek ? 'nopeek' : '', `focus-${focus}`].join(' ');
@@ -766,7 +968,11 @@
   }
   function layout(s, ctx) {
     const flo = document.querySelector('.float.on');
-    if (flo) { const st = document.querySelector('.stage').getBoundingClientRect(); document.querySelector('.sbody').style.bottom = `${st.bottom - flo.getBoundingClientRect().top}px`; }
+    if (flo) {
+      const st = document.querySelector('.stage').getBoundingClientRect();
+      document.querySelector('.sbody').style.bottom = `${st.bottom - flo.getBoundingClientRect().top}px`;
+      flo.querySelector('.fb .prow.sel')?.scrollIntoView({ block: 'nearest', container: 'nearest' });
+    }
     const sin = document.querySelector('.sin');
     dropSlots();
     // the since-line drops whole parts from its end, never cutting a word (TC-15)

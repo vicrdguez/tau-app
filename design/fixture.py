@@ -2,6 +2,7 @@
 import json
 import os
 from datetime import datetime, timezone
+from random import Random
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixture.json")
 
@@ -366,8 +367,8 @@ def forecast_text(claim, p, resolve_by, rule):
 
 
 F = {
-    "rune-release": dict(claim="rune tags a 1.0 release by 2026-11-07.", p=0.4, by=ms(11, 7, 15, 0),
-                         rule="Yes if the anomalyco/rune repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise.",
+    "mygo-release": dict(claim="mygo tags a 1.0 release by 2026-11-07.", p=0.4, by=ms(11, 7, 15, 0),
+                         rule="Yes if the egoist/mygo repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise.",
                          at=ms(10, 24, 9, 12)),
     "linux-gate": dict(claim="Tau's gate (`nix flake check`) passes on Linux by 2026-11-14 12:00 UTC.", p=0.7,
                        by=ms(11, 14, 12, 0), rule="Yes if one run of `nix flake check` on x86_64-linux exits 0 before the date. No otherwise.",
@@ -380,7 +381,7 @@ F = {
 }
 
 t0 = ms(10, 24, 9, 0)
-fc.add(t0, 2, user(t0, "I think rune gets to 1.0 within two weeks. Make that a forecast."), key="fc2.user")
+fc.add(t0, 2, user(t0, "I think mygo gets to 1.0 within two weeks. Make that a forecast."), key="fc2.user")
 runF = fc.task_id()
 fc.add(t0 + 800, 2, system(t0 + 800, runF, [("record_forecast", "Fix a forecast before the result."),
                                               ("revise_forecast", "Replace an unsettled forecast on its existing key."),
@@ -388,7 +389,7 @@ fc.add(t0 + 800, 2, system(t0 + 800, runF, [("record_forecast", "Fix a forecast 
 due_tasks = {}
 for i, (key, f) in enumerate(F.items()):
     tool = fc.task_id()
-    if key != "rune-release":
+    if key != "mygo-release":
         fc.add(f["at"] - 60000, 2, user(f["at"] - 60000, {
             "linux-gate": "Forecast: the Tau gate goes green on Linux by Friday noon.",
             "pi-durable-2": "And pi-durable 2.0 on npm by Friday 14:00? I doubt it.",
@@ -404,14 +405,14 @@ for i, (key, f) in enumerate(F.items()):
            key=f"ev.rec.{key}")
     fc.add(f["at"] + 10, 2, result(f["at"] + 10, tool, f"call_{key}", "record_forecast", "Forecast @" + key + " saved."))
 
-# rune-release asked Nov 7 15:00, answered "not yet" by phone 15:02, deferred
+# mygo-release asked Nov 7 15:00, answered "not yet" by phone 15:02, deferred
 fc.add(ms(11, 7, 15, 0), FC_LOG, typed("w2.asked", {"text": "Forecast is due.", "at": ms(11, 7, 15, 0), "conversation": 2,
-                                                    "forecast": "@rune-release", "decision": "w2:2:rune-release#1"}, due_tasks["rune-release"]), key="ev.ask.rune1")
+                                                    "forecast": "@mygo-release", "decision": "w2:2:mygo-release#1"}, due_tasks["mygo-release"]), key="ev.ask.mygo1")
 score_r1 = fc.task_id()
 due_r2 = fc.task_id()
 fc.add(ms(11, 7, 15, 2), FC_LOG, typed("w2.rescheduled", {"text": "Forecast deferred for seven days after the answer.",
                                                           "at": ms(11, 7, 15, 2), "conversation": 2,
-                                                          "decision": "w2:2:rune-release#1", "due": ms(11, 14, 15, 2)}, score_r1), key="ev.resched")
+                                                          "decision": "w2:2:mygo-release#1", "due": ms(11, 14, 15, 2)}, score_r1), key="ev.resched")
 # webfox-2's due timer faults on Nov 12
 fault_webfox_at = ms(11, 12, 8, 3)
 # linux-gate asked 12:00, answered yes by phone 13:20
@@ -424,7 +425,7 @@ fc.add(ms(11, 14, 13, 20), FC_LOG, typed("w2.resolved", {"text": "Forecast resol
 fc.add(ms(11, 14, 14, 0), FC_LOG, typed("w2.asked", {"text": "Forecast is due.", "at": ms(11, 14, 14, 0), "conversation": 2,
                                                      "forecast": "@pi-durable-2", "decision": "w2:2:pi-durable-2#1"}, due_tasks["pi-durable-2"]), key="ev.ask.pid")
 fc.add(ms(11, 14, 15, 2), FC_LOG, typed("w2.asked", {"text": "Forecast is due.", "at": ms(11, 14, 15, 2), "conversation": 2,
-                                                     "forecast": "@rune-release", "decision": "w2:2:rune-release#2"}, due_r2), key="ev.ask.rune2")
+                                                     "forecast": "@mygo-release", "decision": "w2:2:mygo-release#2"}, due_r2), key="ev.ask.mygo2")
 
 # #3 bare in forecasts, Nov 13
 t0 = ms(11, 13, 18, 0)
@@ -625,13 +626,13 @@ def ftext(key):
     return FCK["fc." + key]["data"]["text"]
 
 
-dec["forecasts/w2:2:rune-release#1"] = {"result": {"decision": decision_record(
-    "w2:2:rune-release#1", "Resolve forecast", FCK["fc.rune-release"]["id"], W2C, 2, "w2.score", ms(11, 7, 15, 0),
+dec["forecasts/w2:2:mygo-release#1"] = {"result": {"decision": decision_record(
+    "w2:2:mygo-release#1", "Resolve forecast", FCK["fc.mygo-release"]["id"], W2C, 2, "w2.score", ms(11, 7, 15, 0),
     status="answered", choice="not yet", annotations=[], by="phone", at=ms(11, 7, 15, 2), continuation=score_r1),
-    "text": ftext("rune-release"), "then": COMPLETED}}
-dec["forecasts/w2:2:rune-release#2"] = {"result": {"decision": decision_record(
-    "w2:2:rune-release#2", "Resolve forecast", FCK["fc.rune-release"]["id"], W2C, 2, "w2.score", ms(11, 14, 15, 2),
-    status="open"), "text": ftext("rune-release")}}
+    "text": ftext("mygo-release"), "then": COMPLETED}}
+dec["forecasts/w2:2:mygo-release#2"] = {"result": {"decision": decision_record(
+    "w2:2:mygo-release#2", "Resolve forecast", FCK["fc.mygo-release"]["id"], W2C, 2, "w2.score", ms(11, 14, 15, 2),
+    status="open"), "text": ftext("mygo-release")}}
 dec["forecasts/w2:2:linux-gate#1"] = {"result": {"decision": decision_record(
     "w2:2:linux-gate#1", "Resolve forecast", FCK["fc.linux-gate"]["id"], W2C, 2, "w2.score", ms(11, 14, 12, 0),
     status="answered", choice="yes", annotations=[], by="phone", at=ms(11, 14, 13, 20), continuation=score_l),
@@ -645,7 +646,7 @@ open_entry = lambda key: {"id": dec[key]["result"]["decision"]["id"], "title": d
                           "conversation": dec[key]["result"]["decision"]["conversation"]}
 inbox_value = {
     "forecasts": {"w2:2:pi-durable-2": open_entry("forecasts/w2:2:pi-durable-2#1"),
-                  "w2:2:rune-release": open_entry("forecasts/w2:2:rune-release#2")},
+                  "w2:2:mygo-release": open_entry("forecasts/w2:2:mygo-release#2")},
     "notes-cli": {},
     "render-core": {"w1:3:design": open_entry("render-core/w1:3:design#2")},
 }
@@ -742,12 +743,640 @@ def req_err(k):
     return {"path": f"/{k}", "keyword": "required", "message": "missing"}
 
 
+# The wire definitions from pi-durable, pi-ai, and tau's host telemetry module.
+CORE_TELEMETRY_SCHEMAS = json.loads(r'''
+{
+    "pi-durable": {
+        "version": 1,
+        "spans": {
+            "pi.durable.submit": {
+                "description": "Public submission admission: with its commit for submit(draft, context); the admission only for submit(tx, draft), whose result is provisional (a later throw or storage failure of the caller's commit leaves no submission) and whose commit events go to the caller's commit context. Inputs and continues start root traces linked to their callers; writes are children. Internal admissions emit phase events only.",
+                "parents": {"kind": "any"},
+                "startAttributes": {
+                    "submission.type": {
+                        "type": "string",
+                        "required": true,
+                        "values": ["input", "write", "continue"],
+                        "description": "Submission type."
+                    },
+                    "conversation.id": {
+                        "type": "number",
+                        "required": true,
+                        "description": "Conversation ID.",
+                        "cardinality": "high"
+                    }
+                },
+                "endAttributes": {
+                    "submission.id": {
+                        "type": "number",
+                        "description": "Admitted submission ID.",
+                        "cardinality": "high"
+                    },
+                    "result": {
+                        "type": "string",
+                        "values": ["queued", "placed", "done"],
+                        "description": "Admission result; stale writes report done."
+                    }
+                },
+                "events": {
+                    "pi.durable.entry": {
+                        "description": "A transcript entry was committed; content remains in the transcript.",
+                        "attributes": {
+                            "entry.id": {
+                                "type": "number",
+                                "required": true,
+                                "description": "Transcript entry ID.",
+                                "cardinality": "high"
+                            },
+                            "entry.kind": {"type": "string", "required": true,"description": "Entry kind."}
+                        }
+                    },
+                    "pi.durable.submission": {
+                        "description": "A submission was settled.",
+                        "attributes": {
+                            "submission.id": {
+                                "type": "number",
+                                "required": true,
+                                "description": "Submission ID.",
+                                "cardinality": "high"
+                            },
+                            "status": {
+                                "type": "string",
+                                "required": true,
+                                "values": ["done", "unanswered"],
+                                "description": "Settlement."
+                            },
+                            "answer.entry_id": {
+                                "type": "number",
+                                "required": false,
+                                "description": "Answer entry ID.",
+                                "cardinality": "high"
+                            }
+                        }
+                    },
+                    "pi.durable.report": {
+                        "description": "A report was raised; no error payload is recorded.",
+                        "attributes": {
+                            "type": {
+                                "type": "string",
+                                "required": true,
+                                "description": "Report kind (`Report.kind`).",
+                                "values": ["storage_failed", "task_faulted", "task_interrupted", "migration_failed", "task_outdated", "task_error", "extension_error", "host_error", "listener_error"]
+                            },
+                            "reason": {
+                                "type": "string",
+                                "required": false,
+                                "description": "Fixed report reason, when present.",
+                                "values": ["threw", "restart_limit", "interrupted", "missing_task", "task_too_old", "migration_failed"]
+                            },
+                            "extension": {
+                                "type": "string",
+                                "required": false,
+                                "description": "Registered extension name, when present."
+                            },
+                            "task.id": {
+                                "type": "number",
+                                "required": false,
+                                "description": "Task ID, when present.",
+                                "cardinality": "high"
+                            }
+                        }
+                    }
+                },
+                "status": {"default": "ok", "errorWhen": "Admission failed."}
+            },
+            "pi.durable.phase": {
+                "description": "One task phase invocation, including its decision commit, never a wait or restart.",
+                "parents": {"kind": "any"},
+                "startAttributes": {
+                    "task.id": {
+                        "type": "number",
+                        "required": true,
+                        "description": "Task ID.",
+                        "cardinality": "high"
+                    },
+                    "task.name": {"type": "string", "required": true,"description": "Registered task name."},
+                    "phase": {
+                        "type": "string",
+                        "required": true,
+                        "description": "Invoked checkpoint phase."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "required": true,
+                        "values": ["run", "abort"],
+                        "description": "Invocation kind."
+                    },
+                    "attempt": {
+                        "type": "number",
+                        "required": false,
+                        "description": "Checkpoint attempt, when present."
+                    },
+                    "resumed": {
+                        "type": "boolean",
+                        "required": true,
+                        "description": "First invocation of a task loaded in this process."
+                    }
+                },
+                "endAttributes": {
+                    "outcome": {
+                        "type": "string",
+                        "description": "next=<phase>, waiting, sleeping, done, faulted, or aborted."
+                    },
+                    "tool.name": {"type": "string", "description": "Called tool name."},
+                    "tool.call_id": {
+                        "type": "string",
+                        "description": "Transcript tool call ID.",
+                        "cardinality": "high"
+                    }
+                },
+                "events": {
+                    "pi.durable.entry": {
+                        "description": "A transcript entry was committed; content remains in the transcript.",
+                        "attributes": {
+                            "entry.id": {
+                                "type": "number",
+                                "required": true,
+                                "description": "Transcript entry ID.",
+                                "cardinality": "high"
+                            },
+                            "entry.kind": {"type": "string", "required": true,"description": "Entry kind."}
+                        }
+                    },
+                    "pi.durable.submission": {
+                        "description": "A submission was settled.",
+                        "attributes": {
+                            "submission.id": {
+                                "type": "number",
+                                "required": true,
+                                "description": "Submission ID.",
+                                "cardinality": "high"
+                            },
+                            "status": {
+                                "type": "string",
+                                "required": true,
+                                "values": ["done", "unanswered"],
+                                "description": "Settlement."
+                            },
+                            "answer.entry_id": {
+                                "type": "number",
+                                "required": false,
+                                "description": "Answer entry ID.",
+                                "cardinality": "high"
+                            }
+                        }
+                    },
+                    "pi.durable.report": {
+                        "description": "A report was raised; no error payload is recorded.",
+                        "attributes": {
+                            "type": {
+                                "type": "string",
+                                "required": true,
+                                "description": "Report kind (`Report.kind`).",
+                                "values": ["storage_failed", "task_faulted", "task_interrupted", "migration_failed", "task_outdated", "task_error", "extension_error", "host_error", "listener_error"]
+                            },
+                            "reason": {
+                                "type": "string",
+                                "required": false,
+                                "description": "Fixed report reason, when present.",
+                                "values": ["threw", "restart_limit", "interrupted", "missing_task", "task_too_old", "migration_failed"]
+                            },
+                            "extension": {
+                                "type": "string",
+                                "required": false,
+                                "description": "Registered extension name, when present."
+                            },
+                            "task.id": {
+                                "type": "number",
+                                "required": false,
+                                "description": "Task ID, when present.",
+                                "cardinality": "high"
+                            }
+                        }
+                    },
+                    "pi.durable.checkpoint": {
+                        "description": "The running checkpoint's phase changed while the invocation continued.",
+                        "attributes": {
+                            "phase": {
+                                "type": "string",
+                                "required": true,
+                                "description": "Committed checkpoint phase."
+                            }
+                        }
+                    },
+                    "pi.durable.replay": {
+                        "description": "A nested tool call was answered from its stored result.",
+                        "attributes": {
+                            "tool.name": {
+                                "type": "string",
+                                "required": true,
+                                "description": "Called tool name."
+                            }
+                        }
+                    }
+                },
+                "status": {
+                    "default": "ok",
+                    "errorWhen": "Faulted, failed, and orphaned outcomes use task_faulted, task_failed, and task_orphaned with a diagnostic capped at 500 characters. Aborted outcomes keep status ok."
+                }
+            }
+        },
+        "metrics": {
+            "pi.durable.reports": {
+                "kind": "counter",
+                "description": "Reports raised, grouped by their fixed kind.",
+                "attributes": {
+                    "type": {
+                        "type": "string",
+                        "required": true,
+                        "description": "Report kind (`Report.kind`).",
+                        "values": ["storage_failed", "task_faulted", "task_interrupted", "migration_failed", "task_outdated", "task_error", "extension_error", "host_error", "listener_error"]
+                    }
+                }
+            },
+            "pi.durable.phase.duration": {
+                "kind": "histogram",
+                "unit": "ms",
+                "description": "Duration of a phase invocation and its decision commit.",
+                "attributes": {
+                    "task": {"type": "string", "required": true,"description": "Registered task name."},
+                    "phase": {
+                        "type": "string",
+                        "required": true,
+                        "description": "Invoked checkpoint phase."
+                    },
+                    "outcome": {"type": "string", "required": true,"description": "Phase outcome."}
+                }
+            },
+            "pi.durable.tasks.active": {
+                "kind": "upDownCounter",
+                "description": "Live tasks held by this Harness; decremented at terminal settlement or close.",
+                "attributes": {
+                    "task": {"type": "string", "required": true,"description": "Registered task name."}
+                }
+            }
+        }
+    },
+    "pi-ai": {
+        "version": 1,
+        "spans": {
+            "pi.ai.request": {
+                "description": "One logical model request, including authentication and provider setup.",
+                "parents": {"kind": "any"},
+                "startAttributes": {
+                    "provider": {"type": "string", "description": "Provider identifier.", "required": true},
+                    "api": {"type": "string", "description": "API identifier.", "required": true},
+                    "model": {
+                        "type": "string",
+                        "description": "Requested model identifier.",
+                        "required": true
+                    },
+                    "reasoning": {
+                        "type": "string",
+                        "description": "Scalar requested reasoning level.",
+                        "required": false
+                    }
+                },
+                "endAttributes": {
+                    "stop": {
+                        "type": "string",
+                        "description": "Normalized stop reason.",
+                        "values": ["pending", "stop", "length", "toolUse", "error", "aborted", "deferred"]
+                    },
+                    "usage.input": {"type": "number", "description": "Uncached input tokens."},
+                    "usage.output": {"type": "number", "description": "Output tokens."},
+                    "usage.cache_read": {"type": "number", "description": "Cache-read tokens."},
+                    "usage.cache_write": {"type": "number", "description": "Cache-write tokens."},
+                    "cost.total": {"type": "number", "description": "Total request cost in USD."},
+                    "response.id": {
+                        "type": "string",
+                        "description": "Provider response identifier.",
+                        "cardinality": "high"
+                    }
+                },
+                "events": {
+                    "pi.ai.first_chunk": {
+                        "description": "First normalized stream event delivered.",
+                        "attributes": {}
+                    },
+                    "pi.ai.block": {
+                        "description": "A completed content block; content is never recorded.",
+                        "attributes": {
+                            "type": {
+                                "type": "string",
+                                "description": "Block kind.",
+                                "values": ["text", "thinking", "tool_call"],
+                                "required": true
+                            },
+                            "index": {
+                                "type": "number",
+                                "description": "Content block index.",
+                                "required": true
+                            },
+                            "chars": {
+                                "type": "number",
+                                "description": "UTF-16 character count.",
+                                "required": true
+                            },
+                            "tool": {
+                                "type": "string",
+                                "description": "Tool name, for tool-call blocks only.",
+                                "required": false
+                            }
+                        }
+                    }
+                },
+                "status": {
+                    "default": "ok",
+                    "errorWhen": "Stop reason is error: provider_error with at most 500 error-message characters. Aborted stays ok."
+                }
+            },
+            "pi.ai.poll": {
+                "description": "One deferred-response poll, not the deferred request's lifetime.",
+                "parents": {"kind": "any"},
+                "startAttributes": {
+                    "provider": {"type": "string", "description": "Provider identifier.", "required": true},
+                    "api": {"type": "string", "description": "API identifier.", "required": true},
+                    "model": {
+                        "type": "string",
+                        "description": "Requested model identifier.",
+                        "required": true
+                    },
+                    "reasoning": {
+                        "type": "string",
+                        "description": "Scalar requested reasoning level.",
+                        "required": false
+                    }
+                },
+                "endAttributes": {
+                    "stop": {
+                        "type": "string",
+                        "description": "Normalized stop reason.",
+                        "values": ["pending", "stop", "length", "toolUse", "error", "aborted", "deferred"]
+                    },
+                    "usage.input": {"type": "number", "description": "Uncached input tokens."},
+                    "usage.output": {"type": "number", "description": "Output tokens."},
+                    "usage.cache_read": {"type": "number", "description": "Cache-read tokens."},
+                    "usage.cache_write": {"type": "number", "description": "Cache-write tokens."},
+                    "cost.total": {"type": "number", "description": "Total request cost in USD."},
+                    "response.id": {
+                        "type": "string",
+                        "description": "Provider response identifier.",
+                        "cardinality": "high"
+                    }
+                },
+                "events": {
+                    "pi.ai.first_chunk": {
+                        "description": "First normalized stream event delivered.",
+                        "attributes": {}
+                    },
+                    "pi.ai.block": {
+                        "description": "A completed content block; content is never recorded.",
+                        "attributes": {
+                            "type": {
+                                "type": "string",
+                                "description": "Block kind.",
+                                "values": ["text", "thinking", "tool_call"],
+                                "required": true
+                            },
+                            "index": {
+                                "type": "number",
+                                "description": "Content block index.",
+                                "required": true
+                            },
+                            "chars": {
+                                "type": "number",
+                                "description": "UTF-16 character count.",
+                                "required": true
+                            },
+                            "tool": {
+                                "type": "string",
+                                "description": "Tool name, for tool-call blocks only.",
+                                "required": false
+                            }
+                        }
+                    }
+                },
+                "status": {
+                    "default": "ok",
+                    "errorWhen": "Stop reason is error: provider_error with at most 500 error-message characters. Aborted stays ok."
+                }
+            }
+        },
+        "metrics": {
+            "pi.ai.request.duration": {
+                "kind": "histogram",
+                "description": "Logical request or poll duration.",
+                "unit": "ms",
+                "attributes": {
+                    "provider": {"type": "string", "description": "Provider identifier.", "required": true},
+                    "model": {
+                        "type": "string",
+                        "description": "Requested model identifier.",
+                        "required": true
+                    },
+                    "stop": {
+                        "type": "string",
+                        "description": "Normalized stop reason.",
+                        "values": ["pending", "stop", "length", "toolUse", "error", "aborted", "deferred"],
+                        "required": true
+                    }
+                }
+            },
+            "pi.ai.first_chunk.duration": {
+                "kind": "histogram",
+                "description": "Time to the first normalized stream event.",
+                "unit": "ms",
+                "attributes": {
+                    "provider": {"type": "string", "description": "Provider identifier.", "required": true},
+                    "model": {
+                        "type": "string",
+                        "description": "Requested model identifier.",
+                        "required": true
+                    }
+                }
+            },
+            "pi.ai.tokens": {
+                "kind": "counter",
+                "description": "Reported model token usage; pending and deferred polls are excluded.",
+                "unit": "token",
+                "attributes": {
+                    "provider": {"type": "string", "description": "Provider identifier.", "required": true},
+                    "model": {
+                        "type": "string",
+                        "description": "Requested model identifier.",
+                        "required": true
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "Token usage category.",
+                        "values": ["input", "output", "cache_read", "cache_write"],
+                        "required": true
+                    }
+                }
+            },
+            "pi.ai.cost": {
+                "kind": "counter",
+                "description": "Reported model cost; pending and deferred polls are excluded.",
+                "unit": "USD",
+                "attributes": {
+                    "provider": {"type": "string", "description": "Provider identifier.", "required": true},
+                    "model": {
+                        "type": "string",
+                        "description": "Requested model identifier.",
+                        "required": true
+                    }
+                }
+            }
+        }
+    },
+    "tau": {
+        "version": 1,
+        "spans": {},
+        "metrics": {
+            "tau.decision.wait": {
+                "kind": "histogram",
+                "unit": "ms",
+                "description": "Time from a decision's request to its accepted answer.",
+                "attributes": {
+                    "task": {
+                        "type": "string",
+                        "required": true,
+                        "cardinality": "low",
+                        "description": "The decision's continuation task"
+                    },
+                    "choice": {
+                        "type": "string",
+                        "required": true,
+                        "cardinality": "low",
+                        "description": "The accepted choice"
+                    }
+                }
+            }
+        }
+    }
+}
+''')
+
+METRICS_PINS = [
+    {"project": "render-core", "metric": "pi.ai.tokens", "range": "24h", "by": "model", "filters": {"kind": "output"}},
+    {"project": "render-core", "metric": "pi.ai.cost", "range": "7d"},
+    {"project": "render-core", "metric": "pi.durable.phase.duration", "range": "24h", "filters": {"phase": "implement"}},
+    {"project": "notes-cli", "metric": "pi.ai.tokens", "range": "24h"},
+    {"project": "forecasts", "metric": "pi.durable.tasks.active", "range": "24h"},
+]
+
+
+def telemetry_calls():
+    schemas = {**CORE_TELEMETRY_SCHEMAS, "w1": {"version": 1, "spans": {}, "metrics": {
+        "w1.designs": {"kind": "counter", "description": "Designs the reviewer finished, by verdict", "attributes": {
+            "verdict": {"type": "string", "description": "Review verdict.", "required": True},
+        }},
+    }}}
+    definitions = {name: definition for schema in schemas.values() for name, definition in schema["metrics"].items()}
+    calls = {
+        "telemetry": {"result": {"items": [{"source": source, "schema": schema} for source, schema in schemas.items()]}},
+        "metrics scratch": {"refused": {"code": "telemetry_unavailable", "message": "Telemetry is unavailable in scratch."}},
+    }
+    rng = Random(15)
+    minute, hour = 60_000, 3_600_000
+    yesterday = NOW - 24 * hour
+    # Older rows only need to fill the two-hour buckets. Keep quarter-hour detail for the board.
+    times = [t for t in range(ms(11, 7, 18, 5), yesterday, 2 * hour) if 8 <= t // hour % 24 < 22]
+    times += [t for t in range(ms(11, 13, 16, 35), NOW, 15 * minute)
+              if t >= yesterday and 7 <= t // hour % 24 < 22]
+    times.append(NOW - minute)
+    recent = [t for t in times if t >= yesterday]
+    older = [t for t in times if t < yesterday]
+
+    def activity(t):
+        h = t // hour % 24
+        weekend = (t // (24 * hour) + 3) % 7 >= 5
+        density = 0.2 if t >= yesterday else 1
+        return density * (0.45 if weekend else 1) * (0.45 if h < 9 or h >= 19 else 1)
+
+    def amounts(points, total):
+        weights = [activity(t) * rng.uniform(0.4, 1.6) for t in points]
+        scale = total / sum(weights)
+        values = [round(w * scale) for w in weights]
+        values[-1] += total - sum(values)
+        return values
+
+    def row(project, name, t, attrs, samples):
+        spec = definitions[name]
+        key = f"metrics {project} {name}"
+        items = calls.setdefault(key, {"result": {"items": []}})["result"]["items"]
+        finite = None not in samples
+        items.append({"intervalMs": t // 10_000 * 10_000, "name": name, "kind": spec["kind"],
+                      **({"unit": spec["unit"]} if "unit" in spec else {}), "attributes": attrs,
+                      "count": len(samples), "sum": round(sum(samples), 6) if finite else None,
+                      "min": min(samples) if finite else None, "max": max(samples) if finite else None})
+
+    models = [("anthropic", "claude-opus-4-5", 0.41), ("anthropic", "claude-sonnet-4-5", 0.34),
+              ("openai", "gpt-5.1", 0.13), ("google", "gemini-3-pro", 0.08),
+              ("anthropic", "claude-haiku-4-5", 0.04)]
+    output = amounts(older, 184_800) + amounts(recent, 38_400)
+    for t, total in zip(times, output):
+        weights = [share * rng.uniform(0.6, 1.4) for _, _, share in models]
+        shares = [round(total * w / sum(weights)) for w in weights]
+        shares[0] += total - sum(shares)
+        for (provider, model, _), value in zip(models, shares):
+            row("render-core", "pi.ai.tokens", t, {"provider": provider, "model": model, "kind": "output"}, [value])
+
+    # One series per other token kind is enough to give the picker values without dense replies.
+    peak = ms(11, 13, 12, 5)
+    peak_total = output[times.index(peak)]
+    for kind, total, model_idx in [("cache_read", 347_200, 1), ("cache_write", 24_800, 2), ("input", 644_800, 0)]:
+        offset = model_idx % 2
+        points = sorted(set(times[offset::2] + [times[-1]]) - {peak})
+        if kind == "input":
+            peak_input = 76_500 - peak_total
+            values = amounts(points, total - peak_input) + [peak_input]
+            points.append(peak)
+        else:
+            points.append(peak)
+            values = amounts(points, total)
+            peak_total += values[-1]
+        provider, model, _ = models[model_idx]
+        for t, value in zip(points, values):
+            row("render-core", "pi.ai.tokens", t, {"provider": provider, "model": model, "kind": kind}, [value])
+
+    cost_times = older + sorted(set(recent[::5] + [times[-1]]))
+    for i, (t, cents) in enumerate(zip(cost_times, amounts(cost_times, 1420))):
+        provider, model, _ = models[i % len(models)]
+        row("render-core", "pi.ai.cost", t, {"provider": provider, "model": model}, [cents / 100])
+    phase_counts = amounts(recent, 297 - len(recent))
+    for i, t in enumerate(times):
+        count = phase_counts[i - len(older)] + 1 if i >= len(older) else rng.randint(2, 11)
+        samples = [round(min(480_000, max(60_000, rng.lognormvariate(12.05, 0.32)))) for _ in range(count)]
+        if t == ms(11, 14, 9, 20):
+            samples[-1] = None
+        row("render-core", "pi.durable.phase.duration", t,
+            {"task": "w1.design_answer", "phase": "implement", "outcome": "done"}, samples)
+    notes = amounts(older, 1_030_000) + amounts(recent, 412_000)
+    for i, (t, value) in enumerate(zip(times, notes)):
+        row("notes-cli", "pi.ai.tokens", t,
+            {"provider": "anthropic", "model": "claude-sonnet-4-5", "kind": ("input", "output")[i % 2]}, [value])
+    for i, t in enumerate(times):
+        row("forecasts", "pi.durable.tasks.active", t, {"task": "w2.due"}, [(-1, 1, 1, -1, 1, -1, 1, -1)[i % 8]])
+    for i, t in enumerate(sorted(set(times[::8] + [times[-1]]))):
+        row("render-core", "tau.decision.wait", t,
+            {"task": "w1.design_answer", "choice": "approve"}, [rng.randrange(2, 150) * minute])
+        row("render-core", "w1.designs", t, {"verdict": ("revise", "approve")[i % 2]}, [rng.randint(1, 3)])
+    for key, call in calls.items():
+        if key.startswith("metrics ") and "result" in call:
+            call["result"]["items"].sort(key=lambda r: (r["intervalMs"], sorted(r["attributes"].items())))
+    return calls
+
+
+
 fixture = {
     "_about": [
         "One consistent fixture for the tau desktop prototype. Every object under calls, streams and refusals is a reply body or a stream frame exactly as the tau host sends it (packages/host/src at render-core b6bc814), with pi-durable 1.5.2 shapes inside ConversationView.",
         "Keys of calls/streams name the request, for example 'decision render-core/w1:3:design#2'. The request body is under 'request' where it matters.",
         "Device-local state (drafts, outbox, caches, the since-you-left base) is under 'local'. It is not protocol; the client owns its shape.",
         "Measured shapes: the call results in host/src/calls.ts, the stream frames in streams.ts and inbox.ts, Fault in faults.ts, the answer refusals' messages in packages/store/src/decisions.ts, the extensions' schemas as packages/tau/test/modules.test.ts asserts them, and the entry and pi.live shapes from frames captured in docs/core/arena-wire (pi.user, pi.system, pi.assistant, pi.live.run/tools/generation, pi.inbox items). Inferred: pi.tool-result entries (kind and toolResult message from packages/w1/test/setup.ts) and the faulted task error object. Checked against render-core f6ed8a7 (design/core-reconciliation.md §9): runFailure {taskId, inputs, reason, detail?, first?}, pi.tool-result data {diagnostics}, a 43-character token secret, extensions in name order, pi-schema messages ('missing'; the client still computes missing options from the schema). Invented to exercise the client: the owned conversation render-core #8 (no shipped extension creates one).",
+        "Telemetry uses tau PR #131's wire shapes. The core schemas are copied from pi-durable, pi-ai, and tau. The w1 schema, seven days of sparse synthetic StoredMetric rows, and the scratch refusal exercise Metrics. Local pins live under 'local.metrics'.",
         "Times are epoch milliseconds, UTC. 'now' is 2026-11-14 16:40 UTC. This device is 'laptop'; the other paired device is 'phone'."
     ],
     "now": NOW,
@@ -755,7 +1384,7 @@ fixture = {
         "url": "https://tau.tail4e2f.ts.net",
         "note": "The server listens on 127.0.0.1:6283; this URL is Tailscale Serve in front of it, started with `tau --allow-host tau.tail4e2f.ts.net`.",
         "protocolHeader": {"Tau-Protocol": "1"},
-        "discovery": {"request": "POST /v1/ {}", "reply": {"refused": {"calls": ["extensions", "models", "projects", "bind", "addExtensions", "options", "setOptions", "create", "conversations", "open", "history", "input", "continue", "stop", "setModel", "inbox", "decision", "answer", "timeline", "faults"], "code": "unknown_call", "message": "This server has no call /v1/."}}},
+        "discovery": {"request": "POST /v1/ {}", "reply": {"refused": {"calls": ["extensions", "models", "projects", "bind", "addExtensions", "removeExtensions", "options", "setOptions", "create", "conversations", "open", "history", "input", "continue", "stop", "setModel", "inbox", "decision", "answer", "timeline", "faults", "telemetry", "metrics", "traces", "trace"], "code": "unknown_call", "message": "This server has no call /v1/."}}},
         "adminDeviceList": "laptop\tpaired 2026-11-02T08:14:51.000Z\nphone\tpaired 2026-11-02T08:20:07.000Z\n",
         "adminDeviceListNote": "Output of `tau device list` on the server's machine. No client call lists devices; the client knows only its own name, from its token, and other names from `by` on answered decisions."
     },
@@ -770,6 +1399,7 @@ fixture = {
         "hostNotAllowed": {"refused": {"code": "unauthorized", "message": "This Host or Origin is not allowed."}}
     },
     "calls": {
+        **telemetry_calls(),
         "extensions": {"result": {"items": [
             {"name": "w1", "workflow": True, "schema": SCHEMA_W1},
             {"name": "w2", "workflow": True, "schema": SCHEMA_W2},
@@ -853,10 +1483,10 @@ fixture = {
             "request": {"project": "forecasts", "decision": "w2:2:pi-durable-2#1", "basis": FCK["fc.pi-durable-2"]["id"], "choice": "no", "annotations": []},
             "result": {"decision": {**dec["forecasts/w2:2:pi-durable-2#1"]["result"]["decision"], "status": "answered", "choice": "no", "annotations": [],
                                     "by": "laptop", "at": NOW + 60000, "continuation": fc.task + 3}, "repeated": True}},
-        "answer forecasts/w2:2:rune-release#2 (resend by laptop after phone answered same)": {
+        "answer forecasts/w2:2:mygo-release#2 (resend by laptop after phone answered same)": {
             "note": "Equal fields from another device converge: repeated is true and by stays the first device.",
-            "request": {"project": "forecasts", "decision": "w2:2:rune-release#2", "basis": FCK["fc.rune-release"]["id"], "choice": "no", "annotations": []},
-            "result": {"decision": {**dec["forecasts/w2:2:rune-release#2"]["result"]["decision"], "status": "answered", "choice": "no", "annotations": [],
+            "request": {"project": "forecasts", "decision": "w2:2:mygo-release#2", "basis": FCK["fc.mygo-release"]["id"], "choice": "no", "annotations": []},
+            "result": {"decision": {**dec["forecasts/w2:2:mygo-release#2"]["result"]["decision"], "status": "answered", "choice": "no", "annotations": [],
                                     "by": "phone", "at": NOW + 30000, "continuation": fc.task + 2}, "repeated": True}},
         "answer render-core/w1:6:design#1 (send the same answer again after the fault)": {
             "request": {"project": "render-core", "decision": "w1:6:design#1", "basis": RCK["rc6.v1"]["id"], "choice": "approve", "annotations": []},
@@ -878,7 +1508,7 @@ fixture = {
         "inbox": {"request": "POST /v1/inbox {}",
                   "first": {"ops": [["r", inbox_value]]},
                   "later": [
-                      {"note": "the phone answers rune-release#2", "frame": {"ops": [["d", ["forecasts", "w2:2:rune-release"]]]}},
+                      {"note": "the phone answers mygo-release#2", "frame": {"ops": [["d", ["forecasts", "w2:2:mygo-release"]]]}},
                       {"note": "w1 opens a decision for work D (#7) when its designer publishes", "frame": {"ops": [["s", ["render-core", "w1:7:design"], {"id": "w1:7:design#1", "title": "Review the design", "requestedAt": NOW + 600000, "conversation": 7}]]}},
                       {"note": "the designer of #3 publishes v3 while you read v2: the subject's entry is replaced", "frame": {"ops": [["s", ["render-core", "w1:3:design"], {"id": "w1:3:design#3", "title": "Review the design", "requestedAt": NOW + 900000, "conversation": 3}]]}},
                       {"note": "a project bound while the stream is open joins it", "frame": {"ops": [["s", ["scratch"], {}]]}}]},
@@ -964,7 +1594,7 @@ fixture = {
                             "6": "Show the server's protocol version in `tau --version`.",
                             "7": "Design a retention policy for the event log: how long events live, and what `tau` does with old ones.",
                             "8": "Summarise the open points of the export design in three lines for the hand-over note."},
-            "forecasts": {"2": "I think rune gets to 1.0 within two weeks. Make that a forecast.",
+            "forecasts": {"2": "I think mygo gets to 1.0 within two weeks. Make that a forecast.",
                           "3": "What changed in pi-durable 1.5.2's `pi.live` document?"}},
         "extensionOf": {"_note": "Known extension of a conversation: from an event's kind prefix naming it, or from pi.agent.extensions once opened.",
                         "render-core": {"3": "w1", "4": "w1", "5": "w1", "6": "w1", "7": "w1"}, "forecasts": {"2": "w2"}},
@@ -979,6 +1609,7 @@ fixture = {
         "hiddenFailedRuns": [],
         "sidebarVisible": True,
         "detailsVisible": False,
+        "metrics": {"pins": METRICS_PINS, "unpinned": None},
         "openItems": {"_note": "Groups in the order each project's first item was opened; items in the order opened (spec.md §4.1).",
                       "groups": [
                           {"project": "notes-cli", "items": [{"kind": "conversation", "id": 4}]},

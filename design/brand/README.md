@@ -1,6 +1,6 @@
 # Brand files used by the app
 
-Copied from the source folder `~/dev/tau-brand/` (SVG sources in `svg/`, every PNG size in `png/`, a preview in `preview.png`). Every shape is a filled outline; no font is needed. The name is written `tau` in prose and commands; `τau` is the logo only.
+See the [brand source files](../../brand/README.md) for the full SVG and PNG sets. Every shape is a filled outline; no font is needed. The name is written `tau` in prose and commands; `τau` is the logo only.
 
 | File | Where it goes |
 |---|---|
@@ -11,4 +11,4 @@ Copied from the source folder `~/dev/tau-brand/` (SVG sources in `svg/`, every P
 | `tau-icon-dark.svg` | an alternative app icon, not the default |
 | `icon/tau-icon-coral-{16,32,64,128,256,512,1024}.png` | the macOS icon set: `icon_16x16` (16), `icon_16x16@2x` and `icon_32x32` (32), `icon_32x32@2x` (64), `icon_128x128` (128), `icon_128x128@2x` and `icon_256x256` (256), `icon_256x256@2x` and `icon_512x512` (512), `icon_512x512@2x` (1024) |
 
-Inside the window the brand is coral in exactly two places, the avatar and the wordmark's τ (`reference/visual-language.md` §11). The client draws the wordmark files as they are and never tints them. The ink marks of the previous pass (`tau-mark-small`, `tau-mark`, `tau-wordmark`) are no longer used: Home has no tab, the Server float no mark, and Connect takes the coral wordmark. They remain in `~/dev/tau-brand/svg/`.
+Inside the window the brand is coral in exactly two places, the avatar and the wordmark's τ (`../reference/visual-language.md` §11). The client draws the wordmark files as they are and never tints them.

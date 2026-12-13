@@ -1,6 +1,5 @@
 # Seeded faults for ../keymap.toml. Each is the real keymap with one text replacement; each must trip its rule.
-# KL4g runs in keymap_answer_rule.py. The others run in the Brief's keymap lint (lint.py --protocol ../client.md), which lives in the
-# design workbench, not in this repository: keymap_answer_rule.py --mutants writes each as .mutant-<rule>.toml for it.
+# keymap_answer_rule.py --mutants checks KL4g and writes the other mutants for ../../tools/proto/tools/lint.py.
 
 [[mutant]]
 name = "an unknown wire"
@@ -49,8 +48,8 @@ replace = '{ mode = "i", ctx = "note", seq = "<leader>x" }'
 [[mutant]]
 name = "retry sends an answer (the old ␣rt)"
 rule = "KL4g"
-find = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions"]'
-replace = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "answer"]'
+find = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions"]'
+replace = 'wire = ["input", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions", "answer"]'
 
 [[mutant]]
 name = "the sidebar's close key without its shadow"

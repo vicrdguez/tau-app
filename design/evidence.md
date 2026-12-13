@@ -6,7 +6,7 @@ The design went through two passes. The first built the screens and was challeng
 
 ## 1. The HTML prototype
 
-An HTML prototype built from `spec.md`, `fixture.json`, `keymap.toml` and `tokens.json`, rendered headlessly in Chromium at 1512 × 982 (and 1300 × 982 and 800 × 982), in Ember dark and Ember Light. 47 states, 49 renders (the 800 px state is a sheet of three frames), plus 4 wireframes, in `mockups/` and `wireframes/`; `../tools/proto/states.md` lists each state and what it shows. The prototype is `../tools/proto/` (`npm run build` takes about 56 s, `npm run wire` about 15 s, `npm run mutants` about 50 s; its README says how to run it), and it reproduces `mockups/` and `wireframes/` byte-identically. Its colours and sizes are generated from `tokens.json` at build time, all three variants, so CONTRAST measures the shipped tokens. It is a model of the layout and the rules, not the rune client. Ember Soft was not rendered: no state asks for it.
+An HTML prototype built from `spec.md`, `fixture.json`, `keymap.toml` and `tokens.json`, rendered headlessly in Chromium at 1512 × 982 (and 1300 × 982 and 800 × 982), in Ember dark and Ember Light. 47 states, 49 renders (the 800 px state is a sheet of three frames), plus 4 wireframes, in `mockups/` and `wireframes/`; `../tools/proto/states.md` lists each state and what it shows. The prototype is `../tools/proto/` (`npm run build` takes about 56 s, `npm run wire` about 15 s, `npm run mutants` about 50 s; its README says how to run it), and it reproduces `mockups/` and `wireframes/` byte-identically. Its colours and sizes are generated from `tokens.json` at build time, all three variants, so CONTRAST measures the shipped tokens. It is a model of the layout and the rules, not the native client. Ember Soft was not rendered: no state asks for it.
 
 **How the checks read a render.** The checks take nothing a view says about itself. The mode comes from the badge the bottom bar shows; the region with the keys from the open float, the focused container, or whichever of the sidebar and the stage shows the visible coral cursor; the key context from what that region draws; and a binding counts only where its command applies. A mark counts only if its pixels are visible (hit-tested, so a bar clipped by its column or covered by a float does not count).
 
@@ -63,7 +63,7 @@ The prototype's builder listed 18 ambiguities and 5 weak spots. Each was ruled o
 **Accepted differences** found in the final pass, now written into the spec:
 
 - Carbon's `stop-sign--filled` still read as a circle at 14 px (its glyph is inset, with rounded corners), so the mark is the client's own octagon on a whole-pixel 14 × 14 grid with square corners (`reference/visual-language.md` §6, `tokens.json` `tau.icon.failed_mark`).
-- In the Project view's 200 px margin, `Conversations` puts its counts on a second line (`spec.md` §5.10).
+- In the Project view's 200 px margin, `Conversations` puts its counts on a second line (`spec.md` §5.9).
 - Home's Failed and Running rows keep a fixed 132 px reason or model column, which leaves a gap before the time on short reasons (`spec.md` §5.2, `tokens.json` `tau.layout.row_slots`).
 - The which-key heads read `leader · display only · decides nothing` and `answer · every command reads back what it sends before y` (`reference/grammar.md` §5).
 
@@ -93,10 +93,26 @@ One challenger read the calm package against the core's source on 2026-11-15 and
 
 The final prototype pass (§1) rendered every image change the rulings made; five small gaps it found between text and states were settled in the text (zero cursors while starting and before any data; a lit hint's colour; a faulted kind cut before its `after` span drops; `as of` on a revoked decision; the hidden-sidebar `○ connecting` noted as not rendered).
 
-## 7. Reasoned only
+## 7. Metrics
 
-- Everything about rune: wrap with pills, the virtual list at long transcripts, key timestamps against the drawn frame, IME behaviour. The earlier rune spike (E-RUNE-1) measured wrapping and fonts for the Render client, not these screens.
-- Every behaviour of the server, from `docs/core` and `packages/host/src`; no client has run against a real `tau`.
+The Metrics place (`spec.md` §5.10) was drafted on 2026-11-23 and reviewed on 2026-11-24 against `reference/visual-language.md`, `spec.md` and the built app. The owner looked at the revised text and its mockups and accepted it.
+
+**Measured,** from `tokens.json`, on `surface.read` (Ember / Soft / Light):
+- `fg.muted` bars: 6.09 / 6.30 / 5.95 : 1.
+- The min-to-max band in `border.strong`: 1.67 / 1.72 / 1.84 on the stage and 1.43 / 1.45 / 1.56 under the time cursor's column, above `tau.fill_cue_min` (1.15).
+- Rejected by the review: `fg.alt` bars, 7.8:1 against the stage and 1.5:1 from body text, the loudest thing on a board of strips; and a `border.hairline` band, 1.30:1 on the stage and 1.11:1 under the cursor column, below the fill-cue floor.
+
+**Measured,** on the prototype: its 55 states render as 57 frames, and every check family that applies passes on each, states 48 to 55 (`../tools/proto/states.md`, rendered to `mockups/metrics-*.png`) included. Their telemetry is the fixture's: the core schemas copied from pi-durable, pi-ai and tau, a `w1` schema, and seven days of synthetic `StoredMetric` rows (`fixture.json` `calls.telemetry` and `calls."metrics …"`). `npm run mutants` catches 79 of 79 seeded faults, and `npm run wire` renders the four wireframes. Every mockup's sidebar gains the Metrics row; outside the sidebar the regenerated mockups differ only by anti-aliasing (2,062 pixels over 51 files, none at 6 % fuzz), except `bind-float.png`, whose checklist now follows the fixture's extension order.
+
+**Measured in the Metrics design pass** using `nix run .#e2e` against tau `trunk` at `f4a3b97d6ef6de307f9df66c940930e98b92fe12`. The client received the `pi-durable`, `pi-ai`, and `tau` metric definitions, including `tau.decision.wait`. After the server flushed, the watched `pi.ai.request.duration` cube held two completed `faux/echo` requests in `bare`. The same query for `unbound` returned `unknown_project`.
+
+**Reasoned only:**
+- The size of a `metrics` reply over each range (`open-questions.md` §3).
+
+## 8. Reasoned only
+
+- Native measurements still needed include wrapping with pills, scrolling long transcripts, key timing against the drawn frame, and OS input method behaviour.
+- Server behaviour the journeys in `e2e/` don't exercise is inferred from tau's docs and source. `nix run .#e2e` runs those journeys against a real tau server.
 - The cost of polling `conversations` (it reads each conversation's `pi.live`) and `faults` (it scans every finished task of the workflow kinds) on a large store.
 - Mapping a Visual selection in rendered Markdown back to exact UTF-16 source ranges.
 - That the since-line's window-focus rule matches how the owner leaves and returns.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """KL4g for ../keymap.toml: a command whose `wire` includes "answer" must be tier "decide", bound only under <leader>a,
-in context "decision" only. The Brief's keymap lint checks KL4 on decide-tier commands; this closes the other side:
+in context "decision" only. The prototype's keymap lint checks KL4 on decide-tier commands. KL4g checks the other direction:
 a write-tier command that sends an answer (as `␣rt` once did) passes KL4 and fails here.
 
     python3 -B keymap_answer_rule.py [keymap.toml]          # exit 0 when clean

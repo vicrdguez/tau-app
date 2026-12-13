@@ -144,7 +144,7 @@ def cheatsheet(km: Keymap) -> str:
         mark = "◆ " if cmd.get("tier") in ("decide", "bind") else ""
         return f"| {keys(cmd)} | `:{cmd['ex']}` | {cmd['desc']} | {cmd.get('tier', 'local')} |"
 
-    L = ["# Render keymap cheat sheet", "", "Generated from `keymap.toml` by `tools/lint.py --write-cheatsheet`; do not edit by hand (KL10 fails when it drifts).",
+    L = ["# tau keymap cheat sheet", "", "Generated from `keymap.toml` by `tools/lint.py --write-cheatsheet`; do not edit by hand (KL10 fails when it drifts).",
          "Leader is `␣`. Tiers: local · write · decide ◆ (readback + y) · bind ◆ (readback + check code + ⏎).", ""]
     head = "| keys | ex | description | tier |\n|---|---|---|---|"
     cmds = [c for c in km.commands if c.get("kind") != "modal"]
@@ -305,6 +305,8 @@ def check(km: Keymap, protocol_text: str | None = None, cheatsheet_text: str | N
     for cmd, k, toks in B:       # literal bindings against the reserved builtin sets
         for bctx, bmode, btoks in builtin_sets:
             if k.get("mode") != bmode or not km.overlap(k.get("ctx", ""), bctx) or tuple(toks) in timeout_ok or tuple(btoks) in timeout_ok:
+                continue
+            if toks == btoks and k.get("shadows") == "parent" and bctx in km.chain(k["ctx"])[1:]:
                 continue
             if _is_prefix(toks, btoks) or _is_prefix(btoks, toks):
                 add("KL2", f"{cmd.get('id')} {k['seq']} ({k['ctx']}) collides with the builtin {''.join(btoks)} ({bctx})", cmd.get("id", ""))
