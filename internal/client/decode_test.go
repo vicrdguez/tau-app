@@ -294,7 +294,7 @@ func TestFM13_FixtureInboxSnapshot(t *testing.T) {
 		}
 		refs = append(refs, row.Ref)
 	}
-	want := []DecisionRef{{"render-core", "w1:3:design#2"}, {"forecasts", "w2:2:pi-durable-2#1"}, {"forecasts", "w2:2:rune-release#2"}}
+	want := []DecisionRef{{"render-core", "w1:3:design#2"}, {"forecasts", "w2:2:pi-durable-2#1"}, {"forecasts", "w2:2:mygo-release#2"}}
 	if !slices.Equal(refs, want) || rows[0].Subject != "w1:3:design" || rows[0].Title != "Review the design" {
 		t.Fatalf("wrong inbox order/details: %+v", rows)
 	}

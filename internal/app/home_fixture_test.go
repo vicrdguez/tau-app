@@ -49,16 +49,16 @@ func TestFM1HomeWireFixture(t *testing.T) {
 		if !check {
 			return
 		}
-		for _, id := range []client.DecisionID{"w1:3:design#2", "w2:2:pi-durable-2#1", "w2:2:rune-release#2"} {
+		for _, id := range []client.DecisionID{"w1:3:design#2", "w2:2:pi-durable-2#1", "w2:2:mygo-release#2"} {
 			if got := a.Target(StageRegion).Decision.ID; got != id {
 				t.Fatal("not oldest-first", got, id)
 			}
-			if id != "w2:2:rune-release#2" {
+			if id != "w2:2:mygo-release#2" {
 				placeKey(tt, ui.KeyJ)
 			}
 		}
 		restored := NewListPlaces(PlaceOptions{Server: server})
-		if got := restored.places[RouteHome].Peek().Cursor.Decision.ID; got != "w2:2:rune-release#2" {
+		if got := restored.places[RouteHome].Peek().Cursor.Decision.ID; got != "w2:2:mygo-release#2" {
 			t.Fatal("Demo cursor did not save", got)
 		}
 		if got := restored.places[RouteConversations].Peek().Cursor.Conv; got != (client.ConvRef{Project: "render-core", ID: 7}) {
@@ -68,7 +68,7 @@ func TestFM1HomeWireFixture(t *testing.T) {
 		if v := p.Counts(a); v.Needs != 2 {
 			t.Fatal(v)
 		}
-		if got := a.Target(StageRegion).Decision.ID; got == "w2:2:rune-release#2" {
+		if got := a.Target(StageRegion).Decision.ID; got == "w2:2:mygo-release#2" {
 			t.Fatal("answered row still selected")
 		}
 		placeText(t, tt, "answered elsewhere")

@@ -17068,11 +17068,11 @@
      }
     }
    },
-   "forecasts/w2:2:rune-release#1": {
+   "forecasts/w2:2:mygo-release#1": {
     "result": {
      "decision": {
-      "id": "w2:2:rune-release#1",
-      "subject": "w2:2:rune-release",
+      "id": "w2:2:mygo-release#1",
+      "subject": "w2:2:mygo-release",
       "title": "Resolve forecast",
       "basis": 4,
       "choices": [
@@ -17093,7 +17093,7 @@
       "at": 1794063720000,
       "continuation": 10
      },
-     "text": "rune tags a 1.0 release by 2026-11-07.\n\nThe probability 0.4 is the agent's estimate.\nResolve by 1794063600000 (epoch milliseconds).\nRule: Yes if the anomalyco/rune repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise.",
+     "text": "mygo tags a 1.0 release by 2026-11-07.\n\nThe probability 0.4 is the agent's estimate.\nResolve by 1794063600000 (epoch milliseconds).\nRule: Yes if the egoist/mygo repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise.",
      "then": {
       "status": "terminal",
       "outcome": {
@@ -17103,11 +17103,11 @@
      }
     }
    },
-   "forecasts/w2:2:rune-release#2": {
+   "forecasts/w2:2:mygo-release#2": {
     "result": {
      "decision": {
-      "id": "w2:2:rune-release#2",
-      "subject": "w2:2:rune-release",
+      "id": "w2:2:mygo-release#2",
+      "subject": "w2:2:mygo-release",
       "title": "Resolve forecast",
       "basis": 4,
       "choices": [
@@ -17123,7 +17123,7 @@
       "requestedAt": 1794668520000,
       "status": "open"
      },
-     "text": "rune tags a 1.0 release by 2026-11-07.\n\nThe probability 0.4 is the agent's estimate.\nResolve by 1794063600000 (epoch milliseconds).\nRule: Yes if the anomalyco/rune repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise."
+     "text": "mygo tags a 1.0 release by 2026-11-07.\n\nThe probability 0.4 is the agent's estimate.\nResolve by 1794063600000 (epoch milliseconds).\nRule: Yes if the egoist/mygo repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise."
     }
    },
    "forecasts/w2:2:linux-gate#1": {
@@ -17567,19 +17567,19 @@
     "repeated": true
    }
   },
-  "answer forecasts/w2:2:rune-release#2 (resend by laptop after phone answered same)": {
+  "answer forecasts/w2:2:mygo-release#2 (resend by laptop after phone answered same)": {
    "note": "Equal fields from another device converge: repeated is true and by stays the first device.",
    "request": {
     "project": "forecasts",
-    "decision": "w2:2:rune-release#2",
+    "decision": "w2:2:mygo-release#2",
     "basis": 4,
     "choice": "no",
     "annotations": []
    },
    "result": {
     "decision": {
-     "id": "w2:2:rune-release#2",
-     "subject": "w2:2:rune-release",
+     "id": "w2:2:mygo-release#2",
+     "subject": "w2:2:mygo-release",
      "title": "Resolve forecast",
      "basis": 4,
      "choices": [
@@ -17783,8 +17783,8 @@
          "requestedAt": 1794664800000,
          "conversation": 2
         },
-        "w2:2:rune-release": {
-         "id": "w2:2:rune-release#2",
+        "w2:2:mygo-release": {
+         "id": "w2:2:mygo-release#2",
          "title": "Resolve forecast",
          "requestedAt": 1794668520000,
          "conversation": 2
@@ -17805,14 +17805,14 @@
    },
    "later": [
     {
-     "note": "the phone answers rune-release#2",
+     "note": "the phone answers mygo-release#2",
      "frame": {
       "ops": [
        [
         "d",
         [
          "forecasts",
-         "w2:2:rune-release"
+         "w2:2:mygo-release"
         ]
        ]
       ]
@@ -20174,7 +20174,7 @@
           "at": 1794063600000,
           "conversation": 2,
           "forecast": 4,
-          "decision": "w2:2:rune-release#1"
+          "decision": "w2:2:mygo-release#1"
          },
          "byTaskId": 3
         },
@@ -20186,7 +20186,7 @@
           "text": "Forecast deferred for seven days after the answer.",
           "at": 1794063720000,
           "conversation": 2,
-          "decision": "w2:2:rune-release#1",
+          "decision": "w2:2:mygo-release#1",
           "due": 1794668520000
          },
          "byTaskId": 10
@@ -20242,7 +20242,7 @@
           "at": 1794668520000,
           "conversation": 2,
           "forecast": 4,
-          "decision": "w2:2:rune-release#2"
+          "decision": "w2:2:mygo-release#2"
          },
          "byTaskId": 11
         }
@@ -26327,7 +26327,7 @@
     "8": "Summarise the open points of the export design in three lines for the hand-over note."
    },
    "forecasts": {
-    "2": "I think rune gets to 1.0 within two weeks. Make that a forecast.",
+    "2": "I think mygo gets to 1.0 within two weeks. Make that a forecast.",
     "3": "What changed in pi-durable 1.5.2's `pi.live` document?"
    }
   },

@@ -24,7 +24,7 @@ var (
 	peekRunning = client.ConvRef{Project: "render-core", ID: 7}
 	peekNotes   = client.ConvRef{Project: "notes-cli", ID: 4}
 	peekDesign  = client.DecisionRef{Project: "render-core", ID: "w1:3:design#2"}
-	peekWatch   = client.DecisionRef{Project: "forecasts", ID: "w2:2:rune-release#2"}
+	peekWatch   = client.DecisionRef{Project: "forecasts", ID: "w2:2:mygo-release#2"}
 )
 
 // Mount the real consumers on one Demo session. Only destinations that are
@@ -92,7 +92,7 @@ func TestPeekHomeRailAndFloat(t *testing.T) {
 			}
 			tt.Advance(360 * time.Millisecond)
 			placeText(t, tt, "approve · revise · abort")
-			placeText(t, tt, "2,335 characters") // Demo includes the diagram examples.
+			placeText(t, tt, "2,335 characters")
 			placeText(t, tt, "NDJSON export of the event log")
 			requirePeekStream(t, m, client.Peek, client.ConvRef{}) // Decision is not an open conversation.
 			bounds, _ := tt.Find("2,335 characters")
@@ -185,8 +185,8 @@ func TestPeekSidebarSharesContentAndLeavesDecisionWatch(t *testing.T) {
 	f := peekFixture(t, func(root map[string]any) {
 		inbox := root["streams"].(map[string]any)["inbox"].(map[string]any)
 		initial := inbox["first"].(map[string]any)["ops"].([]any)[0].([]any)[1].(map[string]any)
-		row := initial["forecasts"].(map[string]any)["w2:2:rune-release"]
-		inbox["later"].([]any)[1] = map[string]any{"ops": []any{[]any{"s", []any{"forecasts", "w2:2:rune-release"}, row}}}
+		row := initial["forecasts"].(map[string]any)["w2:2:mygo-release"]
+		inbox["later"].([]any)[1] = map[string]any{"ops": []any{[]any{"s", []any{"forecasts", "w2:2:mygo-release"}, row}}}
 	})
 	tt, a, m, _ := peekTester(t, f, client.DemoNormal, 1280, Route{Kind: RouteHome}, func(c *client.Client) { c.Watch(peekWatch) })
 	tt.Key(ui.Ctrl, ui.KeyH)

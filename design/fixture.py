@@ -367,8 +367,8 @@ def forecast_text(claim, p, resolve_by, rule):
 
 
 F = {
-    "rune-release": dict(claim="rune tags a 1.0 release by 2026-11-07.", p=0.4, by=ms(11, 7, 15, 0),
-                         rule="Yes if the anomalyco/rune repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise.",
+    "mygo-release": dict(claim="mygo tags a 1.0 release by 2026-11-07.", p=0.4, by=ms(11, 7, 15, 0),
+                         rule="Yes if the egoist/mygo repository has a tag v1.0.0 dated on or before 2026-11-07. No otherwise.",
                          at=ms(10, 24, 9, 12)),
     "linux-gate": dict(claim="Tau's gate (`nix flake check`) passes on Linux by 2026-11-14 12:00 UTC.", p=0.7,
                        by=ms(11, 14, 12, 0), rule="Yes if one run of `nix flake check` on x86_64-linux exits 0 before the date. No otherwise.",
@@ -381,7 +381,7 @@ F = {
 }
 
 t0 = ms(10, 24, 9, 0)
-fc.add(t0, 2, user(t0, "I think rune gets to 1.0 within two weeks. Make that a forecast."), key="fc2.user")
+fc.add(t0, 2, user(t0, "I think mygo gets to 1.0 within two weeks. Make that a forecast."), key="fc2.user")
 runF = fc.task_id()
 fc.add(t0 + 800, 2, system(t0 + 800, runF, [("record_forecast", "Fix a forecast before the result."),
                                               ("revise_forecast", "Replace an unsettled forecast on its existing key."),
@@ -389,7 +389,7 @@ fc.add(t0 + 800, 2, system(t0 + 800, runF, [("record_forecast", "Fix a forecast 
 due_tasks = {}
 for i, (key, f) in enumerate(F.items()):
     tool = fc.task_id()
-    if key != "rune-release":
+    if key != "mygo-release":
         fc.add(f["at"] - 60000, 2, user(f["at"] - 60000, {
             "linux-gate": "Forecast: the Tau gate goes green on Linux by Friday noon.",
             "pi-durable-2": "And pi-durable 2.0 on npm by Friday 14:00? I doubt it.",
@@ -405,14 +405,14 @@ for i, (key, f) in enumerate(F.items()):
            key=f"ev.rec.{key}")
     fc.add(f["at"] + 10, 2, result(f["at"] + 10, tool, f"call_{key}", "record_forecast", "Forecast @" + key + " saved."))
 
-# rune-release asked Nov 7 15:00, answered "not yet" by phone 15:02, deferred
+# mygo-release asked Nov 7 15:00, answered "not yet" by phone 15:02, deferred
 fc.add(ms(11, 7, 15, 0), FC_LOG, typed("w2.asked", {"text": "Forecast is due.", "at": ms(11, 7, 15, 0), "conversation": 2,
-                                                    "forecast": "@rune-release", "decision": "w2:2:rune-release#1"}, due_tasks["rune-release"]), key="ev.ask.rune1")
+                                                    "forecast": "@mygo-release", "decision": "w2:2:mygo-release#1"}, due_tasks["mygo-release"]), key="ev.ask.mygo1")
 score_r1 = fc.task_id()
 due_r2 = fc.task_id()
 fc.add(ms(11, 7, 15, 2), FC_LOG, typed("w2.rescheduled", {"text": "Forecast deferred for seven days after the answer.",
                                                           "at": ms(11, 7, 15, 2), "conversation": 2,
-                                                          "decision": "w2:2:rune-release#1", "due": ms(11, 14, 15, 2)}, score_r1), key="ev.resched")
+                                                          "decision": "w2:2:mygo-release#1", "due": ms(11, 14, 15, 2)}, score_r1), key="ev.resched")
 # webfox-2's due timer faults on Nov 12
 fault_webfox_at = ms(11, 12, 8, 3)
 # linux-gate asked 12:00, answered yes by phone 13:20
@@ -425,7 +425,7 @@ fc.add(ms(11, 14, 13, 20), FC_LOG, typed("w2.resolved", {"text": "Forecast resol
 fc.add(ms(11, 14, 14, 0), FC_LOG, typed("w2.asked", {"text": "Forecast is due.", "at": ms(11, 14, 14, 0), "conversation": 2,
                                                      "forecast": "@pi-durable-2", "decision": "w2:2:pi-durable-2#1"}, due_tasks["pi-durable-2"]), key="ev.ask.pid")
 fc.add(ms(11, 14, 15, 2), FC_LOG, typed("w2.asked", {"text": "Forecast is due.", "at": ms(11, 14, 15, 2), "conversation": 2,
-                                                     "forecast": "@rune-release", "decision": "w2:2:rune-release#2"}, due_r2), key="ev.ask.rune2")
+                                                     "forecast": "@mygo-release", "decision": "w2:2:mygo-release#2"}, due_r2), key="ev.ask.mygo2")
 
 # #3 bare in forecasts, Nov 13
 t0 = ms(11, 13, 18, 0)
@@ -626,13 +626,13 @@ def ftext(key):
     return FCK["fc." + key]["data"]["text"]
 
 
-dec["forecasts/w2:2:rune-release#1"] = {"result": {"decision": decision_record(
-    "w2:2:rune-release#1", "Resolve forecast", FCK["fc.rune-release"]["id"], W2C, 2, "w2.score", ms(11, 7, 15, 0),
+dec["forecasts/w2:2:mygo-release#1"] = {"result": {"decision": decision_record(
+    "w2:2:mygo-release#1", "Resolve forecast", FCK["fc.mygo-release"]["id"], W2C, 2, "w2.score", ms(11, 7, 15, 0),
     status="answered", choice="not yet", annotations=[], by="phone", at=ms(11, 7, 15, 2), continuation=score_r1),
-    "text": ftext("rune-release"), "then": COMPLETED}}
-dec["forecasts/w2:2:rune-release#2"] = {"result": {"decision": decision_record(
-    "w2:2:rune-release#2", "Resolve forecast", FCK["fc.rune-release"]["id"], W2C, 2, "w2.score", ms(11, 14, 15, 2),
-    status="open"), "text": ftext("rune-release")}}
+    "text": ftext("mygo-release"), "then": COMPLETED}}
+dec["forecasts/w2:2:mygo-release#2"] = {"result": {"decision": decision_record(
+    "w2:2:mygo-release#2", "Resolve forecast", FCK["fc.mygo-release"]["id"], W2C, 2, "w2.score", ms(11, 14, 15, 2),
+    status="open"), "text": ftext("mygo-release")}}
 dec["forecasts/w2:2:linux-gate#1"] = {"result": {"decision": decision_record(
     "w2:2:linux-gate#1", "Resolve forecast", FCK["fc.linux-gate"]["id"], W2C, 2, "w2.score", ms(11, 14, 12, 0),
     status="answered", choice="yes", annotations=[], by="phone", at=ms(11, 14, 13, 20), continuation=score_l),
@@ -646,7 +646,7 @@ open_entry = lambda key: {"id": dec[key]["result"]["decision"]["id"], "title": d
                           "conversation": dec[key]["result"]["decision"]["conversation"]}
 inbox_value = {
     "forecasts": {"w2:2:pi-durable-2": open_entry("forecasts/w2:2:pi-durable-2#1"),
-                  "w2:2:rune-release": open_entry("forecasts/w2:2:rune-release#2")},
+                  "w2:2:mygo-release": open_entry("forecasts/w2:2:mygo-release#2")},
     "notes-cli": {},
     "render-core": {"w1:3:design": open_entry("render-core/w1:3:design#2")},
 }
@@ -1483,10 +1483,10 @@ fixture = {
             "request": {"project": "forecasts", "decision": "w2:2:pi-durable-2#1", "basis": FCK["fc.pi-durable-2"]["id"], "choice": "no", "annotations": []},
             "result": {"decision": {**dec["forecasts/w2:2:pi-durable-2#1"]["result"]["decision"], "status": "answered", "choice": "no", "annotations": [],
                                     "by": "laptop", "at": NOW + 60000, "continuation": fc.task + 3}, "repeated": True}},
-        "answer forecasts/w2:2:rune-release#2 (resend by laptop after phone answered same)": {
+        "answer forecasts/w2:2:mygo-release#2 (resend by laptop after phone answered same)": {
             "note": "Equal fields from another device converge: repeated is true and by stays the first device.",
-            "request": {"project": "forecasts", "decision": "w2:2:rune-release#2", "basis": FCK["fc.rune-release"]["id"], "choice": "no", "annotations": []},
-            "result": {"decision": {**dec["forecasts/w2:2:rune-release#2"]["result"]["decision"], "status": "answered", "choice": "no", "annotations": [],
+            "request": {"project": "forecasts", "decision": "w2:2:mygo-release#2", "basis": FCK["fc.mygo-release"]["id"], "choice": "no", "annotations": []},
+            "result": {"decision": {**dec["forecasts/w2:2:mygo-release#2"]["result"]["decision"], "status": "answered", "choice": "no", "annotations": [],
                                     "by": "phone", "at": NOW + 30000, "continuation": fc.task + 2}, "repeated": True}},
         "answer render-core/w1:6:design#1 (send the same answer again after the fault)": {
             "request": {"project": "render-core", "decision": "w1:6:design#1", "basis": RCK["rc6.v1"]["id"], "choice": "approve", "annotations": []},
@@ -1508,7 +1508,7 @@ fixture = {
         "inbox": {"request": "POST /v1/inbox {}",
                   "first": {"ops": [["r", inbox_value]]},
                   "later": [
-                      {"note": "the phone answers rune-release#2", "frame": {"ops": [["d", ["forecasts", "w2:2:rune-release"]]]}},
+                      {"note": "the phone answers mygo-release#2", "frame": {"ops": [["d", ["forecasts", "w2:2:mygo-release"]]]}},
                       {"note": "w1 opens a decision for work D (#7) when its designer publishes", "frame": {"ops": [["s", ["render-core", "w1:7:design"], {"id": "w1:7:design#1", "title": "Review the design", "requestedAt": NOW + 600000, "conversation": 7}]]}},
                       {"note": "the designer of #3 publishes v3 while you read v2: the subject's entry is replaced", "frame": {"ops": [["s", ["render-core", "w1:3:design"], {"id": "w1:3:design#3", "title": "Review the design", "requestedAt": NOW + 900000, "conversation": 3}]]}},
                       {"note": "a project bound while the stream is open joins it", "frame": {"ops": [["s", ["scratch"], {}]]}}]},
@@ -1594,7 +1594,7 @@ fixture = {
                             "6": "Show the server's protocol version in `tau --version`.",
                             "7": "Design a retention policy for the event log: how long events live, and what `tau` does with old ones.",
                             "8": "Summarise the open points of the export design in three lines for the hand-over note."},
-            "forecasts": {"2": "I think rune gets to 1.0 within two weeks. Make that a forecast.",
+            "forecasts": {"2": "I think mygo gets to 1.0 within two weeks. Make that a forecast.",
                           "3": "What changed in pi-durable 1.5.2's `pi.live` document?"}},
         "extensionOf": {"_note": "Known extension of a conversation: from an event's kind prefix naming it, or from pi.agent.extensions once opened.",
                         "render-core": {"3": "w1", "4": "w1", "5": "w1", "6": "w1", "7": "w1"}, "forecasts": {"2": "w2"}},

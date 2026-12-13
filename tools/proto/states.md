@@ -81,7 +81,7 @@
 
 10. **`home`** · `NORMAL`, the stage.
     - Must show: breadcrumb `Home › Needs you › 1 of 3`; title `Needs you` with the 18 px `◆ 3` tag; the since-line `Since 12:30 on this device · away 4 h 10 m · 3 new for you · 1 new fault · 5 events`.
-    - Needs you (oldest first, coral diamonds): `Review the design #2` / `render-core · w1:3:design` / 2 h 45 m; `Resolve forecast #1` / `forecasts · w2:2:pi-durable-2` / 2 h 40 m; `Resolve forecast #2` / `forecasts · w2:2:rune-release` / 1 h 38 m. Cursor on the first: solid coral head with `⏎`, byline on the cursor band.
+    - Needs you (oldest first, coral diamonds): `Review the design #2` / `render-core · w1:3:design` / 2 h 45 m; `Resolve forecast #1` / `forecasts · w2:2:pi-durable-2` / 2 h 40 m; `Resolve forecast #2` / `forecasts · w2:2:mygo-release` / 1 h 38 m. Cursor on the first: solid coral head with `⏎`, byline on the cursor band.
     - Failed 4 (rose `×`, slots project · `#id` · extension · reason · time): `w1.design_answer after w1:6:design#1` render-core #6 w1 task faulted 14:10; `Write a migration test for v3 notes…` notes-cli #5 run failed; `The owner approved this design in decision…` render-core #5 w1 run failed; `w2.due` forecasts #2 w2 task faulted Nov 12 08:03.
     - Running 2 (steel triangles): `Port the config loader…` notes-cli #4 claude-sonnet-4-5; `Design a retention policy…` render-core #7 w1 claude-opus-4-5.
     - Activity: the 5 events after the base in `ui.strong`, then older ones to 12 rows, then `N older in the timeline`.
