@@ -10,14 +10,18 @@ import (
 )
 
 const (
-	headerHeight = 44
-	bottomHeight = 26
-	sidebarWidth = 248
-	sidebarMin   = 1000
+	headerHeight    = 44
+	bottomHeight    = 26
+	sidebarDockMin  = 1000
+	sidebarDefault  = 248
+	sidebarMinWidth = 216
+	sidebarMaxWidth = 480
+	sidebarStep     = 16
+	stageMinWidth   = 752
 )
 
 func (a *App) docked() bool {
-	return a.sidebar.screen.View != nil && a.Route().Kind != RouteConnect && a.width.Get().Width >= sidebarMin && a.showSidebar.Get()
+	return a.sidebar.screen.View != nil && a.Route().Kind != RouteConnect && a.width.Get().Width >= sidebarDockMin && a.showSidebar.Get()
 }
 
 func (a *App) sidebarDrawn() bool {
@@ -28,7 +32,7 @@ func (a *App) toggleSidebar() {
 	if a.sidebar.screen.View == nil || a.Route().Kind == RouteConnect {
 		return
 	}
-	if a.width.Get().Width < sidebarMin {
+	if a.width.Get().Width < sidebarDockMin {
 		a.FocusSidebar()
 		return
 	}
@@ -43,30 +47,86 @@ func (a *App) toggleSidebar() {
 	}
 }
 
+// Keep the user's width separate from the viewport limit. A drag previews a
+// new choice without changing the saved preference until the pointer releases.
+type sidebarDrag struct {
+	active                    bool
+	startX, startWidth, width float32
+}
+
+func clampSidebarWidth(width float32) float32 {
+	return max(sidebarMinWidth, min(sidebarMaxWidth, width))
+}
+
+func (a *App) fitSidebar(width float32, docked bool) float32 {
+	window := a.width.Get().Width
+	limit := window / 2
+	if docked {
+		limit = window - stageMinWidth
+	}
+	return min(clampSidebarWidth(width), max(0, limit))
+}
+
+func (a *App) sidebarResizable() bool {
+	return a.sidebarDrawn() && a.top.Get() == nil && a.hints.Get() == nil
+}
+
+func (a *App) setSidebarWidth(width float32) {
+	docked := a.docked()
+	next := a.fitSidebar(width, docked)
+	if next == a.fitSidebar(a.sidebarWidth.Peek(), docked) {
+		return // e.g. grow at the window's cap; keep the saved preference
+	}
+	a.sidebarWidth.Set(next)
+	if a.workspace != nil {
+		a.workspace.rememberSidebarWidth(next)
+	}
+}
+
+func (a *App) resizeSidebarBy(step float32) {
+	if a.Focus() == SidebarRegion && a.sidebarResizable() && !a.sidebarDrag.Peek().active {
+		a.setSidebarWidth(a.fitSidebar(a.sidebarWidth.Peek(), a.docked()) + step)
+	}
+}
+
 func (a *App) frame(o ShellOptions) {
 	type slide struct{ shown, docked, wide, motion bool }
 	goal := func() slide {
-		return slide{a.sidebarDrawn(), a.docked(), a.width.Get().Width >= sidebarMin, a.motion()}
+		return slide{a.sidebarDrawn(), a.docked(), a.width.Get().Width >= sidebarDockMin, a.motion()}
 	}
 	initial := ui.Untrack(goal)
-	width := func(on bool) float32 {
+	// Animate visibility, not the width: the stage and sidebar track every
+	// pointer move directly while retaining the existing show/hide springs.
+	fraction := func(on bool) float32 {
 		if on {
-			return sidebarWidth
+			return 1
 		}
 		return 0
 	}
-	visible := ui.NewAnimated(width(initial.shown), ui.Animation{Spring: floatPanelSpring})
-	reserve := ui.NewAnimated(width(initial.docked), ui.Animation{Spring: floatPanelSpring})
+	visible := ui.NewAnimated(fraction(initial.shown), ui.Animation{Spring: floatPanelSpring})
+	reserve := ui.NewAnimated(fraction(initial.docked), ui.Animation{Spring: floatPanelSpring})
 	ui.Watch(goal, func(v, prev slide) {
 		if v.motion && v.wide == prev.wide {
-			visible.Set(width(v.shown))
-			reserve.Set(width(v.docked))
+			visible.Set(fraction(v.shown))
+			reserve.Set(fraction(v.docked))
 		} else {
-			visible.Jump(width(v.shown))
-			reserve.Jump(width(v.docked))
+			visible.Jump(fraction(v.shown))
+			reserve.Jump(fraction(v.docked))
 		}
 	})
-	inset := func() float32 { return min(sidebarWidth, max(0, reserve.Get())) }
+	desired := func() float32 {
+		if drag := a.sidebarDrag.Get(); drag.active {
+			return drag.width
+		}
+		return a.sidebarWidth.Get()
+	}
+	width := func() float32 { return a.fitSidebar(desired(), a.docked() || reserve.Get() > 0) }
+	inset := func() float32 { return a.fitSidebar(desired(), true) * min(1, max(0, reserve.Get())) }
+	ui.Watch(a.sidebarResizable, func(enabled, _ bool) {
+		if !enabled {
+			a.sidebarDrag.Set(sidebarDrag{})
+		}
+	})
 	a.stageWidth = func() float32 { return max(0, a.width.Get().Width-inset()) }
 	a.root = ui.Column().Style(style.Size(style.Percent(100)), style.Background(a.paint("surface.read"))).TabStop(false).
 		OnKey(a.rootKey).DrawOver(a.paintHints)
@@ -92,7 +152,8 @@ func (a *App) frame(o ShellOptions) {
 				}).Role(ui.RoleRegion).Label("Stage")
 			})
 			ui.Show(func() bool { return a.sidebarDrawn() || visible.Get() > 0 }, func() {
-				a.sidebarFrame(func() float32 { return min(sidebarWidth, max(0, visible.Get())) - sidebarWidth })
+				left := func() float32 { return (min(1, max(0, visible.Get())) - 1) * width() }
+				a.sidebarFrame(left, width, func() bool { return visible.Settled() && reserve.Settled() })
 			})
 		})
 		a.bottom(o)
@@ -120,13 +181,13 @@ func (a *App) stagePage() {
 	})
 }
 
-func (a *App) sidebarFrame(left func() float32) {
+func (a *App) sidebarFrame(left, width func() float32, settled func() bool) {
 	s := a.sidebar
 	s.trackTarget()
 	leaving := func() bool { return !a.sidebarDrawn() }
 	s.host = ui.Column().TabStop(false).Role(ui.RoleGroup).Label("Sidebar").AccessHidden(leaving).
 		Disabled(func() bool { return leaving() || a.top.Get() != nil }).DimDisabled(false).
-		Style(style.Position(style.Absolute), style.Left(left), style.Top(0), style.Bottom(0), style.Width(sidebarWidth),
+		Style(style.Position(style.Absolute), style.Left(left), style.Top(0), style.Bottom(0), style.Width(width),
 			style.ZIndex(1), style.Background(a.paint("surface.side")), style.Overflow(style.Clip),
 			style.Dynamic(func() style.Attr {
 				if !a.docked() {
@@ -140,6 +201,55 @@ func (a *App) sidebarFrame(left func() float32) {
 	s.host.Children(func() {
 		ui.Box().Style(style.Height(headerHeight), style.Shrink(0)).DragWindow()
 		s.screen.View(a, ui.Untrack(a.Route))
+		a.sidebarResizeEdge(width, settled)
+	})
+}
+
+func (a *App) sidebarResizeEdge(width func() float32, settled func() bool) {
+	hover := ui.NewSignal(false)
+	// Don't start a grab while the edge is still sliding into place.
+	disabled := func() bool { return !a.sidebarResizable() || !settled() }
+	// mygo captures OnPointer presses. KeepFocus protects the editor's native focus.
+	grip := ui.Box().Role(ui.RoleSplitter).Label("Resize sidebar").Orientation(ui.Vertical).
+		Description("With the sidebar focused, press minus to narrow or plus to widen.").
+		Range(sidebarMinWidth, sidebarMaxWidth, func() float64 { return float64(width()) }).Step(sidebarStep).
+		KeepFocus().Disabled(disabled).DimDisabled(false).
+		Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(8), style.ZIndex(1),
+			style.Cursor(func() style.CursorShape {
+				if disabled() {
+					return style.CursorDefault
+				}
+				return style.CursorResizeEW
+			}), style.Dynamic(func() style.Attr {
+				if !disabled() && (hover.Get() || a.sidebarDrag.Get().active) {
+					return style.Of(style.BorderWidth(0, 1, 0, 0), style.BorderColor(a.Color("border.strong")))
+				}
+				return style.Attr{}
+			}))
+	grip.OnHover(hover.Set).OnPointer(func(e ui.PointerEvent) {
+		if e.Button != 0 {
+			return
+		}
+		drag := a.sidebarDrag.Peek()
+		if disabled() || e.Kind == ui.PointerCancel {
+			a.sidebarDrag.Set(sidebarDrag{})
+			return
+		}
+		switch e.Kind {
+		case ui.PointerPress:
+			start := width()
+			a.sidebarDrag.Set(sidebarDrag{active: true, startX: e.Window.X, startWidth: start, width: start})
+		case ui.PointerMove:
+			if drag.active {
+				drag.width = drag.startWidth + (e.Window.X - drag.startX)
+				a.sidebarDrag.Set(drag)
+			}
+		case ui.PointerRelease:
+			if drag.active {
+				a.sidebarDrag.Set(sidebarDrag{})
+				a.setSidebarWidth(drag.width)
+			}
+		}
 	})
 }
 

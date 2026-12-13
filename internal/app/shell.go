@@ -78,6 +78,8 @@ type App struct {
 	sidebar      *regionState
 	focusSidebar *ui.Signal[bool]
 	showSidebar  *ui.Signal[bool]
+	sidebarWidth *ui.Signal[float32]
+	sidebarDrag  *ui.Signal[sidebarDrag]
 	theme        *ui.Signal[Variant]
 	reduceMotion *ui.Signal[bool]
 	width        ui.Reader[ui.Size]
@@ -160,11 +162,16 @@ func Mount(o ShellOptions) *App {
 		}
 	}
 	o.Sidebar.Ctx, o.Sidebar.Mode = keys.Sidebar, keys.Normal
+	width := float32(sidebarDefault)
+	if o.Workspace != nil {
+		width = o.Workspace.sidebarWidth
+	}
 	a := &App{
 		Model: o.Model, ctx: ctx, pages: o.Pages,
 		page:         ui.NewSignal(newRegion(StageRegion, o.Initial, o.Pages.screen(o.Initial.Kind), o.Target)),
 		sidebar:      newRegion(SidebarRegion, Route{}, o.Sidebar, Target{}),
 		focusSidebar: ui.NewSignal(false), showSidebar: ui.NewSignal(o.SidebarVisible),
+		sidebarWidth: ui.NewSignal(width), sidebarDrag: ui.NewSignal(sidebarDrag{}),
 		theme: ui.NewSignal(o.Variant), reduceMotion: ui.NewSignal(o.ReduceMotion),
 		width: ctx.Size(), saveSidebar: o.SaveSidebar,
 		top: ui.NewSignal[*modal](nil), panel: ui.NewSignal(panelContent{}), which: ui.NewSignal(false),
@@ -239,7 +246,7 @@ func (a *App) FocusSidebar() {
 		a.resetKeys()
 		a.focusSidebar.Set(true)
 		if a.workspace != nil {
-			a.sidebar.target.Set(sidebarCurrent(a.Route()))
+			a.sidebar.target.Set(a.workspace.sidebarCurrent(a.Route()))
 		} else {
 			a.sidebar.target.Set(a.Route().target())
 		}
