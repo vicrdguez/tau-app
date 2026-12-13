@@ -12,11 +12,11 @@ How the tau desktop client looks. Every value is a token in `../tokens.json` (th
 
 **Spacing** on a 4 px base: `space.1` 2 · `space.2` 4 · `space.3` 8 · `space.4` 12 · `space.5` 16 · `space.6` 24 · `space.7` 32.
 
-**The frame** is in `../spec.md` §4: the sidebar 248, the stage with its 44 px header, the peek 440, the details panel 240, the bottom floats, the bottom bar 26.
+**The frame** is in `../spec.md` §4: the resizable sidebar at its 248 px default, the stage with its 44 px header, the peek 440, the details panel 240, the bottom floats, the bottom bar 26.
 
 **Rows:** dense rows are 28 px, with no rules between them. Needs you entries are a 26 px head and a 22 px byline, 6 px apart. Group heads use `group` (13/18 600 steel), 26 px above. Float rows are 30 px. Rows, bands and the sidebar are square.
 
-**Hairlines:** one under the stage header, one at the left of the peek and of the details panel, the dividers inside a float (above its foot, between the readback's columns, between which-key's groups and commands), and the containers' edges. All are 1 px `border.hairline`. Every other line belongs to content (heading rules, table rules, the code block's gold rule, quote bars), to the 2 px content bar, or is the note leader.
+**Hairlines:** one under the stage header, one at the left of the peek and of the details panel, one at the right of the overlaid sidebar, the dividers inside a float (above its foot, between the readback's columns, between which-key's groups and commands), and the containers' edges. All are 1 px `border.hairline`. The sidebar's right edge shows a 1 px `border.strong` line on hover or drag, with a horizontal resize cursor. Every other line belongs to content (heading rules, table rules, the code block's gold rule, quote bars), to the 2 px content bar, or is the note leader.
 
 **Selection:** a square band (`surface.cursor.read` in the stage, `surface.current` in the sidebar, `surface.cursor.side` in floats) with a 2 px coral bar on its left edge, inside the column, full band height, while that region has the keys. Without the keys it keeps the band and loses the bar (§10). On a Needs you row the stage's cursor head is solid coral instead, text knocked out in `surface.read`.
 
@@ -57,7 +57,7 @@ Two families, bundled, SIL OFL 1.1, version 34.9.1: **Iosevka Etoile** for chrom
 | `float.title` | Etoile | 14/20 | 600 | a float's head title |
 | `sidebar.brand` · `sidebar.server` | Etoile | 14/18 · 11.5/16 | 600 · 400 | `tau` beside the avatar · the server line |
 | `sidebar.section` | Etoile | 11/14 | 600 | `OPEN`: uppercase, +0.1 em, `fg.muted` |
-| `sidebar.group` | Etoile | 12/16 | 400 | a project's name over its open items, sage |
+| `sidebar.group` | Etoile | 12/16 | 400 | a project's name on its `OPEN` heading, sage, with a small chevron (down when expanded, right when folded) |
 | `mono` | Iosevka | 13/20 | 400 | code blocks, tool rows |
 | `float.input` | Iosevka | 14/20 | 400 | a float's input, the `:` line included |
 | `mono.small` | Iosevka | 12/16 | 400 | times, IDs in rows, every fixed numeric column |
@@ -266,7 +266,7 @@ Mermaid diagrams are not in v1. A `mermaid` fence renders as an ordinary code bl
 ## 10. Focus, cursor, hint labels
 
 - One keyboard focus per window: the stage, the sidebar, or the top float. The focused region's cursor is coral (§4.3); the others keep a neutral band.
-- **The sidebar's current item** (what the stage shows) has a neutral `surface.current` fill and no bar. When the sidebar has the keys, its cursor row adds the 2 px coral bar, and the stage's cursor drops its bar (a Needs you head turns from solid coral to the neutral band).
+- **The sidebar's current item** (what the stage shows) has a neutral `surface.current` fill. If a fold hides that item, its heading gets the fill instead. When the sidebar has the keys, only its cursor row or heading adds the 2 px coral bar, and the stage's cursor drops its bar (a Needs you head turns from solid coral to the neutral band).
 - In documents: a full-width current-line band, the 2 px coral bar at its left, a coral block caret (drawn as an element).
 - In Insert: a bar caret in coral, and the edge of its container in coral.
 - Hint labels: chips in `mono.small`, `surface.read` text on an `fg` fill, `radius.pill`, at the start of the target's text after its mark.

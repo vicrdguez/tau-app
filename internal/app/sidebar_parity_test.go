@@ -69,12 +69,21 @@ func TestSidebarActionAndGroupPaint(t *testing.T) {
 				}
 			}
 			open := convBounds(t, tt, "OPEN")
-			alpha := convBounds(t, tt, "alpha")
-			beta := convBounds(t, tt, "beta")
-			// Each 16-DIP title is centered in a 22-DIP header after the
-			// 10-DIP gap. There is one 28-DIP item between the two headers.
-			if alpha.Y != open.Y+open.H+13 || beta.Y-alpha.Y != 60 || alpha.H != 16 || beta.H != 16 {
-				t.Errorf("OPEN %v, alpha %v, beta %v: want centered headers with 10 DIP before each", open, alpha, beta)
+			alpha := foldHeading(t, tt, "alpha", true)
+			beta := foldHeading(t, tt, "beta", true)
+			// Full-width accessible buttons preserve the 22-DIP header,
+			// the 10-DIP gap, and the 28-DIP item between headings.
+			if alpha.Y != open.Y+open.H+10 || beta.Y-alpha.Y != 60 || alpha.H != 22 || beta.H != 22 {
+				t.Errorf("OPEN %v, alpha %v, beta %v: want 22-DIP headers with 10 DIP before each", open, alpha, beta)
+			}
+			for _, heading := range []ui.Rect{alpha, beta} {
+				y := int(heading.Center().Y)
+				if !sidebarInk(img, image.Rect(18, y-8, 32, y+8)) ||
+					!sidebarInk(img, image.Rect(36, y-8, 80, y+8)) ||
+					sidebarInk(img, image.Rect(18, y-11, 80, y-8)) ||
+					sidebarInk(img, image.Rect(18, y+8, 80, y+11)) {
+					t.Errorf("want centered chevron and title ink in %v", heading)
+				}
 			}
 		})
 	}

@@ -45,6 +45,7 @@ type WorkspaceState struct {
 	details        *ui.Signal[bool]
 	last           Route
 	sidebarVisible bool
+	sidebarWidth   float32
 	workspaceBad   bool
 	jumpsBad       bool
 	problem        *ui.Signal[string]
@@ -53,6 +54,7 @@ type WorkspaceState struct {
 type openGroup struct {
 	project client.ProjectID
 	items   []openItem
+	folded  bool
 }
 
 type openItem struct {
@@ -64,7 +66,7 @@ type openItem struct {
 // InstallWorkspace decorates ShellOptions before Mount. Install the shared
 // command table (including find.object) before mounting as usual.
 func InstallWorkspace(o *ShellOptions, s PairedSession, opts WorkspaceOptions) *WorkspaceState {
-	w := &WorkspaceState{server: s.Server, client: s.Client, opts: opts, sidebarVisible: true,
+	w := &WorkspaceState{server: s.Server, client: s.Client, opts: opts, sidebarVisible: true, sidebarWidth: sidebarDefault,
 		changed: ui.NewSignal(uint64(0))}
 	details, problem := w.readWorkspace()
 	w.details, w.problem = ui.NewSignal(details), ui.NewSignal(problem)
@@ -116,6 +118,11 @@ func InstallWorkspace(o *ShellOptions, s PairedSession, opts WorkspaceOptions) *
 	return w
 }
 
+func (w *WorkspaceState) rememberSidebarWidth(width float32) {
+	w.sidebarWidth = width
+	w.saveWorkspace()
+}
+
 // DetailsVisible is the shared reactive reader for each page's details panel.
 func (w *WorkspaceState) DetailsVisible() bool { return w.details.Get() }
 
@@ -127,7 +134,7 @@ func (w *WorkspaceState) Track(r Route) {
 		return
 	}
 	project := workspaceProject(r)
-	i := slices.IndexFunc(w.groups, func(g openGroup) bool { return g.project == project })
+	i := w.groupIndex(project)
 	if i < 0 {
 		i = len(w.groups)
 		w.groups = append(w.groups, openGroup{project: project})
@@ -158,19 +165,30 @@ func (w *WorkspaceState) rememberCursor(r Route, t Target) {
 	}
 }
 
+func (w *WorkspaceState) groupIndex(project client.ProjectID) int {
+	return slices.IndexFunc(w.groups, func(g openGroup) bool { return g.project == project })
+}
+
+func (w *WorkspaceState) group(project client.ProjectID) *openGroup {
+	if i := w.groupIndex(project); i >= 0 {
+		return &w.groups[i]
+	}
+	return nil
+}
+
 func (w *WorkspaceState) find(r Route) *openItem {
-	r, ok := workspaceRoute(r)
-	if ok {
-		for i := range w.groups {
-			g := &w.groups[i]
-			if g.project == workspaceProject(r) {
-				for j := range g.items {
-					if g.items[j].route == r {
-						return &g.items[j]
-					}
-				}
-				break
-			}
+	if r, ok := workspaceRoute(r); ok {
+		if g := w.group(workspaceProject(r)); g != nil {
+			return g.find(r)
+		}
+	}
+	return nil
+}
+
+func (g *openGroup) find(r Route) *openItem {
+	for i := range g.items {
+		if g.items[i].route == r {
+			return &g.items[i]
 		}
 	}
 	return nil
@@ -199,15 +217,17 @@ func workspaceProject(r Route) client.ProjectID {
 	}
 }
 
-// Keep the fixture's group/item format; a cursor and last label are optional.
+// Older workspaces omit folded, cursor and last label.
 type workspaceSnapshot struct {
 	SidebarVisible bool            `json:"sidebarVisible"`
+	SidebarWidth   float32         `json:"sidebarWidth"`
 	DetailsVisible bool            `json:"detailsVisible"`
 	Groups         []groupSnapshot `json:"groups"`
 }
 type groupSnapshot struct {
 	Project client.ProjectID `json:"project"`
 	Items   []itemSnapshot   `json:"items"`
+	Folded  bool             `json:"folded,omitempty"`
 }
 type itemSnapshot struct {
 	Kind   string          `json:"kind"`
@@ -234,7 +254,7 @@ func (w *WorkspaceState) readWorkspace() (details bool, problem string) {
 }
 
 func (w *WorkspaceState) decodeWorkspace(raw []byte) (details, ok bool) {
-	state := workspaceSnapshot{SidebarVisible: true}
+	state := workspaceSnapshot{SidebarVisible: true, SidebarWidth: sidebarDefault}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&state) != nil {
@@ -248,7 +268,7 @@ func (w *WorkspaceState) decodeWorkspace(raw []byte) (details, ok bool) {
 			return false, false
 		}
 		seenProjects[g.Project] = true
-		group := openGroup{project: g.Project}
+		group := openGroup{project: g.Project, folded: g.Folded}
 		for _, item := range g.Items {
 			var r Route
 			switch item.Kind {
@@ -284,7 +304,7 @@ func (w *WorkspaceState) decodeWorkspace(raw []byte) (details, ok bool) {
 		}
 		groups = append(groups, group)
 	}
-	w.groups, w.sidebarVisible = groups, state.SidebarVisible
+	w.groups, w.sidebarVisible, w.sidebarWidth = groups, state.SidebarVisible, clampSidebarWidth(state.SidebarWidth)
 	return state.DetailsVisible, true
 }
 
@@ -292,9 +312,10 @@ func (w *WorkspaceState) saveWorkspace() {
 	if w.workspaceBad || w.server.URL() == "" {
 		return
 	}
-	s := workspaceSnapshot{SidebarVisible: w.sidebarVisible, DetailsVisible: w.details.Peek(), Groups: make([]groupSnapshot, 0, len(w.groups))}
+	s := workspaceSnapshot{SidebarVisible: w.sidebarVisible, SidebarWidth: w.sidebarWidth,
+		DetailsVisible: w.details.Peek(), Groups: make([]groupSnapshot, 0, len(w.groups))}
 	for _, g := range w.groups {
-		group := groupSnapshot{Project: g.project}
+		group := groupSnapshot{Project: g.project, Folded: g.folded}
 		for _, i := range g.items {
 			item := itemSnapshot{Label: i.label}
 			switch i.route.Kind {

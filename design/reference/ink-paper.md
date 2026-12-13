@@ -6,7 +6,7 @@
 
 - **One continuous surface.** The page, sidebar, and reading pane share a background. A single thin rule separates columns. Leave space between groups and keep the content itself unboxed.
 - **A quiet hierarchy.** Set the largest type in a light weight. Use smaller, darker or brighter text for actions and softer text for timestamps. Keep the brand in the same ink as the text.
-- **Navigation as an outline.** An outline folder starts each project. A vertical guide connects the items below it, stopping at the last branch. A subtle fill marks the current row.
+- **Navigation as an outline.** A chevron on each project heading expands or collapses its open items. A vertical guide connects the visible items below it, stopping at the last branch. A subtle fill marks the current row.
 - **An obvious way back.** Mirror the reference’s sun and moon in the header. The icon shows which appearance a click will open.
 
 ## Palette

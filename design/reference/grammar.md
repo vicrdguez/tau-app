@@ -70,7 +70,9 @@ settings           the Settings float
 
 **Focus.** One region has the keys: the stage (the context of its page), the sidebar (`sidebar`), or the top float. The peek column is not a region: it has no cursor and never takes the keys. Only the region with the keys draws a coral cursor, and a chip, hint or segment is lit only where its key resolves for that region and mode (`../spec.md` §4.6).
 - `C-h` gives the sidebar the keys (window left); `C-l`, `Esc` or `q` give them back (window right). A sidebar that is not drawn (hidden by choice, or under a 1000 px window) is drawn over the stage while it, or a float opened from it, has the keys. Under 1000 px `␣tb` does what `C-h` does.
-- The sidebar is a list: `j k gg G` move, `]g [g` move between its sections, `⏎`/`l` open the row in the stage and give the stage the keys, `K` peeks an open item in the float. `x` closes the open item under the cursor; it shadows the list's `x`.
+- The sidebar is a list: `j k gg G` move over visible stops and `]g [g` move between sections. A group jump lands on the folded heading or, if expanded, the first item. If a fold hides the current item, `C-h` puts the cursor on its heading. Sidebar search, hints, and peek skip hidden items (`../spec.md` §4.1).
+- With the sidebar focused, `za` on an item folds its group. `za`, `⏎` or `l` on the folded heading expands it and moves the cursor to the current item in that group, or its first item. On other rows, `⏎`/`l` open the row and give the stage the keys. `K` peeks a visible open item in the float. `x` closes the open item under the cursor; it shadows the list's `x`.
+- With the sidebar focused, `-` narrows it and `+` widens it by 16 logical px (`../spec.md` §4.7).
 - Any command that changes what the stage shows gives the stage the keys. The leader works in the sidebar.
 - A float takes the keys while it is open and hands them back to the region that had them; meanwhile the stage's and the sidebar's cursors are neutral, and a float without a selection shows no coral cursor. which-key takes no keys.
 
@@ -99,7 +101,7 @@ The context determines the valid forms below. Search motions are for rows and re
 | `␣y` | copy to the clipboard. In Conversation, copy the current stop or selected blocks. In Decision, copy the basis source in Normal or the selected blocks in Visual (or the choice text on a choice row) | local |
 | `dd` | decision: discard the note draft under the cursor; Project view: reset the field to its default (a draft) | local |
 | `u`, `C-r` | undo, redo a draft change; on the Metrics board, `u` puts the last unpinned pin back | local |
-| `⏎`, `l` | Lists: open the row's object, including places or open items in the sidebar and pinned charts on the Metrics board | local |
+| `⏎`, `l` | Lists: open the row's object, including places or open items in the sidebar and pinned charts on the Metrics board. On a folded sidebar heading, expand the group | local |
 | `⏎` | Project: open the Work row or edit the option. Conversation or Decision: act on the link, fold, or choice under the cursor | local |
 | `K` | details: the peek float of a list row (under a 1000 px stage) or an open item, a field's schema, a record's data, a truncated value in full, what a chart can't show | local |
 | `gd` | go to the linked object: a decision's or event's conversation, a fault's decision, an owner | local, a jump |
@@ -116,7 +118,7 @@ The context determines the valid forms below. Search motions are for rows and re
 | Char | Object | Motion | Text object | Where |
 |---|---|---|---|---|
 | `q` | open-decision row, from anywhere | `]q [q` | | global |
-| `b` | open item, in the sidebar's order, wrapping | `]b [b` | | global |
+| `b` | open item, in sidebar order, wrapping; includes hidden items | `]b [b` | | global |
 | `g` | group in a list | `]g [g` | | lists, the sidebar |
 | `m` | message | `]m [m ]M [M` | `im am` | conversation |
 | `t` | tool call | `]t [t` | | conversation |
