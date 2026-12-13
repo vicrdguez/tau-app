@@ -310,7 +310,7 @@ func (v *conversationView) registerHint(t Target, el ui.Element) {
 func (v *conversationView) title(name func() label) {
 	a := v.a
 	ui.Column().Style(style.PaddingLeft(40), style.PaddingRight(16), style.PaddingTop(28), style.PaddingBottom(24), style.Gap(4), style.Shrink(0)).Children(func() {
-		ui.Text(func() string { return name().Text }).Style(Type("title.page").Style(), style.SingleLine(true), style.TextColor(func() style.Color {
+		ui.Text(func() string { return name().Text }).Style(textStyle("title.page", a.theme.Get), style.SingleLine(true), style.TextColor(func() style.Color {
 			if name().Muted {
 				return a.Color("fg.muted")
 			}

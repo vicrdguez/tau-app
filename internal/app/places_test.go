@@ -52,7 +52,7 @@ func mountPlaces(t *testing.T, model *ui.Store[client.Model], places *ListPlaces
 	pages := places.Screens()
 	pages.Conversation, pages.Decision, pages.Project = detail, detail, detail
 	tt := ui.NewTester(func() {
-		a = Mount(ShellOptions{Model: model, Keys: m, Pages: pages, Initial: Route{Kind: kind}, ReduceMotion: true, SidebarVisible: sidebar, Sidebar: Screen{Ctx: keys.List, View: func(*App, Route) { ui.Text("Test sidebar") }}})
+		a = Mount(ShellOptions{Variant: Ember, Model: model, Keys: m, Pages: pages, Initial: Route{Kind: kind}, ReduceMotion: true, SidebarVisible: sidebar, Sidebar: Screen{Ctx: keys.List, View: func(*App, Route) { ui.Text("Test sidebar") }}})
 		for _, start := range starts {
 			start(a)
 		}

@@ -482,7 +482,7 @@ func (p *decisionPage) renderChoices() {
 func decisionLabel[T ~string | func() string](a *App, role, token string, words T) ui.Element {
 	// Keep the line break policy of the text role; neither extension words nor
 	// server messages become markup just because they look like it.
-	return ui.Text(words).Style(Type(role).Style(), style.TextColor(a.paint(token)))
+	return ui.Text(words).Style(textStyle(role, a.theme.Get), style.TextColor(a.paint(token)))
 }
 
 func (p *decisionPage) cursorColor(selected bool) style.Color {

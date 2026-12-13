@@ -315,7 +315,7 @@ keys = [{ mode = "n", ctx = "global", seq = "<leader>hk" }]
 [[command]]
 id = "help.theme"
 ex = "theme"
-desc = "theme: ember / soft / light"
+desc = "cycle theme"
 tier = "local"
 kind = "command"
 ctx = ["global"]

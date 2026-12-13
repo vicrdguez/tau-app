@@ -89,7 +89,7 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 		return c
 	})
 	block := ui.Row().Style(style.Align(style.Center), style.Gap(7), style.Shrink(0), style.Height(26),
-		style.Radius(emberTokens.pillRadius),
+		style.Radius(themeTokens.pillRadius),
 		style.Dynamic(func() style.Attr {
 			c := state.Get()
 			switch {
@@ -163,7 +163,7 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 				}
 				return a.Color("fg.muted")
 			}))
-			caption().Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).AccessHidden(true)
+			caption().Style(a.inkPaperStyle(style.FontSize(15)), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).AccessHidden(true)
 		}
 		ui.Show(func() bool { c := state.Get(); return c.key != "" && !c.off }, func() {
 			label := func() string { return state.Get().key }
@@ -217,7 +217,7 @@ func chipBinding(e keys.Entry, active []keys.Binding, scope keyScope, design []k
 
 func keyCapsule(label func() string, fg, bg func() style.Color) ui.Element {
 	return ui.Row().Label(label).Style(style.Shrink(0), style.Align(style.Center), style.Gap(1),
-		style.Height(18), style.PaddingX(5), style.Radius(emberTokens.pillRadius), style.Background(bg)).Children(func() {
+		style.Height(18), style.PaddingX(5), style.Radius(themeTokens.pillRadius), style.Background(bg)).Children(func() {
 		ui.DynamicOn(label, func(s string) {
 			text := func(s string) {
 				if s != "" {

@@ -110,7 +110,7 @@ func TestSidebarFoldNavigation(t *testing.T) {
 		}
 	}
 	press("<C-l>")
-	want := a.Color("surface.cursor.side")
+	want := a.Color("surface.current") // current-row token in the default tau-ink theme
 	if got := tt.Image().RGBAAt(int(box.X+box.W-10), int(box.Center().Y)); got.R != want.R || got.G != want.G || got.B != want.B {
 		t.Fatalf("folded heading lost the current highlight when unfocused: %v", got)
 	}

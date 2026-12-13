@@ -50,6 +50,8 @@ type nativeSceneSpec struct {
 }
 
 var nativeScenes = []nativeSceneSpec{
+	{"home-tau-ink", "tau-ink", (*nativeScene).home},
+	{"home-tau-paper", "tau-paper", (*nativeScene).home},
 	{"home", Ember, (*nativeScene).home},
 	{"home-light", EmberLight, (*nativeScene).home},
 	{"home-soft", EmberSoft, (*nativeScene).home},
@@ -134,7 +136,7 @@ func newNativeScene(t *testing.T, width int, spec nativeSceneSpec) *nativeScene 
 		if attachmentPath != "" {
 			s.mountAttachmentCapture(attachmentPath)
 		}
-	}, float32(width), 800, ui.TesterOptions{Now: wall, Dark: spec.variant != EmberLight, ReduceMotion: true})
+	}, float32(width), 800, ui.TesterOptions{Now: wall, Dark: spec.variant.dark(), ReduceMotion: true})
 	t.Cleanup(s.tt.Close)
 	if scenario == client.DemoUnknownOutcome {
 		s.tt.Advance(55 * time.Millisecond) // read first frames before the 1 s cut

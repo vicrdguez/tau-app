@@ -1,5 +1,7 @@
 # Visual language
 
+This guide describes Ember. See [`tau-ink` and `tau-paper`](ink-paper.md) for the default dark theme and its light companion.
+
 How the tau desktop client looks. Every value is a token in `../tokens.json` (the gaps and the Markdown metrics this file names are in `tau.layout.gaps` and `tau.layout.markdown`); this file says where each goes and why. Screens are in `../spec.md`.
 
 **Identity: Ember, calm.** Warm graphite, ivory text, and coral, which marks what needs you, where your keys act, the brand and the page titles. Real type with a scale, small line icons, a left sidebar and a quiet stage. Things are told apart by spacing and type; one container style, used rarely, holds what you write and what floats over the page. It keeps the terminal's good cues: a mode badge, `:w`, the `:` line and pickers rising from the bottom, a block caret, few printed keys. It drops the limits of a text grid and the clutter of every fact and key on every screen. Ember's other accents name kinds of things, so text differs by colour as well as brightness, without a rainbow.
@@ -103,7 +105,7 @@ Chrome is told from content by lane, surface, size and case, not by face: conten
 
 The stage is the surface with the most contrast against text; chrome regions are one step quieter.
 
-| Token | Ember (default) | Ember Soft | Ember Light | Used for |
+| Token | Ember | Ember Soft | Ember Light | Used for |
 |---|---|---|---|---|
 | `surface.read` | `#151412` | `#1c1b19` | `#f0e8d8` | the stage, its header, the peek, the details panel |
 | `surface.side` | `#1c1b19` | `#242320` | `#ede3d0` | the sidebar, the notice band |
@@ -119,7 +121,7 @@ The stage is the surface with the most contrast against text; chrome regions are
 
 **Derivation.** Ember's new values come from the sketch (`e12-tau-calm`). Soft keeps Ember's step from the surface below: `raised` is `side` plus 2 per channel; `sunken` is `read` minus 4; `hairline` is `subtle`'s old value minus 2. Light lifts: `raised` is lighter than `read`, so a float or the composer reads as a sheet of paper on the page, and `sunken` is darker. Light's hairline is the old `subtle` plus 2. Light's `side`, `cursor.read` and `current` were moved in the calm challenge so that its fill cues reach Ember's step (§4.4); `current` is a token of its own because Light's `cursor.side` can't get darker without losing the badge against the bar.
 
-The theme is the `theme` key in `~/.config/tau/settings.toml` (`ember`, `ember-soft`, `ember-light`); `␣ht` and the settings float (`␣hs`) switch it live within one frame and save it, and nothing reflows.
+The `theme` key in `~/.config/tau/settings.toml` accepts `tau-ink` (default), `tau-paper`, `ember`, `ember-soft` and `ember-light`. Use `␣ht` to cycle or `␣hs` to open Settings. Switching between the two type families can reflow the text.
 
 ### 4.2 Hues: one hue, one family
 

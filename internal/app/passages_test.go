@@ -66,7 +66,7 @@ func TestFA7MarkdownDisplacedNoteDrawsLeader(t *testing.T) {
 	var got []PassagePlacement
 	tt := ui.NewTester(func() {
 		ui.Row().Style(style.Align(style.Start)).Children(func() {
-			view := MountMarkdown(func() string { return src }, MarkdownOptions{Kind: MarkdownBasis})
+			view := MountMarkdown(func() string { return src }, MarkdownOptions{Kind: MarkdownBasis, Variant: func() Variant { return Ember }})
 			view.Element.Style(style.Width(150))
 			ui.Box().Style(style.Width(48), style.Height(100)).Draw(func(p *ui.Painter, r ui.Rect) {
 				got = view.PlacePassages(notes, 0, true)
@@ -125,7 +125,7 @@ func TestFA7MarkdownPassageGeometryAnchorsAtBlockTopAcrossResize(t *testing.T) {
 		})
 	}, 296, 430)
 	defer tt.Close()
-	tint := Ember.Color("tint.note_active")
+	tint := Variant("tau-ink").Color("tint.note_active")
 	measurements := []PassageNote{{Range: note, Height: 38}, {Range: second, Height: 40}}
 	var last float32 = -1
 	for _, w := range []float32{296, 151} {
