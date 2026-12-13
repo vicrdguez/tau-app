@@ -13,7 +13,7 @@ import (
 )
 
 // diagram is the Markdown Code["mermaid"] hook. The getters are read in
-// bindings: pass the current Ember variant and the usable text column width
+// bindings: pass the current variant and the usable text column width
 // in DIPs (reading measure, decision basis, or the padded peek).
 func diagram(variant func() Variant, columnWidth func() float32, fallback func(int) string) func(*markdown.CodeBlockView) {
 	muted := style.TextColor(func() style.Color { return variant().Color("fg.muted") })
@@ -125,7 +125,7 @@ func sketchTheme(v Variant) *sketch.Theme {
 			c("kind.you"), c("kind.literal"), c("text.ok"), c("text.failed"),
 			c("kind.worker"), c("kind.code"), c("kind.link"), c("fg.alt"),
 		},
-		Font:     Type("prose").Family,
+		Font:     v.font(),
 		FontMono: Type("mono").Family,
 	}
 }

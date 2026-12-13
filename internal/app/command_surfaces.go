@@ -111,6 +111,9 @@ func (s *commandSession) open(a *App, r Run, line bool) {
 				continue
 			}
 			row := PickerRow{ID: string(e.ID), Label: e.Desc, Detail: ":" + e.Ex, Keys: commandBindings(a.Keymap(), e, o.scope)}
+			if e.ID == "help.theme" {
+				row.Meta = "tau-ink / tau-paper / ember / soft / light"
+			}
 			if line {
 				fields := strings.Fields(query)
 				if len(fields) > 0 && !strings.HasPrefix(e.Ex, fields[0]) {

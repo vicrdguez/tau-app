@@ -76,25 +76,33 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 		lines = edit.SingleLine
 		opts.Text = singleLine(opts.Text)
 	}
-	font, c := Type("prose"), opts.Variant.Color
+	font := Type("prose")
 	f := &ModalField{opts: opts, lines: lines, grammar: edit.New(lines)}
 	f.state = editor.State{
 		Buffer: editor.NewBuffer(opts.Text), Label: opts.Label, Placeholder: opts.Placeholder,
-		Font: editor.Font{Family: font.Family, Size: font.Size, Weight: int(font.Weight)}, LineHeight: font.Line / font.Size,
+		Font: editor.Font{Family: opts.Variant.font(), Size: font.Size, Weight: int(font.Weight)}, LineHeight: font.Line / font.Size,
 		SoftWrap: lines == edit.MultiLine, FitContent: true, NoScrollPastEnd: true,
 		NoAutoClose: true, NoIndentGuides: true, NoFolding: true, NoActiveLine: true,
 		NoInputMethod: true, CursorShape: editor.CursorBlock,
 		Bindings: []editor.Binding{{Key: ui.KeyTab}, {Key: ui.KeyTab, Mods: ui.Shift}}, // unused Tab goes to the window
-		Theme: &editor.Theme{
-			Background: c("surface.read"), Text: c("fg.default"),
-			Selection: c("surface.selection"), Cursor: c("state.attn"),
-		},
-		OnInput: f.input,
+		Theme:    fieldTheme(opts.Variant, opts.Context),
+		OnInput:  f.input,
 	}
 	f.state.Select(opts.Selection.Anchor, opts.Selection.Head)
 	f.opts.Text = "" // the buffer owns the initial value now
 	f.snapshot = ui.NewSignal(f.read()).OwnedWrite()
 	return f
+}
+
+func fieldTheme(v Variant, context keys.Context) *editor.Theme {
+	background := "surface.read"
+	if context == keys.Start || context == keys.Composer {
+		background = "surface.raised"
+	}
+	return &editor.Theme{
+		Background: v.Color(background), Text: v.Color("fg.default"),
+		Selection: v.Color("surface.selection"), Cursor: v.Color("state.attn"),
+	}
 }
 
 // View mounts the native field and returns its root for host layout and focus.

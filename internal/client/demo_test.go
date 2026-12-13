@@ -383,7 +383,7 @@ func TestDemoProfileSeedsAndPersistsInMemory(t *testing.T) {
 	if row.ID != "w-01JCV8Q6W3M2" || row.Call != "input" || row.State != "done" || row.At != (client.Stamp{Millis: 1794674391000, Present: true}) || row.Body != string(recorded.Local.Outbox[0].Body) {
 		t.Fatal("native outbox must retain the exact request body, state and recorded time")
 	}
-	if settings, err := p.Settings(); err != nil || settings.Values["theme"] != "ember" {
+	if settings, err := p.Settings(); err != nil || settings.Values["theme"] != "tau-ink" {
 		t.Fatalf("demo theme: %+v %v", settings, err)
 	}
 	if err := s.Write(local.ComposerDrafts, []byte(`{"notes-cli/4":"new draft"}`)); err != nil {

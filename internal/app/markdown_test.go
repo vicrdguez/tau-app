@@ -310,7 +310,7 @@ func TestMarkdownThemesAndDiagramsPerSurface(t *testing.T) {
 			// Do not change the window theme; each Markdown mount owns its palette.
 			MountMarkdown(func() string { return src }, MarkdownOptions{Kind: kind, Variant: variant.Get})
 		}, 420, 320)
-		for _, v := range []Variant{Ember, EmberSoft, EmberLight} {
+		for _, v := range []Variant{Ember, EmberSoft, EmberLight, "tau-ink", "tau-paper"} {
 			variant.Set(v)
 			tt.Frame()
 			if _, ok := tt.AccessNamed("Mermaid diagram"); !ok {

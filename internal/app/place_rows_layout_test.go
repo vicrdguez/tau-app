@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
@@ -62,7 +63,7 @@ func TestPlaceConversationColumns(t *testing.T) {
 			}
 			for _, s := range []struct{ text, role string }{{root, "ui.strong"}, {"· whole change", "ui.small"}, {"#3", "mono.small"}, {sonnet, "ui"}, {opus, "ui"}, {gpt, "ui"}} {
 				box := convBounds(t, tt, s.text)
-				if want := ui.ShapeText(s.text, Type(s.role).Style(), 0).Width; box.W+0.5 < want {
+				if want := a.ctx.ShapeText(s.text, Type(s.role).Style(), 0).Width; box.W+0.5 < want {
 					t.Errorf("%q clipped: %+v, needs %.1f DIP", s.text, box, want)
 				}
 			}
@@ -254,7 +255,8 @@ func homeRowText(nodes []ui.AccessInfo, list, label ui.Rect) map[string]ui.Rect 
 func wholeHomeText(t *testing.T, row map[string]ui.Rect, text, role string) ui.Rect {
 	t.Helper()
 	box := row[text]
-	if want := ui.ShapeText(text, Type(role).Style(), 0).Width; box.W+0.5 < want {
+	face := Type(role)
+	if want := ui.ShapeText(text, style.Of(face.Style(), style.Font(face.Family)), 0).Width; box.W+0.5 < want {
 		t.Errorf("%q missing or clipped: %+v, needs %.1f DIP in row %v", text, box, want, row)
 	}
 	return box

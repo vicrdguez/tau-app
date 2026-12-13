@@ -15,7 +15,7 @@ func TestSidebarActionAndGroupPaint(t *testing.T) {
 	for _, width := range []float32{1280, 999, 720} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			server := workspaceServer(t, `{"sidebarVisible":true,"groups":[{"project":"alpha","items":[{"kind":"project"}]},{"project":"beta","items":[{"kind":"project"}]}]}`)
-			tt, _, _ := workspaceTest(t, width, server, Route{Kind: RouteHome}, ui.NewStore(client.Model{}), WorkspaceOptions{}, nil)
+			tt, _, _ := workspaceTest(t, width, server, Route{Kind: RouteHome}, ui.NewStore(client.Model{}), WorkspaceOptions{}, nil, func(o *ShellOptions) { o.Variant = Ember })
 			name := "Hide sidebar"
 			if width < 1000 {
 				name = "Show sidebar"

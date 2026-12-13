@@ -33,7 +33,7 @@ func TestConversationToolSourceUsesNativeSyntaxColors(t *testing.T) {
 			}
 			im := tt.Image()
 			for _, token := range []string{"syntax.keyword", "syntax.string"} {
-				p := Ember.Color(token)
+				p := Variant("tau-ink").Color(token)
 				hit := false
 				for y := int(button.Y + button.H); y < min(im.Bounds().Dy(), int(button.Y+button.H)+50); y++ {
 					for x := 32; x < int(button.X); x++ {

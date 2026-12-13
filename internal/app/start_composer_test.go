@@ -29,6 +29,9 @@ func TestStartComposerReference(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := p.EditSetting([]string{"theme"}, "ember"); err != nil {
+				t.Fatal(err)
+			}
 			tt := ui.NewTesterWith(func() {
 				MountRoot(RootOptions{Profile: p, Paired: workspaceMount, Variant: Ember, ReduceMotion: true,
 					Dial: func(env client.Env) *client.Client { return client.Demo(design.Fixture, env) },

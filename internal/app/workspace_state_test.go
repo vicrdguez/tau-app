@@ -269,7 +269,7 @@ func TestFM11WorkspaceCloseDraftAndRestart(t *testing.T) {
 	a.Navigate(workB)
 	tt.Frame()
 	tt2, b, w2 := workspaceTest(t, 1280, server, Route{Kind: RouteHome}, store, WorkspaceOptions{}, nil)
-	if !w2.DetailsVisible() || tt2.HasExactText("OPEN") {
+	if !w2.DetailsVisible() || tt2.HasExactText("Open") || tt2.HasExactText("OPEN") {
 		t.Fatal("device visibility choices did not survive")
 	}
 	tt2.Key(ui.Ctrl, ui.KeyO)

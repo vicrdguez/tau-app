@@ -20,7 +20,7 @@ func (a *App) answerHead(d client.Decision, tag, meta string, solid bool) {
 			fg, paint = "surface.read", style.Background(a.paint("state.attn"))
 		}
 		a.text(tag, "badge", fg).Style(style.Shrink(0), style.SingleLine(true), style.Height(20), style.FixedLineHeight(18),
-			style.LetterSpacing(.88), style.PaddingX(6), style.MarginRight(3), style.Radius(emberTokens.pillRadius), paint)
+			style.LetterSpacing(.88), style.PaddingX(6), style.MarginRight(3), style.Radius(themeTokens.pillRadius), paint)
 		title := d.Title
 		if title == "" {
 			title = string(d.Ref.ID)

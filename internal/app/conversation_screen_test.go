@@ -42,6 +42,9 @@ func mountConversationFixture(t *testing.T, fixture []byte, scenario client.Demo
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := profile.EditSetting([]string{"theme"}, "ember"); err != nil {
+		t.Fatal(err)
+	}
 	keymap, err := keys.Load(design.Keymap)
 	if err != nil {
 		t.Fatal(err)

@@ -252,7 +252,7 @@ func (v *conversationView) sendInput(mode client.InputMode) {
 
 func (v *conversationView) composerView() {
 	a := v.a
-	ui.Column().Style(style.MarginLeft(readerGutter), style.MarginBottom(16), style.Shrink(0), style.MinWidth(0), style.Radius(8), style.Background(a.paint("surface.raised")),
+	ui.Column().Style(style.MarginLeft(readerGutter), style.MarginBottom(16), style.Shrink(0), style.MinWidth(0), style.Radius(8), a.inkPaperStyle(style.Radius(4)), style.Background(a.paint("surface.raised")),
 		style.BorderWidth(1), style.BorderColor(func() style.Color {
 			if v.composing.Get() && a.CursorActive(StageRegion) {
 				return a.Color("state.attn")
@@ -276,14 +276,10 @@ func (v *conversationView) composerView() {
 				type editorPaint struct {
 					focused bool
 					mode    edit.Mode
-					variant Variant
 				}
 				ui.Watch(func() editorPaint {
-					return editorPaint{el.Focused() && a.CursorActive(StageRegion), f.Snapshot().Mode, v.variant()}
+					return editorPaint{el.Focused() && a.CursorActive(StageRegion), f.Snapshot().Mode}
 				}, func(p, _ editorPaint) {
-					c := p.variant.Color
-					f.state.Theme = &editor.Theme{Background: c("surface.raised"), Text: c("fg.default"),
-						Selection: c("surface.selection"), Cursor: c("state.attn")}
 					f.state.CursorShape = editor.CursorNone
 					if p.focused {
 						f.state.CursorShape = editor.CursorBlock

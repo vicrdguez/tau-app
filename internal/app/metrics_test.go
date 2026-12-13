@@ -168,7 +168,7 @@ func TestFT17MetricsBandContrast(t *testing.T) {
 		}
 		return .2126*linear(c.R) + .7152*linear(c.G) + .0722*linear(c.B)
 	}
-	for _, v := range []Variant{Ember, EmberSoft, EmberLight} {
+	for _, v := range []Variant{Ember, EmberSoft, EmberLight, "tau-ink", "tau-paper"} {
 		for _, surface := range []string{"surface.read", "surface.cursor.read"} {
 			a, b := luminance(metricBandInk(v, false)), luminance(v.Color(surface))
 			if ratio := (max(a, b) + .05) / (min(a, b) + .05); ratio < 1.15 {
