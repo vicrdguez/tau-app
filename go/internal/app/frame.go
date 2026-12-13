@@ -179,17 +179,12 @@ func (a *App) sidebarToggle() {
 	}
 	ui.Box().Style(style.Size(16), style.Shrink(0)).Role(ui.RoleButton).Label(label).Focusable().
 		Disabled(func() bool { return a.top.Get() != nil }).DimDisabled(false).OnClick(a.toggleSidebar).Children(func() {
-		// A 16 px panel glyph; the strip marks the window's left side.
-		ui.Row().Style(style.Position(style.Absolute), style.Top(2), style.Height(12), style.Width(16),
-			style.BorderWidth(1), style.BorderColor(a.paint("fg.muted"))).Children(func() {
-			ui.Box().Style(style.Width(5), style.BorderWidth(0, 1, 0, 0), style.BorderColor(a.paint("fg.muted")),
-				style.Dynamic(func() style.Attr {
-					if a.docked() {
-						return style.Background(a.Color("fg.muted"))
-					}
-					return style.Attr{}
-				}))
-		})
+		ui.Icon(func() *ui.SVG {
+			if a.docked() {
+				return sidebarIcons()["side-panel--close"]
+			}
+			return sidebarIcons()["side-panel--open"]
+		}).Style(style.Size(16), style.TextColor(a.paint("fg.muted"))).AccessHidden(true)
 	})
 }
 
@@ -238,7 +233,7 @@ func (a *App) crumb(label, role, color string) {
 
 func (a *App) bottom(o ShellOptions) {
 	ui.Row().Role(ui.RoleGroup).Label("Bottom bar").Style(style.Height(bottomHeight), style.Shrink(0),
-		style.Align(style.Center), style.Gap(10), style.PaddingRight(8), style.Background(a.paint("surface.bar"))).Children(func() {
+		style.Align(style.Center), style.Gap(10), style.PaddingRight(16), style.Background(a.paint("surface.bar"))).Children(func() {
 		a.badge()
 		ui.Show(func() bool { return a.pending.Get() != "" }, func() {
 			ui.Text(a.pending).Style(Type("mono.small").Style(), style.TextColor(a.paint("kind.literal")), style.Shrink(0))

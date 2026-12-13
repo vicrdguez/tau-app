@@ -88,16 +88,17 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 		_, _, c := resolve(false)
 		return c
 	})
-	block := ui.Row().Style(style.Align(style.Center), style.Gap(6), style.Shrink(0), style.Height(26),
+	block := ui.Row().Style(style.Align(style.Center), style.Gap(7), style.Shrink(0), style.Height(26),
+		style.Radius(emberTokens.pillRadius),
 		style.Dynamic(func() style.Attr {
 			c := state.Get()
 			switch {
 			case c.solid:
-				return style.Of(style.PaddingX(10), style.Radius(13), style.Background(a.Color("state.attn")))
+				return style.Of(style.PaddingLeft(9), style.PaddingRight(10), style.Background(a.Color("state.attn")))
 			case c.off:
-				return style.PaddingX(11) // same inset as the outlined segment, including its border
+				return style.Of(style.PaddingX(10), style.BorderWidth(1), style.BorderStyle(style.Dashed), style.BorderColor(a.Color("border.hairline")))
 			case id == "auth.answer":
-				return style.Of(style.PaddingX(10), style.Radius(13), style.BorderWidth(1), style.BorderColor(a.Color("border.hairline")))
+				return style.Of(style.PaddingLeft(8), style.PaddingRight(9), style.BorderWidth(1), style.BorderColor(a.Color("border.hairline")))
 			}
 			return style.Attr{}
 		}))
@@ -134,16 +135,19 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 		}
 	}
 	caption := func() ui.Element {
+		role := "ui"
+		if id == "readback.details" {
+			role = "ui.small"
+		}
 		return ui.Text(func() string {
 			c := state.Get()
 			if c.off {
 				return c.label + " · off"
 			}
 			return c.label
-		}).Style(Type("ui").Style(), style.TextColor(fg))
+		}).Style(Type(role).Style(), style.TextColor(fg))
 	}
 	return block.Children(func() {
-		ui.Show(func() bool { return state.Get().off }, func() { a.offOutline() })
 		ui.Show(func() bool { return id == "auth.answer" && !state.Get().off }, func() {
 			ui.Text(func() string {
 				if state.Get().solid {
@@ -181,11 +185,7 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 				}
 				return a.Color("surface.bar")
 			}
-			if sidebar != nil {
-				sidebarKeyCapsule(label, keyInk, keyFill)
-			} else {
-				keyCapsule(label, keyInk, keyFill).AccessHidden(func() bool { return !state.Get().onlyKey })
-			}
+			keyCapsule(label, keyInk, keyFill).AccessHidden(func() bool { return !state.Get().onlyKey })
 		})
 		if sidebar == nil {
 			caption()
@@ -215,21 +215,25 @@ func chipBinding(e keys.Entry, active []keys.Binding, scope keyScope, design []k
 	return keys.Binding{}, false
 }
 
-func (a *App) offOutline() {
-	ui.DynamicOn(a.paint("border.hairline"), func(color style.Color) {
-		ui.Box().Style(style.Position(style.Absolute), style.Insets(0)).Draw(func(p *ui.Painter, r ui.Rect) {
-			x, y, w, h := r.X+.5, r.Y+.5, r.W-1, r.H-1
-			rad := h / 2
-			var path ui.Path
-			path.MoveTo(x+rad, y).LineTo(x+w-rad, y).
-				QuadTo(x+w, y, x+w, y+rad).QuadTo(x+w, y+h, x+w-rad, y+h).
-				LineTo(x+rad, y+h).QuadTo(x, y+h, x, y+rad).QuadTo(x, y, x+rad, y).Close()
-			p.StrokePath(path.Dash(0, 3, 2), 1, color)
+func keyCapsule(label func() string, fg, bg func() style.Color) ui.Element {
+	return ui.Row().Label(label).Style(style.Shrink(0), style.Align(style.Center), style.Gap(1),
+		style.Height(18), style.PaddingX(5), style.Radius(emberTokens.pillRadius), style.Background(bg)).Children(func() {
+		ui.DynamicOn(label, func(s string) {
+			text := func(s string) {
+				if s != "" {
+					ui.Text(s).Style(Type("key").Style(), style.SingleLine(true), style.TextColor(fg))
+				}
+			}
+			start := 0
+			for i, key := range s {
+				if key == '␣' || key == '⏎' {
+					text(s[start:i])
+					mark := string(key)
+					ui.Icon(sidebarIcons()[mark]).Style(style.Size(9), style.Shrink(0), style.TextColor(fg))
+					start = i + len(mark)
+				}
+			}
+			text(s[start:])
 		})
 	})
-}
-
-func keyCapsule(label func() string, fg, bg func() style.Color) ui.Element {
-	return ui.Text(label).Style(Type("key").Style(), style.TextColor(fg), style.Background(bg),
-		style.Radius(9), style.Height(18), style.PaddingX(5), style.SingleLine(true))
 }

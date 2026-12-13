@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -417,7 +416,7 @@ func (w *WorkspaceState) countTags(a *App) {
 		return
 	}
 	counts := ui.NewMemo(func() PlaceCounts { return w.opts.Counts(a) })
-	ui.Row().Style(style.Gap(3), style.Align(style.Center), style.Shrink(0)).Children(func() {
+	ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Shrink(0)).Children(func() {
 		w.countTag(a, "◆", "state.attn", "open decision", "open decisions", func() int {
 			if c := counts.Get(); c.NeedsKnown {
 				return c.Needs
@@ -444,35 +443,9 @@ func (w *WorkspaceState) countTag(a *App, mark, token, singular, plural string, 
 			}
 			return fmt.Sprintf("%d %s", n, plural)
 		}).Focusable().Disabled(func() bool { return !enabled() }).DimDisabled(false).OnClick(click).
-			Style(style.Height(16), style.MinWidth(30), style.Shrink(0), style.PaddingX(4), style.Radius(8), style.Background(a.paint(token)),
+			Style(style.Height(16), style.MinWidth(30), style.Shrink(0), style.PaddingX(4), style.Radius(emberTokens.pillRadius), style.Background(a.paint(token)),
 				style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			ui.Text(func() string { return fmt.Sprintf("%s %d", mark, count()) }).Style(Type("key").Style(), style.TextColor(a.paint("surface.read"))).AccessHidden(true)
-		})
-	})
-}
-
-// sidebarKeyCapsule paints the compact key pill from the shared design:
-// a 9-DIP mark for Space/Return, with text runs for the other keys.
-func sidebarKeyCapsule(label func() string, fg, bg func() style.Color) {
-	ui.Row().Label(label).AccessHidden(true).Style(style.Shrink(0), style.Align(style.Center), style.Gap(1),
-		style.Height(18), style.PaddingX(5), style.Radius(4), style.Background(bg)).Children(func() {
-		ui.DynamicOn(label, func(s string) {
-			text := func(s string) {
-				if s != "" {
-					ui.Text(s).Style(Type("key").Style(), style.SingleLine(true), style.TextColor(fg))
-				}
-			}
-			for {
-				i := strings.IndexAny(s, "␣⏎")
-				if i == -1 {
-					text(s)
-					break
-				}
-				text(s[:i])
-				_, n := utf8.DecodeRuneInString(s[i:])
-				ui.Icon(sidebarIcons()[s[i:i+n]]).Style(style.Size(9), style.Shrink(0), style.TextColor(fg))
-				s = s[i+n:]
-			}
 		})
 	})
 }
@@ -499,12 +472,13 @@ var sidebarIcons = sync.OnceValue(func() map[string]*ui.SVG {
 	for k, path := range paths {
 		icons[k] = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.1" d="` + path + `"/></svg>`))
 	}
-	// Carbon add/search and the key marks from tokens.json, at their native view boxes.
 	for name, glyph := range map[string]struct{ view, path string }{
-		"add":    {"32", `M17 15 17 8 15 8 15 15 8 15 8 17 15 17 15 24 17 24 17 17 24 17 24 15z`},
-		"search": {"32", `M29,27.5859l-7.5521-7.5521a11.0177,11.0177,0,1,0-1.4141,1.4141L27.5859,29ZM4,13a9,9,0,1,1,9,9A9.01,9.01,0,0,1,4,13Z`},
-		"␣":      {"16", `M1 8h2v3h10V8h2v5H1z`},
-		"⏎":      {"16", `M13 3h2v7H5.4l2.3 2.3-1.4 1.4L1.6 9l4.7-4.7 1.4 1.4L5.4 8H13z`},
+		"side-panel--open":  {"32", `M28,4H4C2.9,4,2,4.9,2,6v20c0,1.1,0.9,2,2,2h24c1.1,0,2-0.9,2-2V6C30,4.9,29.1,4,28,4z M10,26H4V6h6V26z M28,26H12v-9h10.2 l-3.6,3.6L20,22l6-6l-6-6l-1.4,1.4l3.6,3.6H12V6h16V26z`},
+		"side-panel--close": {"32", `M28,4H4C2.9,4,2,4.9,2,6v20c0,1.1,0.9,2,2,2h24c1.1,0,2-0.9,2-2V6C30,4.9,29.1,4,28,4z M10,26H4V6h6V26z M28,15H17.8 l3.6-3.6L20,10l-6,6l6,6l1.4-1.4L17.8,17H28v9H12V6h16V15z`},
+		"add":               {"32", `M17 15 17 8 15 8 15 15 8 15 8 17 15 17 15 24 17 24 17 17 24 17 24 15z`},
+		"search":            {"32", `M29,27.5859l-7.5521-7.5521a11.0177,11.0177,0,1,0-1.4141,1.4141L27.5859,29ZM4,13a9,9,0,1,1,9,9A9.01,9.01,0,0,1,4,13Z`},
+		"␣":                 {"16", `M1 8h2v3h10V8h2v5H1z`},
+		"⏎":                 {"16", `M13 3h2v7H5.4l2.3 2.3-1.4 1.4L1.6 9l4.7-4.7 1.4 1.4L5.4 8H13z`},
 	} {
 		icons[name] = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ` + glyph.view + ` ` + glyph.view + `"><path d="` + glyph.path + `"/></svg>`))
 	}

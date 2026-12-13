@@ -45,6 +45,7 @@ func floatStage(l floatLayout) ui.Element {
 		return max(0, min(window.Get().Height*floatWindowFraction, stageSize.Get().Height-floatBottom-floatClearance))
 	}
 	natural := ui.NewSignal(float32(0))
+	layoutHeight := func() float32 { return min(natural.Get(), capHeight()) }
 	edge := ui.NewAnimated(0, ui.Animation{Spring: floatPanelSpring})
 	height := func() float32 { return min(max(0, edge.Get()), capHeight()) }
 	space := func() float32 {
@@ -57,7 +58,7 @@ func floatStage(l floatLayout) ui.Element {
 	stage.Children(func() {
 		page = ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip)).Children(l.Page)
 		ui.Show(func() bool { return l.Open() || edge.Get() > 0 }, func() {
-			floatPanel(l, height, natural)
+			floatPanel(l, height, layoutHeight, natural)
 		})
 	})
 
@@ -68,7 +69,7 @@ func floatStage(l floatLayout) ui.Element {
 	ui.Watch(func() goal {
 		g := goal{motion: l.Motion == nil || l.Motion()}
 		if l.Open() {
-			g.height = min(natural.Get(), capHeight())
+			g.height = layoutHeight()
 		}
 		return g
 	}, func(g, _ goal) {
@@ -98,30 +99,31 @@ func floatStage(l floatLayout) ui.Element {
 	return stage
 }
 
-func floatPanel(l floatLayout, height func() float32, natural *ui.Signal[float32]) {
+func floatPanel(l floatLayout, visibleHeight, layoutHeight func() float32, natural *ui.Signal[float32]) {
 	closed := func() bool { return !l.Open() }
 	ui.Column().Style(style.Position(style.Absolute), style.Left(floatSide), style.Right(floatSide),
-		style.Bottom(floatBottom), style.Height(height)).Disabled(closed).DimDisabled(false).AccessHidden(closed).Children(func() {
+		style.Bottom(floatBottom), style.Height(visibleHeight)).Disabled(closed).DimDisabled(false).AccessHidden(closed).Children(func() {
 		// Decoration does not change the slot heights and can cast an upward shadow.
 		ui.Box().Style(style.Background(style.Palette.Surface)).Style(l.PanelStyle...).Style(
 			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0))
 		ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-			title := ui.Column().Style(style.Shrink(0), style.PaddingTop(12), style.PaddingX(24))
-			if l.Title != nil {
-				title.Children(l.Title)
-			}
-			var body ui.Element
-			ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-				// Measure the contents, not the viewport we are animating.
-				body = ui.Column().Style(style.Shrink(0)).Children(l.Body)
+			ui.Column().Style(style.MinHeight(layoutHeight), style.Grow(1)).Children(func() {
+				title := ui.Column().Style(style.Shrink(0), style.PaddingTop(12), style.PaddingX(24))
+				if l.Title != nil {
+					title.Children(l.Title)
+				}
+				var body ui.Element
+				ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+					body = ui.Column().Style(style.Shrink(0)).Children(l.Body)
+				})
+				foot := ui.Column().Style(style.Shrink(0), style.PaddingBottom(10), style.PaddingX(24))
+				if l.Foot != nil {
+					foot.Children(l.Foot)
+				}
+				t, b, f := title.Size(), body.Size(), foot.Size()
+				ui.Watch(func() float32 { return t.Get().Height + b.Get().Height + f.Get().Height },
+					func(h, _ float32) { natural.Set(h) })
 			})
-			foot := ui.Column().Style(style.Shrink(0), style.PaddingBottom(10), style.PaddingX(24))
-			if l.Foot != nil {
-				foot.Children(l.Foot)
-			}
-			t, b, f := title.Size(), body.Size(), foot.Size()
-			ui.Watch(func() float32 { return t.Get().Height + b.Get().Height + f.Get().Height },
-				func(h, _ float32) { natural.Set(h) })
 		})
 	})
 	ui.OnCleanup(func() { natural.Set(0) })

@@ -16,6 +16,14 @@ func TestSidebarActionAndGroupPaint(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			server := workspaceServer(t, `{"sidebarVisible":true,"groups":[{"project":"alpha","items":[{"kind":"project"}]},{"project":"beta","items":[{"kind":"project"}]}]}`)
 			tt, _, _ := workspaceTest(t, width, server, Route{Kind: RouteHome}, ui.NewStore(client.Model{}), WorkspaceOptions{}, nil)
+			name := "Hide sidebar"
+			if width < 1000 {
+				name = "Show sidebar"
+			}
+			toggle := catalogueRect(convBounds(t, tt, name))
+			if !sidebarInk(tt.Image(), toggle.Inset(5)) {
+				t.Errorf("%s shows an empty frame instead of the panel arrow", name)
+			}
 			if width < 1000 {
 				if _, ok := tt.AccessByRole(ui.RoleGroup, "Sidebar"); ok {
 					t.Fatal("narrow Sidebar should be hidden until focused")

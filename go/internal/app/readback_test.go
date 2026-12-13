@@ -677,6 +677,67 @@ func TestFA11AnswerChipInertWhenStageDoesNotOwnNormal(t *testing.T) {
 	h.noWrite()
 }
 
+func TestAnswerPaneLayout(t *testing.T) {
+	if os.Getenv("TAU_ASSETS") == "" {
+		t.Skip("readback geometry requires packaged fonts")
+	}
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	h := newAuthorityHarness(t, authorityRoute, 999, nil)
+	h.a.SetReduceMotion(false)
+	h.tt.Frame()
+	bounds := func(s string) ui.Rect { return decisionNativeBounds(t, h.tt, s) }
+	img := h.tt.Image()
+	button := bounds("Answer")
+	coral := catalogueRGBA(Ember.Color("state.attn"))
+	if img.RGBAAt(int(button.X)+3, int(button.Y)+2) != coral || img.RGBAAt(int(button.X), int(button.Y)) == coral {
+		t.Error("Answer needs a small rounded corner, not a square or semicircular end")
+	}
+
+	h.openAnswer()
+	h.tt.Frame()
+	h.press(ui.Key2)
+	for range 8 {
+		h.tt.Frame()
+		tag, first := bounds("◆ ANSWER"), bounds("approve")
+		if first.Y < tag.Y+tag.H {
+			t.Errorf("opening clipped the first choice behind the tag: %+v, %+v", first, tag)
+			break
+		}
+	}
+	h.tt.Advance(500 * time.Millisecond)
+	tag := catalogueRect(bounds("◆ ANSWER"))
+	img = h.tt.Image()
+	ink := image.Rectangle{}
+	for y := tag.Min.Y; y < tag.Max.Y; y++ {
+		for x := tag.Min.X + 6; x < tag.Max.X-6; x++ {
+			if img.RGBAAt(x, y).R < 130 {
+				ink = ink.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	top, bottom := ink.Min.Y-tag.Min.Y, tag.Max.Y-ink.Max.Y
+	if ink.Empty() || top-bottom > 2 || bottom-top > 2 {
+		t.Errorf("ANSWER ink not centered in its fill: top %d, bottom %d", top, bottom)
+	}
+	for _, width := range []float32{999, 900, 720, 640} {
+		h.tt.Resize(width, 800)
+		h.tt.Advance(500 * time.Millisecond)
+		label, details := bounds("notes"), bounds("reads them")
+		if label.Center().Y != details.Center().Y || label.Center().Y != bounds("approve").Center().Y {
+			t.Errorf("width %g: notes, details and choices start on different lines: %+v, %+v, %+v", width, label, details, bounds("approve"))
+		}
+		if width < 999 {
+			count := bounds("2 sent with the answer")
+			scopes := bounds("1 on a passage · 1 on the whole")
+			if count.H != 18 || count.X != scopes.X || count.Y+count.H != scopes.Y {
+				t.Errorf("width %g: count and scopes should occupy consecutive lines: %+v, %+v", width, count, scopes)
+			}
+		}
+	}
+}
+
 func TestReadbackRustReferenceWidths(t *testing.T) {
 	dir := os.Getenv("TAU_READBACK_SCREENSHOTS")
 	if dir == "" {
