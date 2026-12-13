@@ -1,6 +1,6 @@
 # Interaction grammar
 
-One command language for the Go tau desktop client, and for a terminal client later. `../keymap.toml` declares the Go bindings. This file says what the table means, how keys resolve, and the lint rules (§12) that keep the table coherent. The Rust client uses its own frozen copy, `../../crates/tau-app/keymap.toml`. Screens are in `../spec.md`.
+One command language for the tau desktop client and a future terminal client. `../keymap.toml` declares the bindings. This file describes the table, how keys resolve, and the lint rules (§12). Screens are in `../spec.md`.
 
 Notation: `␣` is the leader (Space). `⏎` Enter. `C-x` Ctrl-x, `M-x` Option-x, `⌘` Cmd (GUI only, always an alias).
 
@@ -189,7 +189,7 @@ Every bottom float is one component (`../spec.md` §6), and one that takes the k
 - `:` takes ex names from the table (`:w`, `:answer`, `:theme`, `:bind`). `Tab` completes; Up/Down walk the history.
 - **Palette** (`␣;`, `⌘K`): every command as `desc · :ex · keys`, with `◇` on answers; one that can't run here is listed with the reason. Choosing an answer command opens its readback.
 - **Pickers** (`␣.`, `M-p` and `M-w` on the start page, `␣cm`, `␣ct`, `␣pf`, `␣pa` and `␣pr` when the project rule leaves no project selected, and the Metrics pickers `␣mn`, `␣mm`, `␣mr`, `␣mg`, `␣mf`, `␣mt`): `C-j C-k` move, `C-n C-p` page the preview, `⏎` chooses, and in the start page's and option fields' pickers a press on a row chooses it; `Esc C-c` cancel. Results freeze once you move. Group heads in the Metrics pickers are never selectable, and the cursor skips them. Every picker is one step: `M-w` lists the workflows and the models together; a Metrics picker makes one choice and closes.
-- **Settings** (`␣hs`, `:settings`, `⌘,`): filters three preferences: theme, reading width, and motion. `C-j C-k` move; `C-h C-l` or `⏎` change the selected preference; `Esc C-c` close. Go bindings come from the bundled keymap, not from Settings. An existing `[keys]` table in `~/.config/tau-go/settings.toml` is preserved and ignored.
+- **Settings** (`␣hs`, `:settings`, `⌘,`): filters three preferences: theme, reading width, and motion. `C-j C-k` move; `C-h C-l` or `⏎` change the selected preference; `Esc C-c` close. The bundled keymap defines the bindings. Settings cannot change them.
 - **The Bind, Add, and Remove checklists** (`bind.keys`): `j k`, `C-j C-k`, `C-n C-p` and Down Up move, `␣` ticks or unticks the row under the cursor, `⏎` goes on to Confirm, `Esc C-c` cancel. `Tab` and `S-Tab` walk the bind float's regions (name, working directory, extensions), wrapping, and never tick. They do nothing in Add and Remove.
 - **The bottom bar** (26 px, always there) holds the badge, pending keys, the echo and the save state; while the sidebar is hidden, the count tags and abnormal server state at its right end. The echo is the last transient message: it never repeats the bar and prints no key chips. Anything the user must act on is a notice band, never only an echo. `:messages` keeps the history.
 

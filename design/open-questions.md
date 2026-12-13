@@ -53,14 +53,13 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
 | `␣hk` | the cheat sheet's layout (generated from `keymap.toml`) |
 | Dock badge | whether it shows only `◆` or also `×` |
 
-## 3. Unmeasured; first implementation tests
+## 3. Open verification
 
 - **Does `stop` leave a `runFailure`?** If it does, `conversations` reports a stopped conversation `failed`; the client must read the reason and show it as stopped (`spec.md` §5.5). Test: stop a run against a real `tau`, read `conversations` and `pi.live`. Settle the word the reason uses (`aborted` or another).
 - The shape of a `then` task blocked by `missing_task` (`spec.md` §5.6 shows it as `blocked`); reopen a store with an extension removed and read `decision`.
 - Whether an inbox entry that changes ID arrives as one `s` op on the subject or as field ops; the client applies ops generically either way.
 - **Tool durations** (D12): whether pi's `pi.assistant` `timestamp` marks the start of the message or its end, which decides how much model time a running count holds, and how honest D12's alternative would be. The `pi.tool-result` shape itself is inferred (`fixture.json` `_about`).
-- The rune client itself: no screen of this design has been built in rune. In particular: the float shell's radius with its upward shadow (`box_shadow` at a negative y); whether rune's in-text pill takes `radius.pill` or keeps its fixed metrics; the note leader as a drawn line; the drawn `␣` and `⏎` glyphs at 9 px; the sidebar's scrolling `OPEN` section; the sidebar drawn over the stage under 1000 px; a read-only composer while `create` is in flight, and suppressing auto-repeat on `⌘⏎`.
-- A real `tau`: every server behaviour is from `docs/core` and `packages/host/src`.
+- Check the native float radius and upward shadow, the inline code pill's `radius.pill`, the drawn note leader, and the `␣` and `⏎` glyphs at 9 px. Check that `OPEN` scrolls and that the sidebar overlays the stage under 1000 px. While `create` is in flight, check that the composer is read-only and holding `⌘⏎` does not submit again.
 - Key timing for the readback's 400 ms arm and the discard of early keys; IME with `jk` and `M-⏎`; `M-p` and `M-w` on keyboard layouts where Option-p or Option-w types a letter the user needs.
 - Long transcripts: the virtual list, the 2,000-line cap. One `open` stream follows the shown conversation and one the peek: the cost of a reopen with `after` on each `]b` and `⏎` (one round trip).
 - The cost of polling `conversations` (every page, every 10 s, each conversation's `pi.live`) and `faults` on a large store.
@@ -73,7 +72,7 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
 
 **What you see.** A chart covers the last hour, the last 24 hours or the last 7 days, always ending now (`spec.md` §5.10). No key moves a chart to an earlier window. The server keeps 90 days, so days 8 to 90 are stored but no chart reaches them.
 
-**Why.** `metrics` returns one row per 10 seconds for each set of attribute values, with no rollup, limit or paging (`client.md` §5.2). The client's calls stop at 20 s and 64 MiB (`crates/tau-client/src/http.rs`). The client also rolls each reply into buckets on the app's frame, so a reply's rows cost drawing time as well as transfer time. How large a reply gets on a server with real use is unmeasured.
+**Why.** `metrics` returns one row per 10 seconds for each set of attribute values, with no rollup, limit or paging. The client caps the call at 20 s and the reply at 64 MiB (`client.md` §5.2). The client also rolls each reply into buckets on the app's frame, so a reply's rows cost drawing time as well as transfer time. How large a reply gets on a server with real use is unmeasured.
 
 **What a reply too large looks like.** A call that passes 20 s, or a reply that passes 64 MiB, ends with no outcome. With nothing held, the chart reads `No reply from the server. Asking again.`; with a chart held, it keeps it and says `as of 16:40`. Either way it asks again every 30 s, the same as when the connection drops. A busy enough server could do this at 7 days too.
 

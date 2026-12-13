@@ -144,7 +144,7 @@ def cheatsheet(km: Keymap) -> str:
         mark = "◆ " if cmd.get("tier") in ("decide", "bind") else ""
         return f"| {keys(cmd)} | `:{cmd['ex']}` | {cmd['desc']} | {cmd.get('tier', 'local')} |"
 
-    L = ["# Render keymap cheat sheet", "", "Generated from `keymap.toml` by `tools/lint.py --write-cheatsheet`; do not edit by hand (KL10 fails when it drifts).",
+    L = ["# tau keymap cheat sheet", "", "Generated from `keymap.toml` by `tools/lint.py --write-cheatsheet`; do not edit by hand (KL10 fails when it drifts).",
          "Leader is `␣`. Tiers: local · write · decide ◆ (readback + y) · bind ◆ (readback + check code + ⏎).", ""]
     head = "| keys | ex | description | tier |\n|---|---|---|---|"
     cmds = [c for c in km.commands if c.get("kind") != "modal"]

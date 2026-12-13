@@ -1,6 +1,6 @@
 # tau desktop: specification
 
-The Go desktop client of a tau server: what it shows, how it flows, and what each screen asks of the server. Visual rules are in `reference/visual-language.md`, keyboard rules in `reference/grammar.md` and `keymap.toml`, and connection behaviour in `client.md`. Test data shaped like the protocol is `fixture.json`.
+The native desktop client of a tau server: what it shows, how it flows, and what each screen asks of the server. Visual rules are in `reference/visual-language.md`, keyboard rules in `reference/grammar.md` and `keymap.toml`, and connection behaviour in `client.md`. Test data shaped like the protocol is `fixture.json`.
 
 **Words.** *The server* is a running `tau`: the host layer and the store layer of `docs/core`. *A call* is one `POST /v1/<name>`. *A stream* is a call answered by server-sent events (`open`, `inbox`, `timeline`). *Extension text* is text an extension's code wrote: a decision title, an event's `text`, a fault's `error`. *Agent text* is what a model wrote. *A place* is one of Home, Conversations, Timeline, Projects, Faults and Metrics. *An open item* is a conversation, decision or project you opened; the sidebar lists them. The name is written `tau`; `τau` is the logo only. Keys: `␣` is Space (the leader), `⏎` Enter, `C-x` Ctrl, `M-x` Option, `⌘` Cmd. On screen the app prints an Option chord as it prints a Cmd one, `⌥P` beside `⌘K`; `M-x` is only the keymap's notation.
 
@@ -89,7 +89,7 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 | Metric definitions, every source's | `telemetry` | with `projects`, `extensions` and `models` |
 | The rows of each metric and range shown | `metrics {project, name, startMin}` | on the range's cadence while shown and focused (`client.md` §5.2) |
 
-**Device-local state**, never sent (`client.md` §8): the server URL and device name (`~/.config/tau-go/client.toml`); the token (macOS Keychain); theme, reading width, and motion (`settings.toml` beside `client.toml`, changed in Settings, with `␣ht` also cycling the theme); the sidebar's visibility and the details panel's; the open items, their order and each one's cursor; each place's filter and cursor; the Metrics pins and the chart left unpinned; the last project used and the last workflow per project; the start page's draft; each conversation's composer draft; each decision's note drafts; the outbox; the label cache; hidden faults and hidden failed runs; the since-you-left base; the jumplist. `fixture.json` → `local` shows one instance.
+**Device-local state**, never sent (`client.md` §8): the server URL and device name (`~/.config/tau/client.toml`); the token (macOS Keychain, service `tau <server url>`); theme, reading width, and motion (`settings.toml` beside `client.toml`, changed in Settings, with `␣ht` also cycling the theme); the sidebar's visibility and the details panel's; the open items, their order and each one's cursor; each place's filter and cursor; the Metrics pins and the chart left unpinned; the last project used and the last workflow per project; the start page's draft; each conversation's composer draft; each decision's note drafts; the outbox; the label cache; hidden faults and hidden failed runs; the since-you-left base; the jumplist. `fixture.json` → `local` shows one instance.
 
 ---
 
@@ -404,7 +404,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **Run failure** (`pi.live.runFailure`), after the last entry: a head line on `tint.row_fail` with the rose `×` and `Run failed · model_error` (`fg` 600); under it, unboxed, the message in `mono.small` and `␣cc continue runs it again on the same context`. It goes when a new run starts.
 
-**A stopped run.** Not verified: whether `stop` leaves a `runFailure`. If it does, `conversations` reports the conversation `failed`. The client then reads the reason (one `open` of that conversation, closed after its first frame) and, when the reason names an abort (`aborted`), shows **stopped**: no rose mark, not in Failed, not counted by `×`; the facts line reads `stopped`, the header `␣cc continue`; the line after the last entry reads `Stopped · continue runs it again on the same context`, untinted. If a stopped run leaves no `runFailure`, it is simply idle. This is a first implementation test (`open-questions.md` §3).
+**A stopped run.** Not verified: whether `stop` leaves a `runFailure`. If it does, `conversations` reports the conversation `failed`. The client then reads the reason (one `open` of that conversation, closed after its first frame) and, when the reason names an abort (`aborted`), shows **stopped**: no rose mark, not in Failed, not counted by `×`; the facts line reads `stopped`, the header `␣cc continue`; the line after the last entry reads `Stopped · continue runs it again on the same context`, untinted. If a stopped run leaves no `runFailure`, it is simply idle. See the verification case in `open-questions.md` §3.
 
 **Queue** (`pi.inbox.items`), directly above the composer: the mode word and its state (`steer · queued`, `follow-up · queued`, steel and `fg.muted`) and the text on the content bar (`prose.small`, inline Markdown, two lines at most). Under the last: `queued inputs can't be taken back`. A row leaves when the core places it.
 
@@ -745,7 +745,7 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | Server | `␣os`, the sidebar's server line or `Server` row (badge `SERVER`) | `Server` · the URL | key-value grid: this device's name; `protocol 1`; connected since; each stream and its state; then `Devices are listed and revoked on the server: tau device list, tau device revoke <name>.` and `:forget-server`, typed after closing the float | none |
 | Peek | `K` on a list row under a 1000 px stage, or on an open item in the sidebar | the row's title | §5.4 | as §5.4 |
 
-Go bindings come from the bundled keymap. Settings cannot move them. The Go client ignores an existing `[keys]` table in `~/.config/tau-go/settings.toml` and preserves it when saving preferences.
+Bindings come from the bundled keymap. Settings cannot override them. Saving preferences preserves unrelated entries in `~/.config/tau/settings.toml`.
 
 **Badges.** Every float that takes the keys names its own mode, never `NORMAL`: the pickers (Palette, Find, Project, Workflow, Model, thinking, Filter, and the Metrics pickers), Settings, and the Bind, Add, and Remove checklists are `COMMAND` (the pickers have an input that filters as you type); the bind float's text fields are `INSERT`, with no Normal mode (`Esc` moves to the checklist); the answer readback and send-again are `READBACK`, solid coral; Confirm and the not-recorded reply are `READBACK` in the plain badge with a coral edge; the outbox is `OUTBOX`, the Server float `SERVER`, the peek float `PEEK`. which-key takes no keys: it keeps `NORMAL` with the pending key in the bottom bar.
 

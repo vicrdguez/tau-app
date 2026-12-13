@@ -1,6 +1,6 @@
 # Attachment delivery contract
 
-The desktop and host changes live on `feat/review-attachments` in their respective repositories. The existing small inline PNG remains compatible. New clients discover `putAttachment` and `getAttachment` in the handshake before using snapshot references.
+Small inline PNGs remain supported. The client discovers `putAttachment` and `getAttachment` in the handshake before using snapshot references.
 
 ## Transfer
 

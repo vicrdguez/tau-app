@@ -26,7 +26,7 @@ Published snapshots have no time-based expiry. Keep them while their records rem
 
 ## Delivery and evidence
 
-1. **One PNG in a new bare chat.** Start with Rune's image paste and tau's existing `create` then `input` sequence. Keep text-only input compatible. The first transport uses the existing 1 MiB JSON request budget, including the prompt and base64 encoding. Refuse oversize images before creating a conversation. Verify with two independently paired clients: paste into the first, compare the bytes seen by the model with the pasted PNG, then render the saved pixels on the second without the source file.
+1. **One PNG in a new bare chat.** Paste the image into the composer. The client sends `create` then `input`. Keep text-only input compatible. An inline PNG must fit the 1 MiB JSON request budget, including the prompt and base64 encoding. Refuse an oversized inline PNG before creating a conversation. Verify with two independently paired clients: paste into the first, compare the bytes seen by the model with the pasted PNG, then render the saved pixels on the second without the source file.
 2. **Images published with a review.** Publish a mockup, replace its source, and publish a revision. Reopen both after the worktree is gone. Each shows its own image. A missing source at publication must not produce a decision with a broken figure.
 3. **Images sent with review notes.** Attach a different screenshot to one passage, cancel readback, reopen, and submit. Verify the right note keeps the image and the receiving workflow gets those bytes. An answer retry must not create another attachment or move the image to a different note.
 

@@ -1,6 +1,6 @@
 # tau desktop
 
-The design of tau's desktop client: a native window, built on rune, onto one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom), and it looks calm and modern in the Ember theme: a left sidebar of places and open items, a quiet stage, one container style used rarely, small coloured marks.
+The `tau` desktop client is built in Go with mygo and connects to one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom), and it looks calm and modern in the Ember theme: a left sidebar of places and open items, a quiet stage, one container style used rarely, small coloured marks.
 
 The core it talks to is tau, in the `render-core` branch of the tau repository: start with `docs/protocol.md` and `docs/host.md`, then `core/src/host`. Where this folder and the core disagree, the core wins.
 
@@ -15,7 +15,7 @@ The design was made against `render-core` as of 2026-11-14 (`b6bc814`), and its 
 | `packages/kit`, `packages/tau` | under `core/src/` (`extension`, `command`) and `core/test/` |
 | `packages/w1`, `packages/w2`, `packages/websearch` | `extensions/w1`, `extensions/w2`, `extensions/websearch` |
 
-Before building, reconcile the citations with the current core once its docs settle.
+The desktop entry point is in `cmd/tau/`. The UI, protocol client, and device-local state live in `internal/`. Run `nix run .#test` for the Go checks and `nix run .#e2e` for the journeys in `e2e/` against a real tau server.
 
 ## Files
 
@@ -47,11 +47,10 @@ Before building, reconcile the citations with the current core once its docs set
 
 ## Status
 
-- **Designed** 2026-11-14 for the tau core on `render-core` as of that date (`b6bc814`), replacing the earlier "Brief" design for Render, which assumed a core with one workflow built in.
+- **Designed** 2026-11-14 for the tau core on `render-core` as of that date (`b6bc814`).
 - **First pass** prototyped in HTML (38 states) and **challenged** on 2026-11-15 (26 findings, each settled in the text; `evidence.md` §4–§5).
 - **Calm pass** 2026-11-15: after the owner's review, a three-round sketch settled a calmer look and a new frame, and this text was rewritten to it: the sidebar replaces the tab bar, list tabs and per-tab filters; the start page replaces the New conversation picker; one bottom bar replaces the statusline and the echo row; every bottom float shares one shell; containers, radii, small marks, coral page titles and the note leader are new. The keymap stays lint-clean and the fixture regenerates byte-identically.
 - **Prototyped, calm pass:** 47 states (49 renders) and 4 wireframes in `mockups/` and `wireframes/`, rendered after the challenge's rulings; every check family passes on every render, the checks read only what a render shows (mode, region, visible pixels), printed keys and hints resolve against `keymap.toml`, and 79 of 79 seeded faults are caught (`evidence.md` §1).
 - **Challenged, calm pass** 2026-11-15: 32 findings (2 block, 14 major, 16 minor), each ruled by the coordinator and settled in the text, plus one ruling from the prototype's checks (no `global` under a float). The keymap stays lint-clean (9 of 9 seeded faults caught) and the fixture regenerates byte-identically (`evidence.md` §2, §3, §6).
 - **Metrics** drafted 2026-11-23 and revised 2026-11-24 after a UI review, then accepted by the owner: a place with a board of pinned charts and a chart view (`spec.md` §5.10), the `telemetry` and `metrics` calls (`client.md` §4, §5.2), the failures FT1 to FT19 (`failure-catalogue.md`) and the owner's defaults D13 to D19 (`open-questions.md` §1.3). Its mockups are states 48 to 55 of the prototype, and every check family passes on them (`evidence.md` §7). The size of a `metrics` reply per range is unmeasured, so ranges stop at 7 days.
-- **Open:** D3, D11 and D12 (`open-questions.md` §1.2), a short list of owed copy, the requests to the core, and everything that only a rune build and a real server can measure.
-- **Not built.** No rune code exists for this design yet.
+- **Open:** D3, D11 and D12 (`open-questions.md` §1.2), a short list of owed copy, the requests to the core, and checks that still need native measurements or a real server.

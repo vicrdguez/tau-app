@@ -1,4 +1,4 @@
-// Package design embeds the shared source assets for the Go app.
+// Package design embeds the source assets for the tau desktop client.
 package design
 
 import "embed"

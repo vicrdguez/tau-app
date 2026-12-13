@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  Built in Rust on <a href="https://github.com/anomalyco/rune">rune</a> · themed in <a href="https://github.com/ember-theme">Ember</a> · built and run with Nix
+  Built in Go with <a href="https://github.com/egoist/mygo">mygo</a> · themed in <a href="https://github.com/ember-theme">Ember</a> · built and run with Nix
 </p>
 
 ---
@@ -20,16 +20,16 @@ The app shows what needs you (open decisions), what broke (failed runs and fault
 
 <table>
   <tr>
-    <td width="50%"><img alt="The start page" src="design/mockups/start.png"></td>
-    <td width="50%"><img alt="Home: what needs you, what failed, what runs and what happened" src="design/mockups/home.png"></td>
+    <td width="50%"><img alt="The start page" src="internal/app/testdata/golden/1280x800/start.png"></td>
+    <td width="50%"><img alt="Home: what needs you, what failed, what runs and what happened" src="internal/app/testdata/golden/1280x800/home.png"></td>
   </tr>
   <tr>
     <td align="center"><sub>The start page</sub></td>
     <td align="center"><sub>Home</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img alt="A conversation with a run in progress" src="design/mockups/conversation-streaming.png"></td>
-    <td width="50%"><img alt="Answering a decision through the readback" src="design/mockups/readback-answer.png"></td>
+    <td width="50%"><img alt="A conversation with a run in progress" src="internal/app/testdata/golden/1280x800/conversation-streaming.png"></td>
+    <td width="50%"><img alt="Answering a decision through the readback" src="internal/app/testdata/golden/1280x800/readback-answer.png"></td>
   </tr>
   <tr>
     <td align="center"><sub>A conversation, mid-run</sub></td>
@@ -37,14 +37,18 @@ The app shows what needs you (open decisions), what broke (failed runs and fault
   </tr>
 </table>
 
-<p align="center"><sub>Renders from the design package in <code>design/mockups/</code>.</sub></p>
+<p align="center"><sub>Native screenshots from the offline demo.</sub></p>
 
 ## What is here
 
 | Folder | What it holds |
 |---|---|
-| [`crates/tau-app/`](crates/tau-app/README.md) | The native UI, screens, keymap, theme, and headless scenes. |
-| [`crates/tau-client/`](crates/tau-client/README.md) | Pairing, HTTP, streams, persistence, and the read-only server model. |
+| [`cmd/tau/`](cmd/tau/) | Desktop entry point. |
+| [`internal/app/`](internal/app/) | Native screens, commands, theme and screenshot tests. |
+| [`internal/client/`](internal/client/) | Pairing, HTTP, event streams, [writes and readback](internal/client/write_runtime.md), and Demo. |
+| [`internal/local/`](internal/local/) | Device profile, settings, drafts and per-server state. |
+| [`internal/`](internal/) | Also contains the keymap, modal editing and Markdown preparation packages. |
+| [`e2e/`](e2e/README.md) | Desktop and server acceptance tests. |
 | [`nix/`](nix/README.md) | Release packaging, assets, checks, and checkout commands. |
 | [`design/`](design/README.md) | The design package: the spec, the connection rules, the keymap and its grammar, the visual language and tokens, test data in the protocol's shapes, the failure catalogue, mockups and wireframes. **Start here.** |
 | [`brand/`](brand/README.md) | The tau logo: mark, wordmark and app icons, as SVG and PNG, in each colour version. |
@@ -66,38 +70,44 @@ Unsent drafts stay on this device. Published snapshots stay with the project's h
 
 ## Build and run
 
-Nix with flakes enabled is required. The flake pins dependencies and reads the Rust version from `rust-toolchain.toml`.
-Run checkout commands inside this repository. Use `--` before arguments passed through `nix run`.
+Run these commands from the checkout with Nix flakes enabled. Start with `nix run .#demo` to try the app without a server or a saved profile.
 
 | Command | Result |
 |---|---|
-| `nix build` | Release binary at `result/bin/tau-app`, with fonts and icons in its Nix closure. No dev shell is needed to run it. |
-| `nix build .#app` | On macOS, `result/Applications/tau.app` with the executable, Info.plist, and coral brand icon. The bundle depends on its Nix store closure and is not a standalone distribution. |
-| `nix run` | Launch the packaged app against your configured server, or show Connect on first use. |
-| `nix run .#demo` | Launch the packaged app on `design/fixture.json`, without using your server. |
-| `nix run .#dev` | Build and launch the checkout in debug mode. Add `-- --demo` for fixture data. |
-| `nix run .#run` | Build and launch the checkout in release mode. |
-| `nix develop` | Shell with the pinned Rust toolchain, native build inputs, nixfmt, and assets. |
-| `nix flake check` | Isolated builds of tracked source. Checks the package, macOS bundle, rustfmt, clippy with `-D warnings`, workspace tests, and nixfmt. Real-server tests do not run here. |
-| `nix run .#fmt` | Format Rust and Nix source in the checkout. |
-| `nix run .#lint` | Check rustfmt, clippy with `-D warnings`, and nixfmt in the checkout. |
-| `nix run .#test` | Run workspace tests. Add a Cargo filter, for example `-- content::`. |
-| `nix run .#e2e` | Test the client against the pinned real server, `faux/echo`, and w2 in temporary state. |
-| `nix run .#e2e-ui` | Drive the desktop against a temporary server. Check text chat, the PNG bytes delivered to the test model, and image rendering on a second paired client. Captures and element trees are in `target/snaps/e2e-ui-*`. |
-| `nix run .#snap` | Render every named fixture scene into `target/snaps/`. Add `-- <scene> [WxH]` for one scene. |
-| `nix run .#script -- <name> <at> [scene]` | Play `tools/scripts/<name>.json` and save the frame at `<at>` seconds. |
-| `nix run .#compare -- <scene> [mockup]` | Compare a rendered scene with its design mockup. Write side-by-side and difference images into `target/snaps/compare/`. |
-| `nix run .#verify` | Run lint, workspace tests, client e2e, UI e2e, and all fixture snapshots in order. Stop on the first failure. |
+| `nix run` | Open tau. Connect appears if no server is paired. |
+| `nix run .#demo` | Open the offline demo with an in-memory profile. |
+| `nix run .#dev` | Run the working tree. Add `-- --demo` for fixture data. |
+| `nix build` | Build the desktop executable at `result/bin/tau`. |
+| `nix build .#app` | On macOS, build `result/Applications/tau.app`. The bundle depends on its Nix store closure. |
+| `nix develop` | Enter the development shell with Go and the packaged assets. |
+| `nix run .#test` | Check Go formatting, run vet and test the module. |
+| `nix flake check` | Run the isolated checks on tracked source. Stage new files first. |
+| `nix run .#e2e` | Run the [acceptance journeys](e2e/README.md) with a temporary server and native windows. |
 
-Stage new source files before `nix build` or `nix flake check`. Flakes omit untracked files.
-The checkout commands use the working tree and are intended for the edit loop.
-Headless renders still require a GPU or a working software graphics driver.
+Both the desktop client and the server have an executable named `tau`. Use `nix run` here to launch the desktop client without changing which command your shell uses for the server.
 
-The app defaults to `~/.config/tau` for configuration and per-server state, and to the macOS Keychain for tokens.
-Your theme, reading width, motion and moved keys are in `settings.toml` there. `␣hs`, `:settings` or `⌘,` opens the settings float, which saves each change at once; a hand edit applies at the next launch. [`crates/tau-app/README.md`](crates/tau-app/README.md#settings) describes the file.
-`TAU_CLIENT_DIR` overrides the configuration and state root. `TAU_TOKEN_DIR` explicitly selects private token files instead of the Keychain.
-The UI gate sets both to temporary directories and removes them afterward. It never needs your server or provider credentials.
+To compare the native scenes with the checked-in screenshots, run this in `nix develop`:
 
-Normal headless runs use fixture data. `--live` selects the real client for headless tooling, and cannot be combined with `--demo`.
-The UI gate uses Rune's existing `--realtime` flag so network threads and server replies can progress between scripted inputs.
-`TAU_ASSETS` optionally overrides the asset path baked into the binary.
+```sh
+out=$(mktemp -d)
+echo "$out"
+go test ./internal/app -count=1 \
+  -run '^TestNativeScenes$|^TestNativeHomeCache$|^TestNativeOrdinaryFence$' \
+  -args -visual -visual-out "$out"
+```
+
+## Local settings
+
+The app stores `client.toml`, `settings.toml` and per-server state under `~/.config/tau`. Device tokens use the system secret store, with the service name `tau <server URL>`. Demo does not read or modify this profile.
+
+Open Settings with `␣hs`, `:settings` or `⌘,`. Changes save immediately. If you edit `settings.toml` by hand, restart the app to load it.
+
+```toml
+theme = "ember"
+reading_width = 840
+motion = true
+```
+
+- `TAU_CLIENT_DIR` overrides the profile directory.
+- `TAU_TOKEN_DIR` explicitly selects a private directory for token files instead of the system secret store.
+- `TAU_ASSETS` overrides the packaged fonts and icons.
