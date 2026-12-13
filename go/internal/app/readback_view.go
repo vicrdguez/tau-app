@@ -14,13 +14,13 @@ import (
 )
 
 func (a *App) answerHead(d client.Decision, tag, meta string, solid bool) {
-	ui.Row().Style(style.Align(style.Center), style.Gap(9), style.MinHeight(24), style.MinWidth(0)).Children(func() {
+	ui.Row().Style(style.Align(style.Center), style.Gap(7), style.MinHeight(24), style.MinWidth(0)).Children(func() {
 		fg, paint := "fg.alt", style.Of(style.BorderWidth(1), style.BorderColor(a.paint("border.hairline")))
 		if solid {
 			fg, paint = "surface.read", style.Background(a.paint("state.attn"))
 		}
-		a.text(tag, "badge", fg).Style(style.Shrink(0), style.SingleLine(true), style.Height(20),
-			style.PaddingX(8), style.Radius(4), paint)
+		a.text(tag, "badge", fg).Style(style.Shrink(0), style.SingleLine(true), style.Height(20), style.FixedLineHeight(18),
+			style.LetterSpacing(.88), style.PaddingX(6), style.MarginRight(3), style.Radius(emberTokens.pillRadius), paint)
 		title := d.Title
 		if title == "" {
 			title = string(d.Ref.ID)
@@ -94,7 +94,7 @@ func (a *App) recoveryRow(width float32, label string, value func()) ui.Element 
 		ui.Row().Style(style.Height(30), style.Width(width), style.Align(style.Center), style.Shrink(0)).Children(func() {
 			a.text(label, "ui.small", "kind.you").Style(style.SingleLine(true))
 		})
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.PaddingY(5)).Children(value)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.PaddingY(6)).Children(value)
 	})
 }
 
@@ -118,8 +118,14 @@ func (r *Recovery) readbackBody(a *App, f *answerReadback) {
 	}
 	rv := f.review
 	notes := rv.Notes()
-	ui.Row().Style(style.MinWidth(0), style.Align(style.Stretch), style.MarginTop(6)).Children(func() {
-		leftWidth := func() float32 { return min(300, max(96, a.StageWidth()-370)) }
+	ui.Row().Style(style.MinWidth(0), style.Align(style.Stretch), style.MarginTop(8), style.MarginBottom(6)).Children(func() {
+		const (
+			choiceWidth                   = 300
+			divider                       = 1
+			padLeft, padRight, labelWidth = 28, 24, 72
+			valueInsets                   = 2*floatSide + divider + padLeft + padRight + labelWidth
+		)
+		leftWidth := func() float32 { return max(96, choiceWidth-max(0, 720-a.StageWidth())) }
 		ui.Column().Style(style.Width(leftWidth), style.Shrink(0), style.PaddingBottom(4)).Children(func() {
 			for i, c := range f.choices {
 				picked := func() bool { return f.pick.Get().id == c.ID }
@@ -147,30 +153,34 @@ func (r *Recovery) readbackBody(a *App, f *answerReadback) {
 			if len(f.choices) > 1 && len(f.choices) <= 9 {
 				move += fmt.Sprintf(" or 1–%d", len(f.choices))
 			}
-			a.text(move, "ui.small", "fg.muted").Style(style.PaddingLeft(24), style.PaddingTop(6))
+			a.text(move, "ui.small", "fg.muted").Style(style.PaddingLeft(24), style.PaddingTop(8))
 		})
-		ui.Box().Style(style.Width(1), style.Shrink(0), style.Background(a.paint("border.hairline")))
-		ui.Column().Style(style.PaddingLeft(28), style.PaddingRight(24), style.Grow(1), style.MinWidth(0)).Children(func() {
-			a.recoveryRow(72, "notes", func() {
+		ui.Box().Style(style.Width(divider), style.Shrink(0), style.Background(a.paint("border.hairline")))
+		ui.Column().Style(style.PaddingLeft(padLeft), style.PaddingRight(padRight), style.Grow(1), style.MinWidth(0)).Children(func() {
+			a.recoveryRow(labelWidth, "notes", func() {
 				if len(notes) == 0 {
 					a.text("none", "ui", "fg.default")
 					return
 				}
 				count := fmt.Sprintf("%d sent with the answer", len(notes))
 				scopes := noteScopes(notes)
-				inline := func() bool { return a.StageWidth()-leftWidth()-149 >= 440 }
-				ui.Row().Style(style.Align(style.Center), style.Gap(14), style.MinWidth(0)).Children(func() {
+				inline := ui.NewSignal(true)
+				line := ui.Row().Style(style.Align(style.Center), style.Gap(16), style.MinWidth(0)).Children(func() {
 					ui.Text(func() string {
-						if inline() {
+						if inline.Get() {
 							return count + " · " + scopes
 						}
 						return count
 					}).Style(Type("ui").Style(), style.TextColor(a.paint("fg.default")), style.MinWidth(0))
-					a.Chip("readback.details", ChipOptions{Region: FloatRegion, Label: "reads them"})
+					a.Chip("readback.details", ChipOptions{Region: FloatRegion, Label: "reads them"}).
+						Style(style.MarginY(-4), style.Gap(6))
 				})
-				ui.Show(func() bool { return !inline() }, func() { a.text(scopes, "ui", "fg.default") })
+				fullWidth, _ := line.MeasureWithin(1e30, 1e30)
+				ui.Watch(func() bool { return a.StageWidth()-leftWidth()-valueInsets >= fullWidth },
+					func(fits, _ bool) { inline.Set(fits) })
+				ui.Show(func() bool { return !inline.Get() }, func() { a.text(scopes, "ui", "fg.default") })
 			}).DrawOver(f.paintSummary)
-			ui.Show(f.details.Get, func() { a.readbackNotes(f, rv, 72) })
+			ui.Show(f.details.Get, func() { a.readbackNotes(f, rv, labelWidth) })
 			ui.Show(func() bool { return !f.details.Get() }, func() {
 				for i := range notes {
 					a.readbackImages(f, rv.NoteAttachments(i))
@@ -181,11 +191,11 @@ func (r *Recovery) readbackBody(a *App, f *answerReadback) {
 			if f.options.ShownPercent < 100 {
 				shown = fmt.Sprintf("not shown to the end · %d %% shown", max(0, f.options.ShownPercent))
 			}
-			a.recoveryValue(72, "basis", fmt.Sprintf("entry %d · %s characters · %s", d.Basis, groupedCount(utf8.RuneCountInString(d.Text)), shown))
+			a.recoveryValue(labelWidth, "basis", fmt.Sprintf("entry %d · %s characters · %s", d.Basis, groupedCount(utf8.RuneCountInString(d.Text)), shown))
 			if d.Then.Kind != "" {
-				a.readbackThen(72, d, false)
+				a.readbackThen(labelWidth, d, false)
 			}
-			a.recoveryValue(72, "from", r.deviceLabel())
+			a.recoveryValue(labelWidth, "from", r.deviceLabel())
 		})
 	})
 }

@@ -175,7 +175,7 @@ func (a *App) paintHints(p *ui.Painter, _ ui.Rect) {
 		}
 		r := c.box
 		text := p.ShapeText(c.label, hintType(), 0)
-		p.Fill(r, a.Color("fg.default"), 4)
+		p.Fill(r, a.Color("fg.default"), emberTokens.pillRadius)
 		p.Text(text, r.X+3, r.Y+(r.H-text.Height)/2, a.Color("surface.read"))
 	}
 }

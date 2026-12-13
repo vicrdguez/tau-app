@@ -95,9 +95,9 @@ func MotionEnabled(enabled bool, prefs ui.Preferences) bool {
 }
 
 type tokenTable struct {
-	palettes               map[Variant]map[string]style.Color
-	types                  map[string]TypeStyle
-	surfaceRadius, spacing float32
+	palettes                           map[Variant]map[string]style.Color
+	types                              map[string]TypeStyle
+	surfaceRadius, pillRadius, spacing float32
 }
 
 var emberTokens = loadEmberTokens()
@@ -107,7 +107,7 @@ func loadEmberTokens() tokenTable {
 		Variants map[Variant]map[string]json.RawMessage
 		Type     map[string][4]json.RawMessage
 		Space    map[string]float32
-		Radius   struct{ Surface float32 }
+		Radius   struct{ Surface, Pill float32 }
 		Tau      struct {
 			Aliases map[string]string
 			Type    map[string][4]json.RawMessage
@@ -153,7 +153,10 @@ func loadEmberTokens() tokenTable {
 			types[name] = t
 		}
 	}
-	return tokenTable{palettes, types, raw.Radius.Surface, raw.Space["2"]}
+	return tokenTable{
+		palettes: palettes, types: types, spacing: raw.Space["2"],
+		surfaceRadius: raw.Radius.Surface, pillRadius: raw.Radius.Pill,
+	}
 }
 
 func decodeToken(data []byte, dst any) {
