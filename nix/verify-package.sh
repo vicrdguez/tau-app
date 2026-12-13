@@ -34,7 +34,7 @@ test "$(plist CFBundlePackageType)" = APPL
 icon="$app/Resources/$(plist CFBundleIconFile)"
 file "$icon" | grep 'PNG image'
 cmp brand/png/tau-icon-coral-1024.png "$icon"
-file "$exe" | grep 'Mach-O.*executable arm64'
+/usr/bin/file "$exe" | grep 'Mach-O.*executable arm64'
 
 info=$(nix develop --command go version -m "$exe")
 printf '%s\n' "$info"
