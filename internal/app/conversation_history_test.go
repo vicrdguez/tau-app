@@ -25,10 +25,13 @@ import (
 var historyReaderRef = client.ConvRef{Project: "p", ID: 4}
 
 type historyReaderRequest struct {
-	Cursor string
-	Limit  int
-	Max    int
-	Order  string
+	Conversation int
+	Cursor       string
+	Limit        int
+	Min          int `json:"minEntryId"`
+	Max          int `json:"maxEntryId"`
+	Order        string
+	EntryView    string
 }
 
 type historyReaderCall struct {
@@ -46,7 +49,7 @@ type historyReaderHarness struct {
 	frozenAt time.Time
 }
 
-func mountHistoryReader(t *testing.T, before int, live string) *historyReaderHarness {
+func mountHistoryReader(t *testing.T, before int, live string, compactEntries ...string) *historyReaderHarness {
 	t.Helper()
 	m := &historyReaderHarness{store: ui.NewStore(client.Model{}), posts: make(chan func(), 64),
 		history: make(chan historyReaderCall, 8), stream: make(chan string, 8)}
@@ -56,12 +59,29 @@ func mountHistoryReader(t *testing.T, before int, live string) *historyReaderHar
 		case "/v1/":
 			fmt.Fprint(w, `{"refused":{"code":"unknown_call","message":"","calls":["inbox","open","history"]}}`)
 		case "/v1/open":
+			var req struct {
+				EntryView         string
+				InitialEntryLimit *int
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+				return
+			}
+			if req.EntryView != "" && (req.EntryView != "compact" || req.InitialEntryLimit == nil || *req.InitialEntryLimit != 6) {
+				t.Errorf("unexpected compact attempt: %+v", req)
+			}
+			// Existing pagination cases exercise legacy open with history held.
+			if req.EntryView != "" && compactEntries == nil {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"refused":{"code":"bad_request","message":"The body does not fit the call.","errors":[{"path":"/entryView","keyword":"additionalProperties","message":"unknown field"}]}}`)
+				return
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			send := func(frame string) {
 				fmt.Fprintf(w, "data: %s\n\n", frame)
 				w.(http.Flusher).Flush()
 			}
-			send(fmt.Sprintf(`{"ops":[["r",{"conversation":{"id":4},"before":%d,"entries":[],"docs":{"pi.live":%s}}]]}`, before, live))
+			send(fmt.Sprintf(`{"ops":[["r",{"conversation":{"id":4},"before":%d,"entries":[%s],"docs":{"pi.live":%s}}]]}`, before, strings.Join(compactEntries, ","), live))
 			for {
 				select {
 				case frame := <-m.stream:
@@ -181,8 +201,11 @@ func TestConversationPagedHistoryWhileMounted(t *testing.T) {
 	m.await(t, func() bool { return m.HasText("Live start") })
 	first := m.page(t, "", 6)
 	conversationTexts(t, m.Tester, "Loading conversation history")
-	if m.HasText("empty conversation") || m.HasText("No messages") {
-		t.Fatal("compact first frame is not an empty conversation", m.Texts())
+	if !m.HasExactText("Untitled conversation") {
+		t.Fatal("pending history did not show the neutral title", m.Texts())
+	}
+	if m.HasText("No messages") {
+		t.Fatal("pending history showed the empty state", m.Texts())
 	}
 	m.stream <- `{"ops":[["s",["docs","pi.live","generation","message","content",0,"text"],"Live update before history"]]}`
 	m.await(t, func() bool { return m.HasText("Live update before history") })
@@ -369,7 +392,10 @@ func TestConversationHistoryRetryWithNoStops(t *testing.T) {
 	m.Key(0, ui.KeyF)
 	first <- `{"refused":{"code":"busy","message":"History temporarily unavailable"}}`
 	m.await(t, func() bool { return m.HasText("History temporarily unavailable") && m.HasText("Retry history") })
-	if len(m.conv().Entries) != 0 || m.HasText("empty conversation") || m.HasText("No messages") || m.HasText("Loading conversation history") {
+	if !m.HasExactText("Untitled conversation") {
+		t.Fatal("failed history did not show the neutral title", m.Texts())
+	}
+	if len(m.conv().Entries) != 0 || m.HasText("No messages") || m.HasText("Loading conversation history") {
 		t.Fatal("history refusal looked empty or pending", m.Texts())
 	}
 	if _, ok := m.AccessByRole(ui.RoleButton, "Retry history"); !ok {

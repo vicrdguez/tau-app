@@ -27,8 +27,8 @@ func (m *metricsPage) drawing(c metrics.Chart) *ui.Memo[metrics.Drawing] {
 // Current and calls Choose after closing. Rows are snapshot values so a late
 // catalogue refresh can't change the meaning of a highlighted choice.
 type metricsPicker struct {
-	Title, Meta string
-	Rows        []metricChoice
+	Title, Meta, status string
+	Rows                []metricChoice
 }
 
 type metricChoice struct {
@@ -52,7 +52,8 @@ func (m *metricsPage) metricPicker(project client.ProjectID, fresh bool) metrics
 		m.say(metrics.NoTelemetry)
 		return metricsPicker{}
 	}
-	p := metricsPicker{Title: "Metric", Meta: string(project)}
+	model := m.Model.Peek()
+	p := metricsPicker{Title: "Metric", Meta: string(project), status: directoryStatus(&model)}
 	if c, ok := m.saved.Peek().Unpinned(); ok {
 		p.add("Not pinned", c.Caption()+" · "+metrics.Range(c.Range).Words, false, func() {
 			if v := m.view(); fresh && v != nil && v.chart.Key() != c.Key() {
@@ -62,7 +63,7 @@ func (m *metricsPage) metricPicker(project client.ProjectID, fresh bool) metrics
 		})
 	}
 	current := m.view()
-	for _, def := range metrics.Catalogue(m.Model.Peek(), project) {
+	for _, def := range metrics.Catalogue(model, project) {
 		c := metrics.Chart{Project: project, Metric: def.Name, Range: client.Days7}
 		if !fresh && current != nil {
 			c.Range = current.chart.Range
@@ -90,12 +91,13 @@ func (m *metricsPage) metricPicker(project client.ProjectID, fresh bool) metrics
 }
 
 func (m *metricsPage) projectsPicker(c *metrics.Chart, fresh bool) metricsPicker {
-	p := metricsPicker{Title: "Project"}
+	model := m.Model.Peek()
+	p := metricsPicker{Title: "Project", status: directoryStatus(&model)}
 	if c == nil && !fresh {
 		p.Title = "Filter by project"
 		p.add("", "all projects", ui.Untrack(m.Filter) == "", func() { m.SetFilter("") })
 	}
-	for _, project := range m.Model.Peek().Projects {
+	for _, project := range model.Projects {
 		p.add("", string(project.ID), c != nil && c.Project == project.ID || c == nil && !fresh && ui.Untrack(m.Filter) == project.ID, func() {
 			if fresh {
 				m.showPicker(m.metricPicker(project.ID, true))

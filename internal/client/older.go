@@ -1,6 +1,9 @@
 package client
 
-import "slices"
+import (
+	"errors"
+	"slices"
+)
 
 const (
 	recentPageSize = 6
@@ -13,13 +16,14 @@ const (
 type olderWalk struct {
 	max, oldest EntryID
 	cursor      string
-	before      EntryID // newest omitted entry in the original compact replacement
+	compact     bool    // the cursor's representation, not the session's preference
+	before      EntryID // newest omitted entry in the original small replacement
 	left        int     // remaining automatic entry budget, zero once stopped
 	fallback    bool    // history unavailable; awaiting an ordinary first window
 }
 
 // LatestKnownEntry is the latest committed ID known for display, even if
-// a compact open reported it in before and history has not arrived yet.
+// a live-only open reported it in before and history has not arrived yet.
 // It does not mean that entry is held and must not be used to resume a stream.
 func (c Conv) LatestKnownEntry() EntryID {
 	return max(c.newest(), c.older.before)
@@ -32,21 +36,23 @@ func (c Conv) waitingForGapAnchor() bool {
 type olderPage struct {
 	historyRead
 	max, oldest EntryID
+	compact     bool
 }
 
-func decodeOlderPage(r request, h historyRead) readResult {
+func decodeOlderPage(r request, h historyRead) (olderPage, error) {
 	var oldest EntryID
 	for _, e := range h.Entries {
 		if oldest == 0 || e.ID < oldest {
 			oldest = e.ID
 		}
 	}
-	if r.limit != 0 && len(h.Entries) > r.limit || r.recentFirst && oldest == 0 ||
-		(h.Next != "" && (oldest <= 1 || h.Next == r.cursor)) ||
-		(oldest != 0 && r.olderOldest != 0 && oldest >= r.olderOldest) {
-		return readResult{message: "The server did not advance the history page."}
+	if r.limit != 0 && len(h.Entries) > r.limit ||
+		r.recentFirst && (oldest == 0 || r.compact && h.Entries[0].ID != r.max) ||
+		h.Next != "" && (oldest <= 1 || h.Next == r.cursor) ||
+		!r.replayOlder && oldest != 0 && r.olderOldest != 0 && oldest >= r.olderOldest {
+		return olderPage{}, errors.New("The server did not advance the history page.")
 	}
-	return readResult{value: olderPage{h, r.max, oldest}}
+	return olderPage{historyRead: h, max: r.max, oldest: oldest, compact: r.compact}, nil
 }
 
 func (m *Model) shown(ref ConvRef) bool {
@@ -59,11 +65,10 @@ func (m *Model) fillRecent(c Conv, at Stamp, fx *[]effect) {
 	if !c.StreamLive || c.older.left == 0 || c.OlderDone || m.Authorization.Code != "" {
 		return
 	}
-	// Always acquire the first page, even if a newer prompt just streamed in.
-	// Then a held prompt ends the crawl, including one received during a page.
-	if c.older.oldest != 0 && slices.ContainsFunc(c.Entries, func(e Entry) bool {
-		return e.ID >= c.older.oldest && e.Kind == Input
-	}) {
+	// Once an actual position is held, either the inline window or a page
+	// can prove a prompt. A live-only before cannot do that by itself.
+	i, held := slices.BinarySearchFunc(c.Entries, c.older.oldest, compareEntryID)
+	if held && slices.ContainsFunc(c.Entries[i:], func(e Entry) bool { return e.Kind == Input }) {
 		m.updateConv(c.Ref, func(c *Conv) { c.older.left = 0 })
 		m.cancelOlder(c.Ref, true, fx)
 		return
@@ -116,6 +121,7 @@ func (m *Model) olderResult(task readTask, v readResult, at Stamp, fx *[]effect)
 	if page, ok := v.value.(olderPage); ok {
 		m.updateConv(ref, func(c *Conv) {
 			c.merge(page.Entries, page.Blocks)
+			m.cancelUpgradedEntryLoads(c, fx)
 			if c.waitingForGapAnchor() {
 				var held EntryID
 				for _, e := range page.Entries {
@@ -128,11 +134,19 @@ func (m *Model) olderResult(task readTask, v readResult, at Stamp, fx *[]effect)
 				}
 			}
 			c.OlderPending, c.OlderDone, c.OlderError = false, page.Next == "", ""
-			c.older.max, c.older.oldest, c.older.cursor = page.max, page.oldest, page.Next
 			if task.limit != 0 {
-				c.older.left -= len(page.Entries)
+				for _, e := range page.Entries {
+					if c.older.oldest == 0 || e.ID < c.older.oldest {
+						c.older.left--
+					}
+				}
+				c.older.left = max(0, c.older.left)
 			}
-			m.labelFromConv(*c)
+			c.older.max, c.older.oldest, c.older.cursor, c.older.compact = page.max, page.oldest, page.Next, page.compact
+			if task.limit != 0 && page.compact {
+				m.loadRecentReply(c, page.oldest, at, fx)
+			}
+			m.labelFromConv(c, fx)
 		})
 		c, _ := m.conv(ref)
 		m.fillRecent(c, at, fx)
@@ -155,7 +169,7 @@ func (m *Model) olderResult(task readTask, v readResult, at Stamp, fx *[]effect)
 
 func (m *Model) recoverMissingHistory(ref ConvRef, at Stamp, fx *[]effect) {
 	c, _ := m.conv(ref)
-	if c.older.before == 0 || c.older.oldest != 0 || c.older.fallback || c.StreamRefusal.Code != "" {
+	if c.older.before == 0 || c.older.cursor != "" || c.older.fallback || c.StreamRefusal.Code != "" {
 		return
 	}
 	m.session.compactOpen = false

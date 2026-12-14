@@ -2,10 +2,7 @@ package client
 
 import (
 	"context"
-	"errors"
 )
-
-var errProbeComplete = errors.New("open probe received its first frame")
 
 // A probe is a read attempt, not a watched stream. It uses the same wire
 // protocol and decoder, but publishes no transcript, liveness or retry facts.
@@ -31,9 +28,9 @@ func probeRun(ctx context.Context, w *wireTransport, r request) event {
 				result.value = c.Agent.Model
 			}
 		}
-		return errProbeComplete // exits the wire loop and closes the body before posting
+		return errSnapshotComplete // exits the wire loop and closes the body before posting
 	}, nil)
-	if end.err == errProbeComplete {
+	if end.err == errSnapshotComplete {
 		return result
 	}
 	if end.reason == wireEndRevoked {

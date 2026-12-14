@@ -1,0 +1,61 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSpeed(t *testing.T) {
+	profile, _, _ := privatePhone(t)
+	local, err := profile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = local.Remember(os.Getenv("URL"), "reader-phone", os.Getenv("TOKEN")); err != nil {
+		t.Fatal(err)
+	}
+	p := mountLivePhone(t, profile, newPhoneActivity(), 390, 800)
+	defer p.Close()
+	target := "Conversation " + os.Getenv("PROJECT") + " #" + os.Getenv("ID")
+	tick := time.NewTicker(16 * time.Millisecond)
+	defer tick.Stop()
+	start := time.Now()
+	for !p.HasExactText("Connected") || !p.HasExactText(target) {
+		if time.Since(start) > 3*time.Second {
+			t.Fatalf("unavailable %s: %v", target, p.Texts())
+		}
+		<-tick.C
+		p.Frame()
+	}
+	i := 58
+	if os.Getenv("KIND") == "small" {
+		i = 4
+	}
+	marker := fmt.Sprintf("fixture %d ", i)
+	expected := marker + strings.Repeat("x", 1600-len(marker))
+	start = time.Now()
+	tap(t, p, target)
+	tick.Reset(16 * time.Millisecond)
+	for time.Since(start) < 9*time.Second {
+		<-tick.C
+		p.Frame()
+		elapsed := time.Since(start)
+		if b, ok := p.Find(expected); ok {
+			if box, ok := p.Find("Conversation transcript"); ok && b.Y < box.Y+box.H && b.Y+b.H > box.Y && b.W > 0 {
+				if p.HasText("Showing last received output.") || p.HasText("Couldn't load history.") || !p.HasExactText("Idle") {
+					t.Fatal("unavailable")
+				}
+				t.Logf("PHONE ready=%v marker=%s answerY=%v H=%v", elapsed, marker, b.Y, b.H)
+				return
+			}
+		}
+	}
+	for _, s := range p.Texts() {
+		b, _ := p.Find(s)
+		t.Logf("%d %.48q %v", len(s), s, b)
+	}
+	t.Fatal("no correct visible answer")
+}

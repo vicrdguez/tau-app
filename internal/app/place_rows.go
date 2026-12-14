@@ -79,37 +79,12 @@ func extensionOfKind(s, sep string) string {
 	return ""
 }
 
-func placeReceived(m *client.Model, k RouteKind, id client.ProjectID) bool {
-	if id == "" && !m.ProjectsAt.Present {
-		return false
-	}
-	for _, p := range m.Projects {
-		if id != "" && id != p.ID {
-			continue
-		}
-		switch k {
-		case RouteConversations:
-			if !p.ConversationsAt.Present {
-				return false
-			}
-		case RouteFaults:
-			if !p.FaultsAt.Present {
-				return false
-			}
-		case RouteTimeline:
-			if !p.Timeline.ReceivedAt.Present {
-				return false
-			}
-		}
-	}
-	return m.ProjectsAt.Present
-}
-
 type placeSnapshot struct {
-	rows                   []placeRow
-	title, subtitle, empty string
-	counts                 PlaceCounts
-	freshness              client.Stamp
+	rows                           []placeRow
+	title, subtitle, empty, status string
+	counts                         PlaceCounts
+	freshness                      client.Stamp // last actual receipt, never an activity stamp
+	pending                        bool
 }
 
 func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeLocal, opts PlaceOptions) placeSnapshot {
@@ -122,46 +97,44 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 		out.freshness = m.InboxAt
 	}
 	if k == RouteTimeline {
-		for _, p := range m.Projects {
-			if f.Project != "" && f.Project != p.ID {
-				continue
-			}
-			timeline := p.Timeline
-			if !timeline.StreamLive && timeline.ReceivedAt.Present &&
-				(!out.freshness.Present || timeline.ReceivedAt.Millis < out.freshness.Millis) {
-				out.freshness = timeline.ReceivedAt
-			}
-		}
+		out.freshness = timelineLastReceipt(m, f.Project, out.freshness)
 	}
 	if k == RouteHome {
 		out.counts = placeCounts(m, h)
 		out.title = homeTitle(out.counts)
 		out.rows = homeRows(m, h, opts, out.counts)
+		events := placeData(m, RouteTimeline, "")
+		out.pending = !out.counts.NeedsKnown || !out.counts.FailedKnown || !events.current
+		if (!out.counts.FailedKnown || !events.current) && (out.counts.FailedReceived || events.received) {
+			out.status = activityStale
+		}
 		return out
 	}
-	received := placeReceived(m, k, f.Project)
-	if !received && k != RouteTimeline {
-		if k == RouteConversations {
-			out.subtitle = "counting…"
-		}
-		out.empty = nothingReceived
-		return out
+	data := placeData(m, k, f.Project)
+	out.pending = !data.current
+	if out.pending && data.received {
+		out.status = activityStale
+	}
+	if k == RouteConversations && !placeData(m, RouteTimeline, f.Project).current && len(m.Conversations) != 0 {
+		// Extension labels may be derived from the latest project event.
+		out.status = activityStale
 	}
 	switch k {
 	case RouteConversations:
 		list := conversations.NewPoll(m).List(conversations.ListOptions{
 			Project: f.Project, State: f.State, Hidden: hiddenRuns(h), ShowHidden: pref.Hidden,
-			ConversationsReady: received, StartLabel: opts.StartLabel,
+			ConversationsReady: data.received, StartLabel: opts.StartLabel,
 		})
+		if !data.current && list.InFlight == 0 {
+			list.CountsReady = false // an incomplete list cannot establish a zero
+		}
 		out.subtitle = listCount(list, conversations.AllConversations)
 		out.rows = changeRows(m, list, f.State, listingSection)
 		if len(out.rows) == 0 {
 			out.counts.Failed = list.HiddenMatches
 			if out.counts.Failed > 0 && !pref.Hidden {
 				out.empty = counted(out.counts.Failed, "failed run") + " hidden on this device"
-				return out
-			}
-			if !list.HasPollRows {
+			} else if !list.HasPollRows {
 				out.empty = "No conversations yet."
 			} else {
 				name := "conversations"
@@ -176,9 +149,7 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 		}
 	case RouteTimeline:
 		out.rows = eventRows(m, f.Project, activitySection)
-		if !received {
-			out.rows = append(out.rows, placeNote("timeline-wait", nothingReceived))
-		} else if len(out.rows) == 0 {
+		if len(out.rows) == 0 {
 			if f.Project != "" {
 				out.empty = "No events in " + placePlain(string(f.Project)) + " yet."
 			} else {
@@ -230,11 +201,18 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 			out.empty = noProjects
 		}
 	}
+	if out.pending && len(out.rows) == 0 && out.counts.Failed == 0 {
+		out.empty = nothingReceived
+		if data.received {
+			out.empty = "Waiting for current data"
+		}
+	}
 	return out
 }
 
 func snapshotEqual(a, b placeSnapshot) bool {
-	return a.title == b.title && a.subtitle == b.subtitle && a.empty == b.empty && a.counts == b.counts && a.freshness == b.freshness && slices.Equal(a.rows, b.rows)
+	return a.title == b.title && a.subtitle == b.subtitle && a.empty == b.empty && a.status == b.status &&
+		a.pending == b.pending && a.counts == b.counts && a.freshness == b.freshness && slices.Equal(a.rows, b.rows)
 }
 
 const placeGutter = 28

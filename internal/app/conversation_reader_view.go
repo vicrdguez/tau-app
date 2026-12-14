@@ -99,7 +99,12 @@ func (r *ConversationReader) body() {
 				r.list = ui.List(func() []item {
 					r.holdIfPaused()
 					return r.visible.Get()
-				}, func(i item) ReaderStop { return i.Key }, r.drawRow).FollowEnd()
+				}, func(i item) ReaderStop {
+					if i.StartEntry {
+						return ReaderStop{Kind: ReaderDeferred, Entry: i.Entry.ID}
+					}
+					return i.Key
+				}, r.drawRow).FollowEnd()
 				r.list.Label("Conversation transcript").Style(style.PaddingLeft(readerGutter), style.PaddingBottom(8)).TrackScroll(scroll)
 			})
 			r.historyLine()
@@ -179,6 +184,8 @@ func (r *ConversationReader) drawRow(row item, _ ui.ListRow) {
 		switch row.Key.Kind {
 		case ReaderTool, ReaderToolGroup:
 			r.drawTool(row)
+		case ReaderDeferred:
+			r.drawDeferred(row)
 		case ReaderThinking:
 			r.drawThinking(row)
 		case readerWriting:
@@ -297,6 +304,22 @@ func (r *ConversationReader) band(row item, fill string, draw func()) {
 				}
 				return style.Color{}
 			}))
+		}
+	})
+}
+
+func (r *ConversationReader) drawDeferred(row item) {
+	status, action := deferredEntryCopy(row.Entry)
+	r.band(row, "surface.sunken", func() {
+		ui.Text(status).Role(ui.RoleStatus).Style(Type("ui.small").Style(), r.fg("fg.alt"),
+			style.PaddingY(4), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Unselectable()
+		if r.options.OnAction != nil {
+			ui.Button(action).Disabled(row.Entry.Loading).Style(style.Shrink(0)).OnClick(func() {
+				if r.options.OnPress != nil {
+					r.options.OnPress()
+				}
+				r.Activate(r.pin(row.Key))
+			})
 		}
 	})
 }
@@ -504,9 +527,16 @@ func (r *ConversationReader) drawTool(row item) {
 		mark, label, token, tint = "×", "failed", "state.blocked", "tint.row_fail"
 	case toolRunning:
 		mark, label, token = "▸", "running", "state.stale"
+	case toolUnknownResult:
+		label = "result unknown"
 	}
 	header, preview, input := row.Block.Name, "", ""
-	if row.Key.Kind == ReaderToolGroup {
+	if row.Entry.Kind == client.Result {
+		if header == "" {
+			header = "tool"
+		}
+		label = "unpaired result · " + label
+	} else if row.Key.Kind == ReaderToolGroup {
 		header = fmt.Sprintf("%d tool calls · %s", row.Count, row.Label)
 	} else {
 		preview, input = toolArgument(row.Block)

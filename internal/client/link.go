@@ -2,13 +2,11 @@ package client
 
 func (m *Model) handshaken(v handshakeResult, at Stamp) {
 	m.session.handshake = 0
-	for _, l := range v.labels {
-		if validConv(l.Ref) && !m.hasLabel(l.Ref) {
-			m.Labels = withRow(m.Labels, -1, l)
-		}
-	}
+	m.Labels = mergeLabels(m.Labels, v.labels)
 	if v.ready {
 		m.session.ready, m.session.probeOpen, m.session.compactOpen = true, v.probeOpen, v.compactOpen
+		m.session.compactEntries = v.compactEntries
+		m.activity.enabled = v.projectActivity && !m.activity.rejected
 		m.Capabilities, m.HandshakeAt = v.capabilities, at
 		m.session.handshakeFailures = 0
 		m.authorized()
@@ -48,6 +46,7 @@ func (m *Model) disconnect(at Stamp, fx *[]effect, terminal bool) {
 		}
 	}
 	cancel(m.session.handshake)
+	m.stopActivityWork(at, fx)
 	m.session.ready, m.session.handshake, m.session.handshakeDue = false, 0, Stamp{}
 	if !m.session.downSince.Present {
 		m.session.downSince = at
@@ -59,6 +58,7 @@ func (m *Model) disconnect(at Stamp, fx *[]effect, terminal bool) {
 		m.streams = withRow(m.streams, i, s)
 	}
 	m.refreshStreamFlags()
+	m.cancelEntryLoads(fx, func(readTask) bool { return true })
 	// Automatic reads wait for a matching replacement after reconnect. Explicit
 	// Older retains the usual reconnect behavior, unless the session is terminal.
 	for _, c := range m.Open {
@@ -89,9 +89,15 @@ func (m *Model) maintainLink(at Stamp, fx *[]effect) {
 		*fx = append(*fx, effect{run: request{id: id, at: at, op: handshakeOp}})
 	}
 	if m.session.ready {
-		for i, s := range m.streams {
-			if s.id != 0 && due(later(s.activity, silenceMS), at) {
-				*fx = append(*fx, effect{cancel: s.id})
+		// Some ends remove one or more subscriptions. Re-find each expired
+		// generation against the current slice before applying its end.
+		for _, s := range m.streams {
+			if !due(later(s.activity, silenceMS), at) || s.id == 0 {
+				continue
+			}
+			i := indexBy(m.streams, s.id, func(s streamState) uint64 { return s.id })
+			if i >= 0 {
+				discardAttempt(fx, s.id)
 				m.ended(i, streamEnd{}, at, fx)
 			}
 		}
@@ -102,18 +108,21 @@ func (m *Model) maintainLink(at Stamp, fx *[]effect) {
 			s.id, s.activity, s.due = m.nextID(), at, Stamp{}
 			c, _ := m.conv(s.ref())
 			s.after = c.resumeAfter()
-			s.liveOnly = s.key.kind == openStream && m.session.compactOpen && !m.session.liveOnlyRefused &&
+			s.compact = s.key.kind == openStream && m.session.useCompact()
+			initial := s.key.kind == openStream && m.session.compactOpen && !m.session.liveOnlyRefused &&
 				s.after == 0 && (!c.ReceivedAt.Present || c.older.before != 0)
 			if s.retryOrdinary || c.older.fallback {
-				s.after, s.liveOnly, s.retryOrdinary = 0, false, false
+				s.after, initial, s.retryOrdinary = 0, false, false
 			}
+			s.recent, s.liveOnly = initial && s.compact, initial && !s.compact
 			m.streams = withRow(m.streams, i, s)
-			*fx = append(*fx, effect{run: request{id: s.id, at: at, op: streamOp, stream: s.key, after: s.after, liveOnly: s.liveOnly}})
+			*fx = append(*fx, effect{run: request{id: s.id, at: at, op: streamOp, stream: s.key,
+				after: s.after, liveOnly: s.liveOnly, compact: s.compact, recent: s.recent}})
 		}
 	}
 	last := m.Link.LastReceived
 	switch {
-	case m.hasLiveStream():
+	case m.hasLinkStream():
 		since := at
 		if m.Link.State == LiveLink {
 			since = m.Link.At
@@ -128,6 +137,8 @@ func (m *Model) maintainLink(at Stamp, fx *[]effect) {
 		m.Link = Link{State: Connecting}
 	}
 }
+
+func (s sessionState) useCompact() bool { return s.compactEntries && !s.compactRefused }
 
 func (m *Model) nextAttempt() Stamp {
 	at := m.session.handshakeDue
@@ -151,10 +162,12 @@ func (m *Model) nextWake() Stamp {
 			}
 		}
 		if m.Link.State != Offline {
+			at = earlier(at, earlier(m.statusWake(), m.eventSnapshotWake()))
+			labelSlot := m.labelSlotAvailable()
 			for _, r := range m.reads {
 				// Probes are immediate when a slot frees; completion or cancellation
 				// will drain the backlog without arming a zero-delay wake.
-				if r.id == 0 && !r.key.kind.isProbe() && m.readEnabled(r) {
+				if r.id == 0 && !r.key.kind.isProbe() && m.readEnabled(r, labelSlot) {
 					at = earlier(at, r.due)
 				}
 			}

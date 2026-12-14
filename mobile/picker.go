@@ -37,6 +37,7 @@ func (a *app) pickers() {
 		}
 		return ids
 	}, slices.Equal)
+	projectStatus := a.model.Select(projectPickerStatus)
 	ui.DialogFor(a.picker, func(kind pickerKind, panel ui.Element) {
 		name := "Theme"
 		if kind == projectPicker {
@@ -50,6 +51,9 @@ func (a *app) pickers() {
 				n := len(themeChoices)
 				if kind == projectPicker {
 					n = len(projects.Get())
+					if projectStatus.Get() != "" {
+						n++
+					}
 				}
 				room := max(0, size.Get().Height-in.Top-10)
 				return style.Of(style.Height(min(room, pickerChromeHeight+float32(min(n, 6))*pickerRowHeight+in.Bottom)),
@@ -79,12 +83,9 @@ func (a *app) pickers() {
 							})
 						}
 					} else {
+						ui.DynamicOn(projectStatus.Get, projectPickerNotice)
 						ui.Dynamic(func() {
-							ids := projects.Get()
-							if len(ids) == 0 {
-								noticeText("No projects available.")
-							}
-							for i, id := range ids {
+							for i, id := range projects.Get() {
 								pickerRow(i, string(id), func() bool { return a.project.Get() == id }, func() { a.chooseProject(id) }, nil)
 							}
 						})
@@ -93,6 +94,16 @@ func (a *app) pickers() {
 			})
 		})
 	})
+}
+
+func projectPickerStatus(m *client.Model) string {
+	return projectListStatus(m, "No projects available.")
+}
+
+func projectPickerNotice(status string) {
+	if status != "" {
+		noticeText(status)
+	}
 }
 
 func pickerRow(index int, label string, active func() bool, choose, swatch func()) {

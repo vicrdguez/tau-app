@@ -173,6 +173,7 @@ func (o *observer) assertNoActionAfter(t *testing.T, mark int, allow ...string) 
 		if slices.Contains(allow, c.name) {
 			continue
 		}
+		// projectActivity is a background read stream, not a user action.
 		switch c.name {
 		case "open", "create", "input", "answer", "stop", "continue", "setModel", "setOptions", "bind", "addExtensions", "removeExtensions", "putAttachment":
 			t.Errorf("unexpected %s request before an explicit action", c.name)

@@ -177,6 +177,7 @@ var sidebarMarkFaces = [...]struct {
 	{sidebarNeeds, "◆", "state.attn", "open decision"},
 	{sidebarFailed, "×", "state.blocked", "failed"},
 	{sidebarRunning, "▸", "state.stale", "running"},
+	{sidebarStale, "◷", "state.stale", activityStale},
 }
 
 type sidebarMarkSet uint8
@@ -200,10 +201,19 @@ func (w *WorkspaceState) sidebarRowMarks(a *App, row *ui.Store[openTreeRow], fac
 	return ui.NewMemo(func() sidebarMarkSet {
 		var set sidebarMarkSet
 		if row.Get().Actual {
-			set |= 1 << face.Get().mark
+			f := face.Get()
+			set |= 1 << f.mark
+			if f.stale && (f.mark != noSidebarMark || row.Get().Route.Kind == RouteProject) {
+				set |= 1 << sidebarStale
+			}
 		}
 		for _, m := range hidden.Get() {
-			set |= 1 << w.visibleMark(a, m.r, m.f)
+			if mark := w.visibleMark(a, m.r, m.f); mark != noSidebarMark {
+				set |= 1 << mark
+				if m.f.stale {
+					set |= 1 << sidebarStale
+				}
+			}
 		}
 		return set
 	})

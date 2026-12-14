@@ -21,6 +21,8 @@ const (
 	wireEndFailed   = "failed"
 )
 
+var errSnapshotComplete = errors.New("received the first stream frame")
+
 type wireStreamEnd struct {
 	kind   wireStreamEndKind
 	reason string    // ended, including unrecognized reasons from newer servers
@@ -47,6 +49,7 @@ func (w *wireTransport) stream(ctx context.Context, name string, body []byte, on
 		if reply.kind == wireDone {
 			reply = wireReply{err: errors.New("Tau returned a result instead of a stream")}
 		}
+		reply.status = resp.StatusCode
 		return wireStreamEnd{kind: wireStreamRejected, reply: reply}
 	}
 

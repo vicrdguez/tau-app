@@ -9,7 +9,7 @@ import (
 )
 
 // EmptyLabel is the placeholder for a missing name or first-input label.
-const EmptyLabel = "empty conversation"
+const EmptyLabel = "Untitled conversation"
 
 // Label includes the display text and whether first-input evidence is missing.
 type Label struct {

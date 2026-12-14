@@ -26,6 +26,7 @@ const (
 type streamFrame struct {
 	eventTag
 	first         bool
+	activity      activityFrame
 	inbox         []Decision
 	inboxProjects []ProjectID
 	window        openRead
@@ -36,6 +37,11 @@ type streamFrame struct {
 // posting, so streaming text does not marshal or decode the retained window.
 func projectFrame(r request, u wireUpdate) (streamFrame, error) {
 	f := streamFrame{first: u.first}
+	if r.stream.kind == activityStream {
+		var err error
+		f.activity, err = decodeActivity(u.root)
+		return f, err
+	}
 	if r.stream.kind == inboxStream || u.first || affectsRoot(u) {
 		var raw json.RawMessage
 		if _, err := u.decode(&raw); err != nil {
@@ -48,9 +54,9 @@ func projectFrame(r request, u wireUpdate) (streamFrame, error) {
 				f.inboxProjects = append(f.inboxProjects, ProjectID(id))
 			}
 		} else {
-			f.window, err = decodeOpen(r.stream.project, raw)
+			f.window, err = decodeOpenWindow(r.stream.project, raw, r.compact)
 			f.parts = allParts
-			if r.stream.kind == openStream && f.window.Conv.Ref.ID != r.stream.conv {
+			if err == nil && r.stream.kind == openStream && f.window.Conv.Ref.ID != r.stream.conv {
 				return f, errors.New("open window belongs to another conversation")
 			}
 		}
@@ -78,12 +84,18 @@ func projectFrame(r request, u wireUpdate) (streamFrame, error) {
 		if entries == nil {
 			return f, errors.New("invalid entries window")
 		}
-		h := readEntries(r.stream.project, entries)
+		h, err := readEntries(r.stream.project, entries, r.compact, false)
+		if err != nil {
+			return f, err
+		}
 		c.Entries, c.Blocks = h.Entries, h.Blocks
 	}
 	if f.parts&partEntries != 0 || u.affects("before") {
 		f.parts |= partBefore
 		f.window.Before = EntryID(unsigned(p.read("before")))
+		if r.compact && len(c.Entries) != 0 && f.window.Before >= c.Entries[0].ID {
+			return f, errors.New("invalid compact window boundary")
+		}
 	}
 	// Build just the invalidated piece of docs for the shared domain decoder.
 	live := object{}
@@ -150,6 +162,7 @@ func (c *Conv) project(f streamFrame) {
 	if f.parts&partRun != 0 {
 		c.Live.State, c.Live.Task, c.Live.First = p.Live.State, p.Live.Task, p.Live.First
 		c.Live.Turns, c.Live.Reason, c.Live.Detail = p.Live.Turns, p.Live.Reason, p.Live.Detail
+		c.awaitingFirstReply = p.awaitingFirstReply
 	}
 	if f.parts&partTail != 0 {
 		c.Tail = p.Tail
@@ -173,36 +186,40 @@ func (c Conv) newest() EntryID {
 	return 0
 }
 
-// Committed entries are immutable. Ignore overlap between windows and
-// history pages, and never mutate arrays reachable by a store selector.
+// A trim only changes the wire window. In the held union, committed full
+// entries and their blocks win over deferred positions in either arrival order.
 func (c *Conv) merge(entries []Entry, blocks []Block) {
-	if len(entries) == 0 {
-		return
-	}
-	var added map[EntryID]bool
+	var changed map[EntryID]Entry
 	for _, e := range entries {
-		if _, found := slices.BinarySearchFunc(c.Entries, e.ID, compareEntryID); found {
+		if i, found := slices.BinarySearchFunc(c.Entries, e.ID, compareEntryID); found &&
+			(c.Entries[i].Kind != Deferred || e.Kind == Deferred) {
 			continue
 		}
-		if added == nil {
-			added = make(map[EntryID]bool)
+		if prev, ok := changed[e.ID]; ok && prev.Kind != Deferred {
+			continue
 		}
-		added[e.ID] = true
+		if changed == nil {
+			changed = make(map[EntryID]Entry)
+		}
+		changed[e.ID] = e
 	}
-	if len(added) == 0 {
+	if len(changed) == 0 {
 		return
 	}
-	es := slices.Grow(slices.Clone(c.Entries), len(added))
-	for _, e := range entries {
-		if added[e.ID] {
+	es := make([]Entry, 0, len(c.Entries)+len(changed))
+	for _, e := range c.Entries {
+		if _, replaces := changed[e.ID]; !replaces {
 			es = append(es, e)
-			added[e.ID] = false
 		}
 	}
+	for _, e := range changed {
+		es = append(es, e)
+	}
 	sortEntries(es)
+	// Previously held deferred entries have no blocks to remove.
 	bs := slices.Clone(c.Blocks)
 	for _, b := range blocks {
-		if _, ok := added[b.Entry]; ok {
+		if e, ok := changed[b.Entry]; ok && e.Kind != Deferred {
 			bs = append(bs, b)
 		}
 	}
@@ -210,18 +227,21 @@ func (c *Conv) merge(entries []Entry, blocks []Block) {
 	c.Entries, c.Blocks = es, bs
 }
 
-func firstInput(entries []Entry, blocks []Block) (string, bool) {
+func firstInput(entries []Entry, blocks []Block) labelResult {
 	for _, e := range entries {
+		if e.Kind == Deferred {
+			return labelResult{blocked: true}
+		}
 		if e.Kind != Input {
 			continue
 		}
 		for _, b := range blocks {
 			if b.Entry == e.ID && b.Kind == TextBlock {
 				line, _, _ := strings.Cut(b.Text, "\n")
-				return strings.TrimSuffix(line, "\r"), true
+				return labelResult{text: strings.TrimSuffix(line, "\r"), found: true}
 			}
 		}
-		return "", true
+		return labelResult{found: true}
 	}
-	return "", false
+	return labelResult{}
 }

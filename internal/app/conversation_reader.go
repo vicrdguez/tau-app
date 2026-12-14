@@ -36,6 +36,7 @@ const (
 	ReaderActivate ReaderActionKind = iota + 1
 	ReaderOlder
 	ReaderContinue
+	ReaderLoadEntry
 )
 
 type ReaderAction struct {
@@ -159,6 +160,24 @@ func MountConversationReader(store *ui.Store[client.Model], ref client.ConvRef, 
 		if key.selectable() && slices.ContainsFunc(rows, func(row item) bool { return row.Key == key }) {
 			return key
 		}
+		if key.Kind == ReaderDeferred {
+			// An explicit selection can stay on the loaded body. Keep this
+			// separate from exact pin lookup: a pending key must not retarget.
+			var group ReaderStop
+			for _, row := range r.rows.Get() {
+				if row.Key.Kind == ReaderToolGroup {
+					group = row.Key
+				}
+				if row.Key.selectable() && (row.Entry.ID == key.Entry || row.Result == key.Entry) {
+					if !row.Hidden {
+						return row.Key
+					}
+					if row.Key.Kind == ReaderTool && group.selectable() {
+						return group
+					}
+				}
+			}
+		}
 		return lastStop(rows)
 	})
 	r.chosen = ui.NewSelector(r.cursor)
@@ -200,6 +219,13 @@ func readerTranscript(s shown, f folds) []item {
 	}
 	rows := transcript(s, f)
 	foldLongReaderInputs(rows, s.Blocks, f)
+	var previous client.EntryID
+	for i := range rows {
+		row := &rows[i]
+		if !row.Hidden && row.Key.selectable() && row.Entry.ID != 0 && row.Entry.ID != previous {
+			row.StartEntry, previous = true, row.Entry.ID
+		}
+	}
 	for i := len(rows) - 1; len(cuts) != 0 && i >= 0; i-- {
 		row := &rows[i]
 		if row.Key.Kind != ReaderText {
@@ -519,6 +545,13 @@ func (r *ConversationReader) Activate(p ReaderPin) bool {
 		return false
 	}
 	row := r.visible.Peek()[i]
+	if row.Key.Kind == ReaderDeferred {
+		if !row.Entry.Loading {
+			r.selectRow(p.Stop)
+			r.action(ReaderLoadEntry, p)
+		}
+		return true
+	}
 	if row.Foldable {
 		return r.SetFold(p, !row.Open)
 	}

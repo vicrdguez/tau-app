@@ -132,7 +132,10 @@ func (s *startPage) selection(m *client.Model, picked startSelection) startLine 
 		return v
 	}
 	if len(m.Projects) == 0 {
-		v.block = startNoProjects
+		v.block = startLoading
+		if m.ProjectsCurrent() {
+			v.block = startNoProjects
+		}
 		return v
 	}
 	project := picked.Project

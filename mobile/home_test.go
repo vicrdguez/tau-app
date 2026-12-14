@@ -153,6 +153,55 @@ func TestPhoneHomeReadFailures(t *testing.T) {
 	})
 }
 
+func TestPhoneHomeActivityFreshness(t *testing.T) {
+	const (
+		staleProjects = "Showing last received projects."
+		staleConvs    = "Conversations aren't up to date."
+		emptyConvs    = "No conversations in this project yet."
+		projectList   = `{"result":{"items":[{"project":"alpha"},{"project":"forecasts"}]}}`
+	)
+	h := serveWorkPhone(t, true)
+	p := h.mount(t, 390, 780)
+	awaitPhone(t, p, func() bool {
+		return h.model.ProjectsCurrent() && h.model.ConversationsCurrent("alpha") && h.model.ConversationsCurrent("forecasts")
+	})
+	visible(t, p, "First chat")
+	phoneHistoryAbsent(t, p, staleProjects, staleConvs)
+	tap(t, p, "Switch project")
+	tap(t, p, "forecasts")
+	visible(t, p, emptyConvs)
+
+	// A new epoch invalidates the directory and both lists, but keeps the last
+	// complete data. Hold the real HTTP replies until both views are checked.
+	h.holdLists.Store(true)
+	h.activity <- `{"ops":[["r",{"epoch":"restarted","stamps":{"alpha":"1","forecasts":"1"}}]]}`
+	projects := workTake(t, p, h.projects, "projects")
+	first := workTake(t, p, h.convLists, "conversations")
+	second := workTake(t, p, h.convLists, "conversations")
+	if first.body == second.body {
+		t.Fatalf("expected one read for each project, got %s twice", first.body)
+	}
+	visible(t, p, staleProjects, staleConvs)
+	phoneHistoryAbsent(t, p, emptyConvs)
+	tap(t, p, "Switch project")
+	visible(t, p, staleProjects, "alpha", "forecasts")
+	tap(t, p, "alpha")
+	visible(t, p, "First chat", staleConvs)
+	target(t, p, "Conversation alpha #7")
+	tap(t, p, "New conversation")
+	tap(t, p, "Select start project")
+	visible(t, p, staleProjects, "forecasts")
+	tap(t, p, "Close")
+	tap(t, p, "Back")
+
+	projects.reply <- projectList
+	for _, read := range []workWire{first, second} {
+		read.reply <- `{"result":{"items":[]}}`
+	}
+	awaitPhone(t, p, func() bool { return p.HasExactText(emptyConvs) && !p.HasExactText(staleProjects) })
+	phoneHistoryAbsent(t, p, "First chat", staleConvs)
+}
+
 func TestPhoneFixedActionWhileScrolling(t *testing.T) {
 	p := mountPhone(t, demoOptions(t), 320, 640)
 	defer p.Close()

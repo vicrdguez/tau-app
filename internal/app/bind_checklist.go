@@ -168,17 +168,23 @@ func (f *projectChecklist) view(a *App) {
 	region := ui.Untrack(func() *regionState { return a.region(FloatRegion) })
 	active := func() bool { return region != nil && a.active() == region }
 	selected := f.part.Peek()
+	directory := a.Model.Select(directoryStatus)
 	ui.Column().Style(style.PaddingX(24), style.PaddingY(8), style.Gap(4)).Children(func() {
 		if f.mode == projectBind {
 			f.drawInput(a, bindName, "name", active)
 			f.drawInput(a, bindDirectory, "working directory", active)
 			a.text("extensions", "group", "state.stale")
+		} else {
+			ui.Text(directory.Get).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")))
 		}
 		ui.Show(func() bool { return len(f.rows.Get()) == 0 }, func() {
 			catalogue := a.Model.Select(func(m *client.Model) bool { return m.ExtensionsAt.Present })
 			ui.Text(func() string {
 				if !catalogue.Get() && f.mode != projectRemove {
 					return "Extensions not received."
+				}
+				if f.mode != projectBind && directory.Get() != "" {
+					return "No extensions in held data."
 				}
 				if f.mode == projectAdd {
 					return "No extensions to add."

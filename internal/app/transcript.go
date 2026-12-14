@@ -33,10 +33,11 @@ const (
 	readerWriting
 	readerFailure
 	readerStopped
+	ReaderDeferred
 )
 
 func (s ReaderStop) selectable() bool {
-	return s.Kind >= ReaderHead && s.Kind <= ReaderChrome
+	return s.Kind >= ReaderHead && s.Kind <= ReaderChrome || s.Kind == ReaderDeferred
 }
 
 type took struct {
@@ -66,18 +67,20 @@ const (
 	toolFailed
 	toolRunning
 	toolNoResult
+	toolUnknownResult
 )
 
 // item is flat: a rebuilt list can keep rows that have the same value.
 // A summary is part of its final drawn row, never a row or a stop itself.
 type item struct {
-	Key   ReaderStop
-	Entry client.Entry
-	Block client.Block
-	Gap   client.Gap
-	Head  client.EntryID
-	Took  took
-	Task  client.TaskID
+	Key    ReaderStop
+	Entry  client.Entry
+	Block  client.Block
+	Gap    client.Gap
+	Head   client.EntryID
+	Result client.EntryID // result shown at this tool call or on its own
+	Took   took
+	Task   client.TaskID
 
 	Source, Label, Output string
 	MarkdownGap           float32
@@ -90,32 +93,46 @@ type item struct {
 	InputLane, EndMessage bool
 	// For bulk fold operations, the closed group's children are still rows
 	// in the derivation; only the group header is visible.
-	Hidden bool
+	Hidden     bool
+	StartEntry bool // first visible stop at the entry's position, for scroll anchoring
 }
 
 func transcript(s shown, f folds) []item {
 	blocks := make(map[client.EntryID][]client.Block)
+	calls := make(map[client.CallID]bool)
 	for _, b := range s.Blocks {
 		blocks[b.Entry] = append(blocks[b.Entry], b)
+		if b.Kind == client.ToolCallBlock {
+			calls[b.Call] = true
+		}
 	}
 	results := make(map[client.CallID]client.Entry)
+	var missingThrough client.EntryID
+	if s.Gap.Pending {
+		missingThrough = s.Gap.Before
+	}
 	for _, e := range s.Entries {
-		if e.Kind == client.Result {
-			results[e.Call] = e
+		switch e.Kind {
+		case client.Result:
+			if calls[e.Call] {
+				results[e.Call] = e
+			}
+		case client.Deferred:
+			missingThrough = max(missingThrough, e.ID)
 		}
 	}
 	running := make(map[client.CallID]bool, len(s.Tools))
 	for _, t := range s.Tools {
 		running[t.Call] = true
 	}
-	tool := func(e client.Entry, b client.Block) item {
+	tool := func(e client.Entry, b client.Block, result client.Entry) item {
 		id := ReaderStop{Kind: ReaderTool, Call: b.Call}
-		result, hasResult := results[b.Call]
-		r := item{Key: id, Entry: e, Block: b, Foldable: true}
+		if b.Call == "" {
+			id.Entry = e.ID // a result may have no usable call ID
+		}
+		r := item{Key: id, Entry: e, Block: b, Foldable: true, Result: result.ID}
 		switch {
-		case running[b.Call], !hasResult && s.State == client.Running:
-			r.Outcome = toolRunning
-		case hasResult:
+		case result.ID != 0:
 			r.Outcome = toolOK
 			if result.IsError {
 				r.Outcome = toolFailed
@@ -127,6 +144,12 @@ func transcript(s shown, f folds) []item {
 				}
 			}
 			r.Output = strings.Join(lines, "\n")
+		case running[b.Call]:
+			r.Outcome = toolRunning
+		case missingThrough > e.ID:
+			r.Outcome = toolUnknownResult
+		case s.State == client.Running:
+			r.Outcome = toolRunning
 		default:
 			r.Outcome = toolNoResult
 		}
@@ -168,13 +191,20 @@ func transcript(s shown, f folds) []item {
 			appendGap()
 			gap = false
 		}
-		if e.Kind == client.Result {
-			continue
+		if e.Kind == client.Result && calls[e.Call] {
+			continue // rendered at the actual call
 		}
 		if e.Kind != client.Agent {
 			finish()
 		}
 		switch e.Kind {
+		case client.Deferred:
+			haveInput = false // this slot could itself be an input
+			rows = append(rows, item{Key: ReaderStop{Kind: ReaderDeferred, Entry: e.ID}, Entry: e, EndMessage: true})
+		case client.Result:
+			r := tool(e, client.Block{Call: e.Call, Name: e.Tool}, e)
+			r.EndMessage = true
+			rows = append(rows, r)
 		case client.Input, client.Record:
 			input := e.Kind == client.Input
 			if input {
@@ -229,7 +259,7 @@ func transcript(s shown, f folds) []item {
 				case client.TextBlock:
 					parts = appendMarkdownParts(parts, e, b)
 				case client.ToolCallBlock:
-					parts = append(parts, tool(e, b))
+					parts = append(parts, tool(e, b, results[b.Call]))
 				case client.ThinkingBlock:
 					id := ReaderStop{Kind: ReaderThinking, Entry: e.ID, Block: b.Index}
 					parts = append(parts, item{Key: id, Entry: e, Block: b, Source: b.Text, Foldable: true, Open: f[id]})

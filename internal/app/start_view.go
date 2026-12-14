@@ -149,6 +149,7 @@ func (s *startPage) resumeField(a *App, before FieldSnapshot) {
 var startFolder = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M14 4H8L6 2H2a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1Zm0 9H2V3h3.59l2 2H14Z"/></svg>`))
 
 func (s *startPage) drawLine(a *App) {
+	directory := s.Model.Select(directoryStatus)
 	ui.Row().Style(style.Align(style.Center), style.Gap(8), style.Wrap(true), style.MarginTop(12), style.PaddingX(4)).Children(func() {
 		ui.DynamicOn(s.line.Get, func(v startLine) {
 			switch v.block {
@@ -201,6 +202,9 @@ func (s *startPage) drawLine(a *App) {
 					a.text("· "+v.diagnostic, "ui.small", "state.blocked")
 				}
 			})
+		})
+		ui.Show(func() bool { return directory.Get() != "" }, func() {
+			ui.Text(directory.Get).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")))
 		})
 	})
 }

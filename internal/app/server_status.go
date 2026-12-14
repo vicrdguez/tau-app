@@ -239,6 +239,8 @@ func workspaceStreamName(s client.StreamStatus) (name, identity string) {
 	switch s.Kind {
 	case client.StreamInbox:
 		return "Inbox", ""
+	case client.StreamActivity:
+		return "Project activity", ""
 	case client.StreamTimeline:
 		return "Timeline", content.Plain(string(s.Project)) + " · "
 	default:

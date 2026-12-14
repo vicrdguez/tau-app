@@ -395,6 +395,17 @@ func (v *conversationView) readerAction(action ReaderAction) {
 	switch action.Kind {
 	case ReaderOlder:
 		v.slot.opts.Client.Older(v.ref)
+	case ReaderLoadEntry:
+		m := v.a.Model.Peek()
+		switch {
+		case m.Authorization.Code != "" || m.Link.State == client.Revoked:
+			v.a.Say("Not authorized to load this entry")
+		case m.Link.State == client.Offline:
+			v.a.Say("Reconnect to load this entry")
+		default:
+			// The pin names the viewed conversation, including for forked entries.
+			v.slot.opts.Client.LoadEntry(action.Pin.Ref, action.Pin.Stop.Entry)
+		}
 	case ReaderContinue:
 		if !v.readerActive() {
 			return

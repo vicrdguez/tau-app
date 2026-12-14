@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/conversations"
 )
 
 func (s *startPage) observeReceipts(app *App) {
@@ -162,5 +163,5 @@ func (s *startPage) settleAttachmentReceipts(rows []client.Pending) {
 }
 
 func startNoReply(project client.ProjectID) string {
-	return "? No reply · a conversation may have been created; it would show as empty conversation in " + string(project)
+	return "? No reply · a conversation may have been created; it would show as “" + conversations.EmptyLabel + "” in " + string(project)
 }

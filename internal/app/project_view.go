@@ -34,11 +34,12 @@ func (p *ProjectDetail) view(a *App, route Route) {
 	if a.Target(StageRegion) == defaultTarget(route) {
 		a.SetTarget(StageRegion, Target{Project: id, Place: RouteConversations})
 	}
-	type presence struct{ exists, received bool }
+	type presence struct{ exists, gone bool }
 	projectPresent := a.Model.Select(func(m *client.Model) presence {
 		_, ok := projectByID(*m, id)
-		return presence{ok, m.ProjectsAt.Present}
+		return presence{ok, !ok && m.ProjectsCurrent()}
 	})
+	directory := a.Model.Select(directoryStatus)
 	if c := p.opts.Client; c != nil {
 		ui.Watch(func() bool { return projectPresent.Get().exists }, func(exists, _ bool) {
 			if exists {
@@ -57,14 +58,17 @@ func (p *ProjectDetail) view(a *App, route Route) {
 		ui.Column().Style(style.Align(style.Center), style.PaddingX(20)).Children(func() {
 			ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(600), style.Shrink(0),
 				style.PaddingTop(28), style.PaddingBottom(32)).Children(func() {
-				a.text(content.Plain(string(id)), "title.page", "state.attn")
+				ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
+					a.text(content.Plain(string(id)), "title.page", "state.attn")
+					ui.Text(directory.Get).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")))
+				})
 				if p.draftErr != "" {
 					a.text(p.draftErr, "ui.small", "text.failed")
 				}
 				ui.DynamicOn(projectPresent.Get, func(found presence) {
 					if !found.exists {
 						message := projectNotReceived
-						if found.received {
+						if found.gone {
 							message = "gone from the server"
 						}
 						a.text(message, "ui", "fg.muted")
@@ -275,6 +279,9 @@ func countProjectWork(m client.Model, id client.ProjectID) projectCounts {
 		if failed != 0 {
 			c[0] += fmt.Sprintf(" · %d failed", failed)
 		}
+		if !m.ConversationsCurrent(id) {
+			c[0] += " · " + activityStale
+		}
 	}
 	if m.InboxAt.Present {
 		n := 0
@@ -287,6 +294,9 @@ func countProjectWork(m client.Model, id client.ProjectID) projectCounts {
 	}
 	if pr.FaultsAt.Present {
 		c[2] = fmt.Sprint(len(pr.Faults))
+		if !m.FaultsCurrent(id) {
+			c[2] += " · " + activityStale
+		}
 	}
 	return c
 }

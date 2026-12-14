@@ -333,7 +333,7 @@ func metricPickerOptions(p metricsPicker, keep Target) PickerOptions {
 			rows[i].Color = "kind.literal"
 		}
 	}
-	return PickerOptions{Title: p.Title, Meta: content.Plain(p.Meta), Noun: "choice", Keep: keep,
+	return PickerOptions{Title: p.Title, Meta: content.Plain(p.Meta), Noun: "choice", Keep: keep, resultStatus: func(string) string { return p.status },
 		Rows: func(query string) []PickerRow {
 			var matches []PickerRow
 			for _, r := range rows {

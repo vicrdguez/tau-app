@@ -127,19 +127,21 @@ const (
 	sidebarRunning
 	sidebarFailed
 	sidebarNeeds
+	sidebarStale
 )
 
 type itemFace struct {
 	text   string
 	muted  bool
 	gone   bool
+	stale  bool
 	mark   sidebarMark
 	task   client.TaskID
 	lookup bool
 }
 
 func workspaceFace(m *client.Model, r Route) itemFace {
-	if m.ProjectsAt.Present && !slices.ContainsFunc(m.Projects, func(p client.Project) bool { return p.ID == r.ProjectID() }) {
+	if m.ProjectsCurrent() && !slices.ContainsFunc(m.Projects, func(p client.Project) bool { return p.ID == r.ProjectID() }) {
 		return itemFace{gone: true, muted: true}
 	}
 	switch r.Kind {
@@ -148,7 +150,7 @@ func workspaceFace(m *client.Model, r Route) itemFace {
 	case RouteDecision:
 		return workspaceDecisionFace(m, r.Decision)
 	case RouteProject:
-		return itemFace{text: content.Plain(string(r.Project)), muted: !m.ProjectsAt.Present}
+		return itemFace{text: content.Plain(string(r.Project)), muted: !m.ProjectsAt.Present, stale: m.ProjectsAt.Present && !m.ProjectsCurrent()}
 	}
 	return itemFace{}
 }
@@ -193,6 +195,11 @@ func workspaceFullConvFace(m *client.Model, ref client.ConvRef) itemFace {
 	}
 	label := conversations.TitleOf(m, ref, facts)
 	face := itemFace{text: label.Text, muted: label.Muted, lookup: label.NeedsFirstInput}
+	if !facts.StreamLive && (state == client.Failed || state == client.Running) {
+		if p, ok := projectByID(*m, ref.Project); ok {
+			face.stale = p.ConversationsAt.Present && !m.ConversationsCurrent(ref.Project)
+		}
+	}
 	switch state {
 	case client.Failed:
 		face.mark = sidebarFailed
@@ -225,6 +232,7 @@ func workspaceDecisionFace(m *client.Model, ref client.DecisionRef) itemFace {
 			for _, f := range p.Faults {
 				if f.Decision == ref {
 					face.mark, face.task = sidebarFailed, f.Task
+					face.stale = p.FaultsAt.Present && !m.FaultsCurrent(ref.Project)
 					break
 				}
 			}
@@ -320,7 +328,7 @@ func (w *WorkspaceState) itemLabel(r Route, f itemFace) string {
 	if r.Kind == RouteProject {
 		return content.Plain(string(r.Project))
 	}
-	return "empty conversation"
+	return conversations.EmptyLabel
 }
 
 func sidebarKeyCount(r Run) int { return int(max(1, r.Count)) }

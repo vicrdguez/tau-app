@@ -43,7 +43,15 @@ type Client struct {
 // Dial and all Client methods are main-thread operations. Only the live
 // transport touches the network or reads secrets, on worker goroutines.
 func Dial(env Env) *Client {
-	return newSession(env, liveTransport(env))
+	c := newSession(env, liveTransport(env))
+	if env.Local.URL() != "" {
+		// This disposable cache cannot delay the authenticated open.
+		go func() {
+			labels := loadLabels(env.Local)
+			env.Post(func() { c.dispatch(cachedLabels{rows: labels}) })
+		}()
+	}
+	return c
 }
 
 func newSession(env Env, driver effectTransport) *Client {
@@ -72,6 +80,9 @@ func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 	var dropAttachmentReads bool
 	c.env.Commit(func(m *Model) {
 		reduce(m, at, &effects)
+		if m.Link.State == Offline || m.Authorization.Code != "" {
+			m.cancelEntryLoads(&effects, func(readTask) bool { return true })
+		}
 		c.projectWrites(m, at)
 		dropAttachmentReads = !m.session.ready || m.session.closed || m.Link.State == Revoked || m.Authorization.Code != ""
 		if !m.session.closed && m.Link.State != Revoked {
@@ -94,7 +105,11 @@ func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 			if c.env.Local.URL() != "" {
 				// Flush this disposable cache once at close, not in a read or frame hot path.
 				// No worker can race Forget by writing the document after Close returns.
-				b, _ := json.Marshal(labelCache{Labels: fx.labels})
+				labels := fx.labels
+				if fx.mergeCachedLabels {
+					labels = mergeLabels(labels, loadLabels(c.env.Local))
+				}
+				b, _ := json.Marshal(labelCache{Labels: labels})
 				_ = c.env.Local.Write(local.Labels, b)
 			}
 		}
@@ -138,7 +153,6 @@ func liveTransport(env Env) effectTransport {
 	// Only the main thread reads/writes this pointer. The handshake worker
 	// returns its new immutable wire client in a posted closure.
 	var wire *wireTransport
-	var labelsLoaded bool
 	return func(r request, emit func(event)) func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		post := func(e event) {
@@ -153,15 +167,14 @@ func liveTransport(env Env) effectTransport {
 		}
 		switch r.op {
 		case handshakeOp:
-			load := !labelsLoaded
 			go func() {
 				w, reply := dialWire(ctx, env.Local)
-				if load {
-					reply.labels = loadLabels(env.Local)
-				}
+				// Live hosts with both calls can try the new representation.
+				// This is not a claim of support; Demo keeps its recorded wire.
+				reply.compactEntries = reply.compactOpen
 				env.Post(func() {
 					if ctx.Err() == nil {
-						wire, labelsLoaded = w, true
+						wire = w
 						emit(reply)
 					}
 				})
@@ -169,16 +182,28 @@ func liveTransport(env Env) effectTransport {
 		case streamOp:
 			w := wire
 			go func() {
+				var snapshot streamFrame
 				end := w.stream(ctx, r.name(), r.encode(), func(u wireUpdate) error {
 					f, err := projectFrame(r, u)
-					if err == nil {
-						post(f)
+					if err != nil {
+						return err
 					}
-					return err
+					if r.snapshot {
+						snapshot = f
+						return errSnapshotComplete
+					}
+					post(f)
+					return nil
 				}, func() { post(streamHeartbeat{}) })
+				if end.err == errSnapshotComplete {
+					post(snapshot)
+					return
+				}
 				post(streamEnd{
 					reason: end.reason, refusal: replyRefusal(end.reply),
-					message: failureMessage(end.err, end.reply.err),
+					message:              failureMessage(end.err, end.reply.err),
+					compactRejected:      end.reply.rejectsField("/entryView"),
+					initialLimitRejected: end.reply.rejectsField("/initialEntryLimit"),
 				})
 			}()
 		case writeOp, answerCheckOp, getAttachmentOp:

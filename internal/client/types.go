@@ -53,6 +53,7 @@ const (
 	Result
 	Chrome
 	Record
+	Deferred // known position; the server did not send a body
 )
 
 type BlockKind uint8

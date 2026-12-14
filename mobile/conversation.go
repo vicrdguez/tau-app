@@ -53,11 +53,22 @@ func (a *app) conversation(ref client.ConvRef, saved conversationReader) {
 	transcript := a.model.SelectFunc(func(m *client.Model) transcriptSnapshot {
 		c := conv(m)
 		return transcriptSnapshot{
-			entries: c.Entries, blocks: c.Blocks, tail: c.Tail, tools: c.Tools, live: c.Live, gap: c.Gap, streamLive: c.StreamLive,
+			entries: c.Entries, blocks: c.Blocks, tail: c.Tail, tools: c.Tools, gap: c.Gap, streamLive: c.StreamLive,
+			run: c.Live.State, runDetail: cmp.Or(c.Live.Detail, c.Live.Reason),
 			empty: c.ReceivedAt.Present && c.OlderDone && len(c.Entries) == 0,
 		}
 	}, transcriptSnapshot.equal)
-	messages := ui.NewMemoFunc(func() []transcriptRow { return transcript.Get().rows(ref) }, slices.Equal)
+	messages := ui.NewMemoFunc(func() []transcriptRow { return transcript.Get().rows() }, slices.Equal)
+	canLoad := a.model.Select(func(m *client.Model) bool {
+		return m.Link.State != client.Revoked && m.Link.State != client.Offline && m.Authorization.Code == ""
+	})
+	loadEntry := func(id client.EntryID) {
+		if a.client != nil {
+			// The slot may have been inherited, but history is read through
+			// the conversation the user is currently viewing.
+			a.client.LoadEntry(ref, id)
+		}
+	}
 	requests := a.model.SelectFunc(func(m *client.Model) []transcriptRow { return conversationRequests(m.Inbox, ref) }, slices.Equal)
 	rows := ui.NewMemoFunc(func() []transcriptRow { return slices.Concat(messages.Get(), requests.Get()) }, slices.Equal)
 
@@ -108,7 +119,22 @@ func (a *app) conversation(ref client.ConvRef, saved conversationReader) {
 				summaryRow(row.title, row.title, "Needs you", "◇", "", func() { openRequest(row.key.request) })
 				return
 			}
-			row.view(expanded, func(opening bool) {
+			if row.body.size != 0 {
+				row.body.view(row.key.entry, canLoad.Get, loadEntry)
+				return
+			}
+			var liveText func() string
+			if row.key.kind == transcriptLiveText {
+				liveText = a.model.Select(func(m *client.Model) string {
+					for _, b := range conv(m).Tail {
+						if b.Index == row.key.block {
+							return transcriptBlockText(b)
+						}
+					}
+					return ""
+				}).Get
+			}
+			row.view(expanded, liveText, func(opening bool) {
 				list.HoldPlace()
 				if opening {
 					// Reveal the start of the activity, not the end of a

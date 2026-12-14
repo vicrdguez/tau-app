@@ -408,30 +408,44 @@ func (w *WorkspaceState) countTags(a *App) {
 				return c.Needs
 			}
 			return 0
-		}, func() bool { return a.workspaceCommand("next.decision", false) }, func() { a.workspaceCommand("next.decision", true) })
-		w.countTag(a, "×", "state.blocked", "failure", "failures", func() int {
-			if c := counts.Get(); c.FailedKnown {
-				return c.Failed
-			}
-			return 0
-		}, func() bool { return w.opts.ShowFailed != nil && a.top.Get() == nil }, func() { w.opts.ShowFailed(a) })
+		}, nil, func() bool { return a.workspaceCommand("next.decision", false) }, func() { a.workspaceCommand("next.decision", true) })
+		w.countTag(a, "×", "state.blocked", "failure", "failures", func() int { return counts.Get().Failed }, func() bool {
+			c := counts.Get()
+			return c.FailedReceived && !c.FailedKnown
+		}, func() bool { return counts.Get().Failed > 0 && w.opts.ShowFailed != nil && a.top.Get() == nil }, func() { w.opts.ShowFailed(a) })
 		w.countTag(a, "?", "state.unknown", "write without a reply", "writes without a reply", func() int { return counts.Get().Unknown },
-			func() bool { return a.workspaceCommand("recover.outbox", false) }, func() { a.workspaceCommand("recover.outbox", true) })
+			nil, func() bool { return a.workspaceCommand("recover.outbox", false) }, func() { a.workspaceCommand("recover.outbox", true) })
 	})
 }
 
-func (w *WorkspaceState) countTag(a *App, mark, token, singular, plural string, count func() int, enabled func() bool, click func()) {
-	ui.Show(func() bool { return count() > 0 }, func() {
+func (w *WorkspaceState) countTag(a *App, mark, token, singular, plural string, count func() int, stale, enabled func() bool, click func()) {
+	outdated := func() bool { return stale != nil && stale() }
+	ui.Show(func() bool { return count() > 0 || outdated() }, func() {
 		ui.Row().Role(ui.RoleButton).Label(func() string {
 			n := count()
+			if n == 0 {
+				return plural + " not yet current"
+			}
 			if n == 1 {
 				return "1 " + singular
 			}
 			return fmt.Sprintf("%d %s", n, plural)
+		}).Description(func() string {
+			if outdated() {
+				return "Count " + activityStale
+			}
+			return ""
 		}).Focusable().Disabled(func() bool { return !enabled() }).DimDisabled(false).OnClick(click).
 			Style(style.Height(16), style.MinWidth(30), style.Shrink(0), style.PaddingX(4), style.Radius(themeTokens.pillRadius), style.Background(a.paint(token)),
 				style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.Text(func() string { return fmt.Sprintf("%s %d", mark, count()) }).Style(Type("key").Style(), style.TextColor(a.paint("surface.read"))).AccessHidden(true)
+			ink := style.TextColor(a.paint("surface.read"))
+			ui.Text(func() string {
+				if n := count(); n > 0 {
+					return fmt.Sprintf("%s %d", mark, n)
+				}
+				return ""
+			}).Style(Type("key").Style(), ink).AccessHidden(true)
+			ui.Show(outdated, func() { ui.Text("◷").Style(Type("key").Style(), ink).AccessHidden(true) })
 		})
 	})
 }

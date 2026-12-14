@@ -40,6 +40,7 @@ type observedCall struct {
 	Conversation      client.ConversationID
 	After             jsonToken      `json:"after"`
 	InitialEntryLimit jsonToken      `json:"initialEntryLimit"`
+	EntryView         jsonToken      `json:"entryView"`
 	Min               client.EntryID `json:"minEntryId"`
 	Max               client.EntryID `json:"maxEntryId"`
 	Order             string
@@ -59,7 +60,7 @@ type observer struct {
 	probe        string
 	seen         chan struct{}
 	history      chan struct{}
-	gapRequested chan observedCall
+	heldHistory  chan observedCall
 	compactRef   client.ConvRef // when set, also hold this ref's descending history
 	compactFirst observedWindow
 }
@@ -71,9 +72,9 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 		t.Fatal(err)
 	}
 	o := &observer{
-		frames:       make(map[client.ConvRef]int),
-		history:      make(chan struct{}),
-		gapRequested: make(chan observedCall, 1),
+		frames:      make(map[client.ConvRef]int),
+		history:     make(chan struct{}),
+		heldHistory: make(chan observedCall, 1),
 	}
 	transport := &http.Transport{}
 	proxy := &httputil.ReverseProxy{
@@ -134,14 +135,12 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 		o.calls = append(o.calls, call)
 		holdRecent := o.compactRef.ID != 0 && call.Order == "descending" && o.compactRef == (client.ConvRef{Project: call.Project, ID: call.Conversation})
 		o.mu.Unlock()
-		holdGap := call.name == "history" && call.Order == "ascending" && call.Min != 0
-		if holdGap {
+		holdGap := call.Order == "ascending" && call.Min != 0
+		if call.name == "history" && (holdRecent || holdGap) {
 			select {
-			case o.gapRequested <- call:
+			case o.heldHistory <- call:
 			default:
 			}
-		}
-		if call.name == "history" && (holdRecent || holdGap) {
 			select {
 			case <-o.history:
 			case <-r.Context().Done():
@@ -161,17 +160,41 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 
 func (o *observer) allowHistory() { close(o.history) }
 
-func (o *observer) waitGapHistory(t *testing.T, ref client.ConvRef, gap client.Gap) {
+func (o *observer) waitHeldHistory(t *testing.T) observedCall {
 	t.Helper()
 	select {
-	case c := <-o.gapRequested:
-		if c.Project != ref.Project || c.Conversation != ref.ID || c.Min != gap.After+1 || c.Max != gap.Before {
-			t.Fatalf("ascending history = %+v, want %v with bounds [%d,%d]", c, ref, gap.After+1, gap.Before)
-		}
-		t.Logf("relay held ascending history for %v with minEntryId=%d maxEntryId=%d", ref, c.Min, c.Max)
+	case c := <-o.heldHistory:
+		return c
 	case <-time.After(10 * time.Second):
-		t.Fatalf("relay did not receive the ascending gap history request for %v", ref)
+		t.Fatal("relay did not receive the expected history request")
+		return observedCall{}
 	}
+}
+
+func (o *observer) waitGapHistory(t *testing.T, ref client.ConvRef, gap client.Gap) {
+	t.Helper()
+	c := o.waitHeldHistory(t)
+	if c.Project != ref.Project || c.Conversation != ref.ID || c.Order != "ascending" || c.Min != gap.After+1 || c.Max != gap.Before {
+		t.Fatalf("gap history = %+v, want ascending for %v with bounds [%d,%d]", c, ref, gap.After+1, gap.Before)
+	}
+	t.Logf("relay held ascending history for %v with minEntryId=%d maxEntryId=%d", ref, c.Min, c.Max)
+}
+
+const compactView jsonToken = `"compact"`
+
+// The first open must try compact on either host. Only the legacy host
+// refuses it and needs a live-only retry before it can deliver a frame.
+func assertColdOpen(t *testing.T, ref client.ConvRef, calls []observedCall) (view jsonToken, n int) {
+	t.Helper()
+	want := observedCall{name: "open", Project: ref.Project, Conversation: ref.ID, InitialEntryLimit: "6", EntryView: compactView}
+	if len(calls) == 0 || calls[0] != want {
+		t.Fatalf("first request for %v = %+v, want %+v", ref, calls, want)
+	}
+	legacy := observedCall{name: "open", Project: ref.Project, Conversation: ref.ID, InitialEntryLimit: "0"}
+	if len(calls) > 1 && calls[1] == legacy {
+		return "", 2
+	}
+	return compactView, 1
 }
 
 func (o *observer) assertReconnect(t *testing.T, ref client.ConvRef, after client.EntryID) {
@@ -183,38 +206,40 @@ func (o *observer) assertReopens(t *testing.T, ref client.ConvRef, after client.
 	t.Helper()
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var opens []observedCall
-	history := false
+	var opens, gaps []observedCall
 	for _, c := range o.calls {
 		if c.Project != ref.Project || c.Conversation != ref.ID {
 			continue
 		}
-		switch c.name {
-		case "open":
+		switch {
+		case c.name == "open":
 			opens = append(opens, c)
-		case "history":
-			history = history || c.Order == "ascending" && c.Min == after+1
+		case c.name == "history" && c.Order == "ascending" && c.Min == after+1:
+			gaps = append(gaps, c)
 		}
 	}
-	if !history {
-		t.Errorf("no ascending history for %v with minEntryId=%d", ref, after+1)
+	view, cold := assertColdOpen(t, ref, opens)
+	if after == 0 || len(opens) < cold+reopens || o.frames[ref] < 1+reopens {
+		t.Fatalf("real requests for %v: held entry=%d, opens=%+v, SSE data frames=%d; want a held entry, %d opens and at least %d frames",
+			ref, after, opens, o.frames[ref], cold+reopens, 1+reopens)
 	}
-	if after == 0 || len(opens) < 1+reopens || o.frames[ref] < 1+reopens {
-		t.Errorf("real requests for %v: held entry=%d, opens=%+v, SSE data frames=%d; want a held entry and at least %d opens and frames",
-			ref, after, opens, o.frames[ref], 1+reopens)
-		return
-	}
-	wantAfter := jsonToken(strconv.FormatUint(uint64(after), 10))
-	for i, c := range opens[:1+reopens] {
-		t.Logf("open %d for %v: after=%q initialEntryLimit=%q (empty means absent)", i+1, ref, c.After, c.InitialEntryLimit)
-		if i == 0 {
-			if c.After != "" || c.InitialEntryLimit != "0" {
-				t.Errorf("cold open: after=%q initialEntryLimit=%q, want absent after and numeric initialEntryLimit:0", c.After, c.InitialEntryLimit)
-			}
-		} else if c.After != wantAfter || c.InitialEntryLimit != "" {
-			t.Errorf("resume %d: after=%q initialEntryLimit=%q, want held contiguous after=%s and absent initialEntryLimit", i, c.After, c.InitialEntryLimit, wantAfter)
+	want := observedCall{name: "open", Project: ref.Project, Conversation: ref.ID,
+		After: jsonToken(strconv.FormatUint(uint64(after), 10)), EntryView: view}
+	for i, c := range opens[cold : cold+reopens] {
+		if c != want {
+			t.Errorf("resume %d = %+v, want %+v", i+1, c, want)
 		}
 	}
+	if len(gaps) < reopens {
+		t.Errorf("ascending history for %v with minEntryId=%d: got %d requests, want at least %d", ref, after+1, len(gaps), reopens)
+	}
+	for _, c := range gaps {
+		if c.EntryView != view || c.Max < c.Min || c.Limit != 100 {
+			t.Errorf("gap history = %+v, want entryView=%s, bounded range and limit=100", c, view)
+		}
+	}
+	t.Logf("%v: %d cold open attempt(s), %d resume(s) after held %s, %d bounded gap read(s), entryView=%s (blank means omitted)",
+		ref, cold, reopens, want.After, len(gaps), view)
 }
 
 func (o *observer) assertSummaryCalls(t *testing.T, project client.ProjectID) {

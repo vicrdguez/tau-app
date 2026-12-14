@@ -56,7 +56,9 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 			case "zM":
 				v.reader.FoldAll(false)
 			default:
-				v.reader.Activate(p)
+				if p.Stop.Kind != ReaderDeferred {
+					v.reader.Activate(p)
+				}
 			}
 		}),
 		"message.next": wrap(func(v *conversationView, r Run) {
@@ -255,11 +257,18 @@ func (v *conversationView) leaveVisual() {
 }
 
 func (v *conversationView) yankBlocks(r Run) {
-	if source, active := v.reader.VisualSource(r.Target.Stop); active {
-		if source != "" {
+	if source, active, incomplete := v.reader.VisualSource(r.Target.Stop); active {
+		if incomplete {
+			v.a.Say("Not copied: selection contains an entry that isn't loaded")
+		} else if source != "" {
 			v.a.ctx.WriteClipboard(source)
 		}
 		v.leaveVisual()
+		return
+	}
+	stop := r.Target.Stop
+	if stop.Kind == ReaderDeferred {
+		v.a.Say("Not copied: entry isn't loaded")
 		return
 	}
 	kind := ReaderBlockSource
@@ -275,8 +284,11 @@ func (v *conversationView) yankBlocks(r Run) {
 	case "yap":
 		kind = ReaderAroundParagraph
 	}
-	if source := v.reader.Source(r.Target.Stop, kind); source != "" {
+	if source, partial := v.reader.Source(stop, kind); source != "" {
 		v.a.ctx.WriteClipboard(source)
+		if partial {
+			v.a.Say("Copied loaded message text only · some entries aren't loaded")
+		}
 	}
 }
 
@@ -327,7 +339,11 @@ func (v *conversationView) builtin(r Run) bool {
 	case "<C-y>":
 		v.reader.ScrollLines(-count)
 	case "/", "?":
-		v.promptSearch("Search conversation", func(q string) {
+		title := "Search conversation"
+		if hasDeferredEntries(v.reader.convModel()) {
+			title = "Search loaded text"
+		}
+		v.promptSearch(title, func(q string) {
 			v.search, v.searchBack = q, key == "?"
 			v.jumpFind(q, v.searchBack, 1)
 		})
@@ -361,7 +377,11 @@ func (v *conversationView) promptSearch(title string, submit func(string)) {
 func (v *conversationView) jumpFind(query string, backward bool, count int) {
 	before := v.a.here()
 	if query != "" && !v.reader.Find(query, backward, count) {
-		v.a.Say("pattern not found: " + query)
+		if hasDeferredEntries(v.reader.convModel()) {
+			v.a.Say("pattern not found in loaded text: " + query)
+		} else {
+			v.a.Say("pattern not found: " + query)
+		}
 	}
 	v.a.left(before)
 }

@@ -122,10 +122,20 @@ func (m *metricsPage) width(ctx *ui.Context) float32 {
 	return ctx.Size().Get().Width
 }
 
+func (m *metricsPage) directoryHeading(title string, attrs ...style.Attr) {
+	status := m.Model.Select(directoryStatus)
+	ui.Row().Style(style.Align(style.Center), style.Gap(10)).Style(attrs...).Children(func() {
+		m.text(title, "title.page", "state.attn", style.MinWidth(0)).Role(ui.RoleHeading)
+		ui.Text(status.Get).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(func() style.Color {
+			return m.variant().Color("state.stale")
+		}), style.SingleLine(true))
+	})
+}
+
 func (m *metricsPage) board() {
 	ctx := ui.Current()
 	ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Padding(28, 28), style.Gap(12)).Children(func() {
-		m.text("Metrics", "title.page", "state.attn", style.PaddingX(12)).Role(ui.RoleHeading)
+		m.directoryHeading("Metrics", style.PaddingX(12))
 		m.storageCopy()
 		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.Align(style.Stretch), style.Gap(20)).Children(func() {
 			ui.ScrollView().Style(style.Grow(1), style.MinWidth(0)).Role(ui.RoleList).Label("Pinned charts").Children(func() {
@@ -312,7 +322,7 @@ func (m *metricsPage) chart(v *metricView) {
 
 func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metrics.Drawing]) {
 	c := v.chart
-	m.text(content.Plain(string(c.Metric)), "title.page", "state.attn", style.MinWidth(0)).Role(ui.RoleHeading)
+	m.directoryHeading(content.Plain(string(c.Metric)))
 	kind := ui.NewMemo(func() string { return shown.Get().Kind() })
 	ui.Dynamic(func() {
 		original := c

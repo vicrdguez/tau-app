@@ -30,6 +30,7 @@ func (a *app) startPicker(pick *ui.Signal[startPick], project client.ProjectID, 
 		}
 		return ids
 	}, slices.Equal)
+	projectStatus := a.model.Select(projectPickerStatus)
 	choices := a.model.SelectFunc(func(m *client.Model) []startChoice {
 		return startChoices(m, startProject(m, project))
 	}, slices.Equal)
@@ -45,6 +46,9 @@ func (a *app) startPicker(pick *ui.Signal[startPick], project client.ProjectID, 
 				n := len(choices.Get())
 				if kind == startPickProject {
 					n = len(ids.Get())
+					if projectStatus.Get() != "" {
+						n++
+					}
 				}
 				return style.Of(style.Left(in.Left), style.Right(in.Right), style.Bottom(in.Bottom),
 					style.Height(min(max(0, size.Get().Height-in.Top-in.Bottom), pickerChromeHeight+float32(max(1, min(n, 6)))*pickerRowHeight)))
@@ -56,6 +60,9 @@ func (a *app) startPicker(pick *ui.Signal[startPick], project client.ProjectID, 
 			})
 			ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Width(style.Fill)).Children(func() {
+					if kind == startPickProject {
+						ui.DynamicOn(projectStatus.Get, projectPickerNotice)
+					}
 					ui.Dynamic(func() {
 						if kind == startPickProject {
 							for i, id := range ids.Get() {
@@ -65,9 +72,6 @@ func (a *app) startPicker(pick *ui.Signal[startPick], project client.ProjectID, 
 										selectProject(id)
 									}
 								}, nil)
-							}
-							if len(ids.Get()) == 0 {
-								noticeText("No projects available.")
 							}
 							return
 						}

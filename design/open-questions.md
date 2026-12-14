@@ -8,8 +8,8 @@ Each is in force as written in `spec.md` and `client.md`. Each lists its alterna
 
 | # | Question | Default | Alternative |
 |---|---|---|---|
-| D1 | The core has no stream of conversation states. | The client polls `conversations` every 10 s per project while the window is focused (every page), and `faults` every 5 min. | Add a `conversations` watch to the host (a core change, through the admission rule). |
-| D2 | Conversations have no name or creation time. | Label each by its first input line; cache a found label for good; order by ID. A workflow's role conversations carry the workflow's instruction text as label. | Add an optional label (and a time) to the core. |
+| D1 | How does the client keep global status current? | Design #175435 uses `projectActivity` to refresh complete lists for changed projects. The original focused-window polling remains the older v1 fallback ([client status reads](client.md#5-project-status-and-background-reads)). | A host stream of individual conversation states. |
+| D2 | How does the client label an unnamed conversation? | Use a proven first input ([label lookup](client.md#51-labels)). Order by ID because the host does not supply creation time. | Use the ID alone. |
 | D4 | Faults can't be cleared. | Hide per device (`x`), and hide automatically after this device sends the answer again. | A stored "seen" list on the server (the next step `docs/core/host.md` names). |
 | D5 | Resending after an unknown outcome. | Inputs, `continue`, option and model changes, `bind`, `addExtensions`, and `removeExtensions` resend by themselves on one schedule (at the next connection, then on the stream backoff, at most 6 tries; never after 10 minutes or a restart). Answers never resend by themselves. | Resend answers automatically too, accepting that a resend after a fault restarts the work. |
 | D6 | May a burst such as `␣ad2y` at typing speed send an answer? (challenge TD-08) | No: `y` counts only after the readback has been on screen for 400 ms; an earlier `y` is discarded and echoes `read it first`. | Count `y` as soon as the readback is drawn, accepting a fifth of a second on screen. |
@@ -55,14 +55,13 @@ The owner settled these when he accepted the Metrics place (`spec.md` §5.10).
 
 ## 3. Open verification
 
-- **Does `stop` leave a `runFailure`?** If it does, `conversations` reports a stopped conversation `failed`; the client must read the reason and show it as stopped (`spec.md` §5.5). Test: stop a run against a real `tau`, read `conversations` and `pi.live`. Settle the word the reason uses (`aborted` or another).
+- **Stopped runs:** stop a run against a real `tau` and compare the classification from `conversations` and `pi.live` (`spec.md` §5.5).
 - The shape of a `then` task blocked by `missing_task` (`spec.md` §5.6 shows it as `blocked`); reopen a store with an extension removed and read `decision`.
 - Whether an inbox entry that changes ID arrives as one `s` op on the subject or as field ops; the client applies ops generically either way.
 - **Tool durations** (D12): whether pi's `pi.assistant` `timestamp` marks the start of the message or its end, which decides how much model time a running count holds, and how honest D12's alternative would be. The `pi.tool-result` shape itself is inferred (`fixture.json` `_about`).
 - Check the native float radius and upward shadow, the inline code pill's `radius.pill`, the drawn note leader, and the `␣` and `⏎` glyphs at 9 px. Check that `OPEN` scrolls and that the sidebar overlays the stage under 1000 px. While `create` is in flight, check that the composer is read-only and holding `⌘⏎` does not submit again.
 - Key timing for the readback's 400 ms arm and the discard of early keys; IME with `jk` and `M-⏎`; `M-p` and `M-w` on keyboard layouts where Option-p or Option-w types a letter the user needs.
 - Long transcripts: the virtual list, the 2,000-line cap. One `open` stream follows the shown conversation and one the peek: the cost of a reopen with `after` on each `]b` and `⏎` (one round trip).
-- The cost of polling `conversations` (every page, every 10 s, each conversation's `pi.live`) and `faults` on a large store.
 - Mapping Visual selections in rendered Markdown to exact source ranges.
 - Pointer behaviour beyond "a click never confirms".
 - **The size of a `metrics` reply per range,** which keeps charts to the last 7 days (§3.1).

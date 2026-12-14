@@ -171,7 +171,7 @@ func (p *ProjectDetail) chooseProject(a *App, r Run, purpose string, choose func
 		p.opts.Client.RefreshCatalogue()
 	}
 	a.Pick(PickerOptions{Title: "Project", Subtitle: purpose, Label: "Filter projects", Noun: "project",
-		Keep: a.Target(StageRegion), Rows: func(query string) []PickerRow {
+		Keep: a.Target(StageRegion), resultStatus: directoryPickerStatus(a.Model), Rows: func(query string) []PickerRow {
 			var rows []PickerRow
 			for _, pr := range projects.Get() {
 				row := PickerRow{ID: string(pr.id), Label: content.Plain(string(pr.id)), Detail: content.Plain(pr.extensions), Meta: content.Plain(pr.dir)}

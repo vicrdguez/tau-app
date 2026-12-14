@@ -43,6 +43,7 @@ type sinceBase struct {
 type PlaceCounts struct {
 	Needs, Failed, Running, Unknown       int
 	NeedsKnown, FailedKnown, RunningKnown bool
+	FailedReceived, RunningReceived       bool
 }
 
 func (p *ListPlaces) Counts(a *App) PlaceCounts {
@@ -50,7 +51,11 @@ func (p *ListPlaces) Counts(a *App) PlaceCounts {
 }
 
 func placeCounts(m *client.Model, h homeLocal) PlaceCounts {
-	c := PlaceCounts{NeedsKnown: m.InboxAt.Present, RunningKnown: placeReceived(m, RouteConversations, ""), FailedKnown: placeReceived(m, RouteConversations, "") && placeReceived(m, RouteFaults, "")}
+	conv, faults := placeData(m, RouteConversations, ""), placeData(m, RouteFaults, "")
+	c := PlaceCounts{
+		NeedsKnown: m.InboxAt.Present, RunningKnown: conv.current, FailedKnown: conv.current && faults.current,
+		RunningReceived: conv.received, FailedReceived: conv.received || faults.received,
+	}
 	if c.NeedsKnown {
 		for _, d := range m.Inbox {
 			if d.Status == "open" {
@@ -61,21 +66,17 @@ func placeCounts(m *client.Model, h homeLocal) PlaceCounts {
 	for _, r := range m.Conversations {
 		switch r.State {
 		case client.Running:
-			if c.RunningKnown {
-				c.Running++
-			}
+			c.Running++
 		case client.Failed:
-			if c.FailedKnown && !slices.Contains(h.Runs, r.Ref) {
+			if !slices.Contains(h.Runs, r.Ref) {
 				c.Failed++
 			}
 		}
 	}
-	if c.FailedKnown {
-		for _, p := range m.Projects {
-			for _, f := range p.Faults {
-				if !slices.Contains(h.Faults, hiddenTask{p.ID, f.Task}) {
-					c.Failed++
-				}
+	for _, p := range m.Projects {
+		for _, f := range p.Faults {
+			if !slices.Contains(h.Faults, hiddenTask{p.ID, f.Task}) {
+				c.Failed++
 			}
 		}
 	}
@@ -107,21 +108,22 @@ func openDecisions(m *client.Model) []client.Decision {
 }
 
 func homeRows(m *client.Model, h homeLocal, opts PlaceOptions, counts PlaceCounts) []placeRow {
-	if !counts.NeedsKnown {
-		return []placeRow{placeNote("inbox-wait", nothingReceived)}
-	}
 	var rows []placeRow
-	for _, d := range openDecisions(m) {
-		rows = append(rows, placeRow{key: rowKey{group: needsSection, target: Target{Decision: d.Ref}}, kind: placeNeed, title: placePlain(d.Title), detail: placePlain(string(d.Subject)), project: d.Ref.Project, conv: d.Conv, decision: d.Ref, at: d.RequestedAt})
+	if counts.NeedsKnown {
+		for _, d := range openDecisions(m) {
+			rows = append(rows, placeRow{key: rowKey{group: needsSection, target: Target{Decision: d.Ref}}, kind: placeNeed, title: placePlain(d.Title), detail: placePlain(string(d.Subject)), project: d.Ref.Project, conv: d.Conv, decision: d.Ref, at: d.RequestedAt})
+		}
+	} else {
+		rows = append(rows, placeNote("inbox-wait", nothingReceived))
 	}
-	if len(m.Projects) == 0 && m.ProjectsAt.Present {
+	if len(m.Projects) == 0 && m.ProjectsCurrent() {
 		return append(rows, placeNote("no-projects", noProjects))
 	}
-	if !counts.FailedKnown || !counts.RunningKnown {
+	if counts.NeedsKnown && !counts.FailedReceived && !counts.FailedKnown {
 		rows = append(rows, placeNote("poll-wait", nothingReceived))
 	}
-	showFailed := counts.FailedKnown && counts.Failed > 0
-	showRunning := counts.RunningKnown && counts.Running > 0
+	showFailed := counts.Failed > 0
+	showRunning := counts.Running > 0
 	var poll *conversations.Poll
 	var hidden map[client.ConvRef]bool
 	if showFailed || showRunning {
@@ -163,13 +165,14 @@ func homeRows(m *client.Model, h homeLocal, opts PlaceOptions, counts PlaceCount
 	}
 	if showRunning {
 		list := poll.List(conversations.ListOptions{
-			Mode: conversations.HomeRunning, Hidden: hidden, ConversationsReady: counts.RunningKnown, StartLabel: opts.StartLabel,
+			Mode: conversations.HomeRunning, Hidden: hidden, ConversationsReady: counts.RunningReceived, StartLabel: opts.StartLabel,
 		})
 		rows = append(rows, placeHead(runningSection, listCount(list, conversations.HomeRunning)))
 		rows = append(rows, changeRows(m, list, "", runningSection)...)
 	}
 	events := eventRows(m, "", activitySection)
-	if len(events) > 0 || placeReceived(m, RouteTimeline, "") {
+	eventsReady := placeData(m, RouteTimeline, "")
+	if len(events) > 0 || eventsReady.current {
 		rows = append(rows, placeHead(activitySection, "Activity"))
 		rows = append(rows, events[:min(len(events), 12)]...)
 		if n := len(events) - 12; n > 0 {
@@ -178,8 +181,12 @@ func homeRows(m *client.Model, h homeLocal, opts PlaceOptions, counts PlaceCount
 		if len(events) == 0 {
 			rows = append(rows, placeNote("no-events", noEvents))
 		}
-	} else if counts.FailedKnown {
-		rows = append(rows, placeNote("timeline-wait", nothingReceived))
+	} else if counts.FailedReceived {
+		message := nothingReceived
+		if eventsReady.received {
+			message = "Waiting for current events"
+		}
+		rows = append(rows, placeNote("timeline-wait", message))
 	}
 	return rows
 }
@@ -234,6 +241,9 @@ func (p *ListPlaces) Observe(a *App) {
 	clean := a.Model.SelectFunc(func(m *client.Model) []client.ConvRef {
 		var out []client.ConvRef
 		for _, ref := range p.home.Get().Runs {
+			if !m.ConversationsCurrent(ref.Project) {
+				continue
+			}
 			if i := slices.IndexFunc(m.Conversations, func(r client.ConvRow) bool { return r.Ref == ref }); i >= 0 {
 				switch m.Conversations[i].State {
 				case client.Idle, client.Running, client.Stopped:
@@ -287,13 +297,17 @@ func (p *ListPlaces) WindowFocused(a *App, focused bool) {
 
 func newer(at, base client.Stamp) bool { return at.Present && base.Present && at.Millis > base.Millis }
 
-type sinceFacts struct{ Decisions, Faults, Events int }
+type sinceFacts struct {
+	Decisions, Faults, Events int
+	Pending                   bool
+}
 
 func sinceOf(m *client.Model, base sinceVisit) sinceFacts {
 	var out sinceFacts
 	if !base.Base.Present {
 		return out
 	}
+	out.Pending = !m.InboxAt.Present || !placeData(m, RouteFaults, "").current || !placeData(m, RouteTimeline, "").current
 	for _, d := range m.Inbox {
 		if d.Status == "open" && newer(d.RequestedAt, base.Base) {
 			out.Decisions++

@@ -98,6 +98,14 @@ func keysToStrings(seq []keys.Key) []string {
 }
 
 func (v *conversationView) inspect(target Target) {
+	if row, ok := v.reader.rowAt(target.Stop); ok && row.Key.Kind == ReaderDeferred {
+		status, action := deferredEntryCopy(row.Entry)
+		if !row.Entry.Loading {
+			status += " · " + action
+		}
+		v.a.Say(status)
+		return
+	}
 	if title, source, ok := v.reader.Inspect(target.Stop); ok {
 		v.inspectText(title, source, target)
 	}

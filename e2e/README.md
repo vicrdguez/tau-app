@@ -8,8 +8,8 @@ TMPDIR=/tmp nix run .#e2e -- -v -count=1
 
 The launcher supplies the flake-pinned `TAU_BIN`, built `TAU_EXTENSIONS`, and `TAU_ASSETS`. For a direct run, set those variables to the same paths and use `go test -tags e2e ./e2e -count=1 -v`. A missing server, binary, extension needed by a journey, or usable native window is a failure, not a skip. Untagged tests and release builds do not start these processes.
 
-- `TestLiveClientReconnect` drives the actual `client.Pair`, `Dial`, `Send`, `Show` and `Reconnect`. A loopback relay keeps only the reader cut while a second device advances the restarted server. With ascending history held, the reader reconnects twice and must use the same contiguous entry ID both times, even after seeing newer entries. The relay never manufactures a Tau frame or receipt.
-- `TestLiveClientCompactWindow` checks that the cold open sends `initialEntryLimit: 0` with no `after`. The first frame is live without entries, and new replies arrive while descending history is held. `Older` continues at the original bound, and reopening resumes from the held ID without `initialEntryLimit`.
+- `TestLiveClientReconnect` drives the actual `client.Pair`, `Dial`, `Send`, `Show` and `Reconnect`. A loopback relay keeps only the reader cut while a second device advances the restarted server. With ascending history held, both reconnects must use the same contiguous `after` without `initialEntryLimit`, even after seeing newer entries. The client backfills the exact gap and retains the newest reply. Resume and gap reads keep `entryView: "compact"` on the pinned host and omit it on the legacy host. The relay never manufactures a Tau frame or receipt.
+- `TestLiveClientCompactWindow` checks for a cold `open` with `initialEntryLimit: 6`, `entryView: "compact"` and no `after`. On the pinned host, the first frame shows an inline answer and a deferred position without a history read. Explicit `Older` requests compact history at the first frame's `before` and keeps an oversized older entry deferred. The older v1 host refuses the compact open, so the reader retries with `initialEntryLimit: 0` and no `entryView`, loads six positions from the live-only frame's `before`, and follows the cursor at the same bound on `Older`. On both hosts a new reply arrives while history is blocked, and reopening resumes from the latest held entry without rereading history.
 - `TestLiveClientSummaries` declares Home model demand on a fresh reader without opening Stage or Peek. Its first complete poll reports the peer's aborted run as stopped and the running conversation's assigned model, with one observed list request and no metadata opens.
 - `TestNativeWorkflowReadback` uses the actual tagged app and mygo automation. A real W2 decision reaches Home and Decision; an unrelated inbox update leaves focus in the open readback. Enter sends nothing; fresh `y` sends one answer for the depicted basis and pick. A separate client's `Watch` verifies the recorded answer and device.
 - `TestNativeStartEditorFocus` checks committed text, a multibyte caret, physical `jk`, undo groups, Alt+p focus/caret restoration, and blur/shutdown with an open editor session. `TestNativeStartCreateOpensConversation` yanks and pastes through the native clipboard, then submits the stock prompt. Confirmed #9 shows the submitted text in Conversation; the Sidebar button named `New` opens a focused, empty Start. The plus is an icon, not part of the accessibility name. The real paired Composer journey also holds the host's create reply to check that Start stays pending and a second submit cannot issue a second create.
@@ -19,6 +19,19 @@ The launcher supplies the flake-pinned `TAU_BIN`, built `TAU_EXTENSIONS`, and `T
 - `TestNativeConversationFillsResumeGap` restarts the server, advances the real conversation on a separate device, then sees the gap marker, the missing reply and the retained newest reply through the native reader. `TestNativeConversationFollowStopAndOutbox` checks follow pause, `G`, server-observed abort and an offline send shown as unsent.
 - `TestNativeConversationRenameAndFold` checks the stream rename and tool folds. `TestNativeSidebarPeekDoesNotOpenStage` checks empty Start Peek and a read-only sidebar float; paired Projects checks the wide rail. `TestNativeTimelineAndFaultPeek` requires the real Faults page and its error preview. `TestNativeDemoDecisionAndSidebar` and `TestNativeProjectAndCommands` cover the since-line, earlier notes, sidebar authority, Bind controls, palette, which-key and Settings.
 - `TestNativeHomeGroups` and `TestNativeGroupedConversations` require populated fixture pages. `TestNativePairedConversationsPoll` requires both the live initial list and a later peer-created row without stealing focus. `TestNativePairedChartPoll` checks that the actual host has measurements and that the live app paints them. `TestNativeProjectMetricsChartGap` separately requires a populated stock plot with unknown and missing buckets. None of these assertions substitutes UI automation focus for platform window focus.
+
+## Focused live-client checks
+
+Run the same three journeys against the pinned compact host and the older v1 host without changing the lock:
+
+```sh
+TMPDIR=/tmp nix run .#e2e -- -run '^TestLiveClient' -v
+TMPDIR=/tmp nix run .#e2e --no-write-lock-file \
+  --override-input tau github:vicrdguez/tau/8071964fc7c06f2a4c9922c4b68c67c3e64be40c \
+  -- -run '^TestLiveClient' -v
+```
+
+The pinned run reports one cold-open attempt and six first-frame positions. The override reports two attempts and zero first-frame positions after fallback. Neither command opens a native window.
 
 ## Adding a journey in this package
 

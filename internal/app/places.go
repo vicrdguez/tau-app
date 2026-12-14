@@ -312,6 +312,8 @@ func (p *ListPlaces) filterPicker(a *App, kind RouteKind, keep Target) {
 		slices.Sort(ids)
 		return ids
 	}, slices.Equal).Peek()
+	m := a.Model.Peek()
+	status := directoryStatus(&m)
 	current := p.places[kind].Peek().Filter
 	label := "Filter projects"
 	var rows []PickerRow
@@ -332,7 +334,7 @@ func (p *ListPlaces) filterPicker(a *App, kind RouteKind, keep Target) {
 		}
 	}
 	a.Pick(PickerOptions{
-		Title: "Filter · " + placeName(kind), Label: label, Noun: "filter", Keep: keep,
+		Title: "Filter · " + placeName(kind), Label: label, Noun: "filter", Keep: keep, resultStatus: func(string) string { return status },
 		Rows: func(q string) []PickerRow {
 			return slices.DeleteFunc(slices.Clone(rows), func(r PickerRow) bool { return !r.Matches(q) })
 		},

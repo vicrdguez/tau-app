@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"tau/internal/client"
+	"tau/internal/content"
 )
 
 var verbs = [...]struct{ Working, Done string }{
@@ -64,6 +65,28 @@ func span(ms int64) string {
 		return fmt.Sprintf("%d d %d h", s/86400, s%86400/3600)
 	default:
 		return fmt.Sprintf("%d d", s/86400)
+	}
+}
+
+func deferredEntryCopy(e client.Entry) (status, action string) {
+	var size string
+	switch {
+	case e.StoredBytes >= 1<<30:
+		size = fmt.Sprintf("%.2f GiB", float64(e.StoredBytes)/(1<<30))
+	case e.StoredBytes >= 1<<20:
+		size = fmt.Sprintf("%.2f MiB", float64(e.StoredBytes)/(1<<20))
+	case e.StoredBytes >= 1<<10:
+		size = fmt.Sprintf("%.2f KiB", float64(e.StoredBytes)/(1<<10))
+	default:
+		size = fmt.Sprintf("%d B", e.StoredBytes)
+	}
+	switch {
+	case e.Loading:
+		return "Loading entry… · " + size, "Load (Enter)"
+	case e.LoadError != "":
+		return "Could not load entry · " + size + " · " + content.Plain(e.LoadError), "Retry (Enter)"
+	default:
+		return "Entry not loaded · " + size, "Load (Enter)"
 	}
 }
 

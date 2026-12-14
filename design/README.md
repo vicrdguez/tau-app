@@ -2,11 +2,11 @@
 
 The `tau` desktop client is built in Go with mygo and connects to one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom). Its default palette is [`tau-ink`](reference/ink-paper.md). All five palettes share the same desktop layout, including a thin divider between the sidebar and the reading pane.
 
-The core it talks to is tau, in the `render-core` branch of the tau repository: start with `docs/protocol.md` and `docs/host.md`, then `core/src/host`. Where this folder and the core disagree, the core wins.
+The app's compact conversation and project activity reads follow the [Tau protocol at `6041b45f`](https://github.com/vicrdguez/tau/blob/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7/docs/protocol.md). The host protocol takes precedence over these app docs.
 
-The design was made against `render-core` as of 2026-11-14 (`b6bc814`), and its `file:line` citations point there. Since then the core's files have moved and its docs are being reworded; its substance is unchanged. To follow a citation, map its old path:
+The original desktop design was written against `render-core` as of 2026-11-14 (`b6bc814`). Its older `file:line` citations point there. To find the corresponding files after the move:
 
-| Cited as | Now in `render-core` |
+| Cited as | Moved to |
 |---|---|
 | `docs/core/protocol.md`, `docs/core/host.md` | `docs/protocol.md`, `docs/host.md` |
 | other `docs/core/*.md` (design notes) | removed or folded into `docs/` |
@@ -23,7 +23,7 @@ The desktop entry point is in `cmd/tau/`. The UI, protocol client, and device-lo
 |---|---|
 | `spec.md` | the frame (sidebar, stage header, bottom bar, peek, details panel, floats), the start page and every screen with the calls and streams behind it, Metrics and its charts included, the float shell, the main flows as keystrokes, the copy rules. **Start here.** |
 | [`attachments.md`](attachments.md) | Proposal for file snapshots in chats and reviews, including storage, retention, and delivery checks. |
-| `client.md` | connection truth: call outcomes, the outbox and resends, starting a conversation (`create` then `input`), streams (gap rule, 45-second rule, backoff, `end` reasons), polling, the telemetry calls and how charts refresh, every refusal code in plain words, pairing, device-local state, and conformance checks against the fixture |
+| `client.md` | connection truth: call outcomes, the outbox and resends, starting a conversation (`create` then `input`), streams (compact windows, body loads, gaps, and reconnect), project status and event freshness, the telemetry calls and how charts refresh, every refusal code in plain words, pairing, device-local state, and conformance checks against the fixture |
 | `keymap.toml` | every key: one declarative table, lint-clean |
 | `tools/` | `keymap_answer_rule.py`, the package's own keymap rule (KL4g), and `keymap-mutants.toml`, the seeded faults each lint rule must catch |
 | `reference/grammar.md` | what the keymap means: modes, contexts and focus (the sidebar, the start page), verbs and objects, the leader, resolution, the float shell, the answer dialect, printed keys, the lint rules |

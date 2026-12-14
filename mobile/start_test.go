@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,12 +122,8 @@ func TestPhoneStartHandoffAndRecovery(t *testing.T) {
 				create.reply <- "cut"
 				// No reply means unknown, including after closing and reopening.
 				workAwaitText(t, p, "No reply to start")
-				tap(t, p, "Check project")
-				workAwaitText(t, p, "Waiting for a refreshed conversation list")
-				tap(t, p, "I checked · allow another start")
-				visible(t, p, "Check project") // the pre-create list is not evidence
 				h.created.Store(true)
-				p.Advance(11 * time.Second)
+				tap(t, p, "Check project")
 				workAwaitText(t, p, "Created chat")
 				awaitPhone(t, p, func() bool { return !p.HasText("Waiting for a refreshed conversation list") })
 				h.noWrite(t, p)
@@ -212,6 +209,89 @@ func TestPhoneStartHandoffAndRecovery(t *testing.T) {
 			h.noWrite(t, p)
 		})
 	}
+}
+
+func TestPhoneCheckProjectReadsAgainOnUnchangedActivity(t *testing.T) {
+	const (
+		waiting = "Waiting for a refreshed conversation list"
+		allow   = "I checked · allow another start"
+	)
+	h := serveWorkPhone(t, true)
+	// Control the receipt clock and the delivery of one already in-flight read.
+	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	var holdPost atomic.Bool
+	posted := make(chan func(), 1)
+	var post func(func())
+	dial := h.o.Dial
+	h.o.Dial = func(env client.Env) *client.Client {
+		post = env.Post
+		env.Post = func(fn func()) {
+			if holdPost.Swap(false) {
+				posted <- fn
+			} else {
+				post(fn)
+			}
+		}
+		env.Now = func() time.Time { return now }
+		return dial(env)
+	}
+	p := h.mount(t, 390, 780)
+	awaitPhone(t, p, func() bool {
+		return h.model.ConversationsCurrent("alpha") && h.model.FaultsCurrent("alpha") &&
+			h.model.ConversationsCurrent("forecasts") && h.model.FaultsCurrent("forecasts")
+	})
+	h.holdLists.Store(true)
+	tap(t, p, "New conversation")
+	workChoice(t, p, "Model: fast")
+	replaceField(t, p, "First message editor", "Do the work.")
+	tap(t, p, "Start conversation")
+	workTake(t, p, h.calls, "create").reply <- "cut"
+	workAwaitText(t, p, "No reply to start")
+
+	// No new activity frame. First deliver a prior read between the navigation
+	// and any timer for the new screen: FingerUp handles input, drains posts,
+	// then runs timers. This later receipt must not count for the check.
+	h.client.RefreshConversations("alpha")
+	prior := workTake(t, p, h.convLists, "conversations")
+	pt := answerCenter(target(t, p, "Check project"))
+	p.FingerDown(pt)
+	holdPost.Store(true)
+	prior.reply <- `{"result":{"items":[{"conversation":41,"name":"Prior list row"}]}}`
+	select {
+	case fn := <-posted:
+		now = now.Add(time.Millisecond)
+		post(fn)
+	case <-time.After(3 * time.Second):
+		t.Fatal("prior list reply was not posted")
+	}
+	p.FingerUp(pt)
+	first := workTake(t, p, h.convLists, "conversations")
+	first.check(t, "alpha", 0, nil)
+	visible(t, p, waiting, "Prior list row")
+	tap(t, p, allow)
+	visible(t, p, "Check project", waiting)
+
+	// The new complete read lands at the same time as the prior receipt.
+	// It too fails the strict later-receipt gate, even with different rows.
+	first.reply <- `{"result":{"items":[{"conversation":77}]}}`
+	awaitPhone(t, p, func() bool { return h.model.ConversationsCurrent("alpha") })
+	visible(t, p, waiting, "Conversation #77")
+	phoneHistoryAbsent(t, p, "Empty conversation")
+	tap(t, p, allow)
+	visible(t, p, "Check project", waiting)
+
+	tap(t, p, "Back")
+	tap(t, p, "Check project")
+	second := workTake(t, p, h.convLists, "conversations")
+	second.check(t, "alpha", 0, nil)
+	visible(t, p, waiting, "Conversation #77")
+	now = now.Add(time.Millisecond)
+	second.reply <- `{"result":{"items":[{"conversation":77,"name":"Created chat"}]}}`
+	awaitPhone(t, p, func() bool { return !p.HasText(waiting) })
+	tap(t, p, allow)
+	visible(t, p, "Start conversation")
+	phoneHistoryAbsent(t, p, "No reply to start")
+	h.noWrite(t, p)
 }
 
 func TestPhoneStartRecoveryRemovalFailures(t *testing.T) {
