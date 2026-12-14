@@ -19,10 +19,10 @@ func markdownDocument(src string) *parser.Document {
 // prose. Byte ranges always refer to the original document.
 func markdownBlocks(src string) []MarkdownBlock {
 	visible, _ := content.Clip(src)
-	return markdownBlocksIn(markdownDocument(visible))
+	return markdownBlocksIn(markdownDocument(visible), false)
 }
 
-func markdownBlocksIn(d *parser.Document) []MarkdownBlock {
+func markdownBlocksIn(d *parser.Document, figures bool) []MarkdownBlock {
 	visible := d.Source()
 	var out []MarkdownBlock
 	previous := parser.Root
@@ -31,10 +31,14 @@ func markdownBlocksIn(d *parser.Document) []MarkdownBlock {
 		if kind == parser.Paragraph && d.LineCount(p.Block) == 0 {
 			continue
 		}
-		out = append(out, MarkdownBlock{
+		b := MarkdownBlock{
 			Range: MarkdownRange(p.ByteSpan), Kind: kind, raw: visible[p.Start:p.End],
 			Text: readerBlockText(d, p.Block), gap: markdownGap(previous, kind, false),
-		})
+		}
+		if figures {
+			b.figure = publishedFigure(d, p.Block)
+		}
+		out = append(out, b)
 		previous = kind
 	}
 	return out

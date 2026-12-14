@@ -48,15 +48,21 @@ func (p *decisionPage) cursorTarget(r decisionReader) Target {
 }
 
 func (p *decisionPage) setCursor(r decisionReader) {
+	// Landing the reader gives it Enter again instead of leaving it with
+	// the image button that might have kept focus after inspection.
+	if b := p.basis; b != nil && b.lastImageFocus.Focused() {
+		p.a.region(StageRegion).host.Focus(ui.FocusOptions{PreventScroll: true})
+	}
 	p.reader.Set(r)
 	p.a.SetTarget(StageRegion, p.cursorTarget(r))
 }
 
 type decisionBasis struct {
 	*decisionPage
-	root  ui.Element
-	drawn *ui.Signal[client.Decision]
-	md    *MarkdownSurface
+	root           ui.Element
+	drawn          *ui.Signal[client.Decision]
+	md             *MarkdownSurface
+	lastImageFocus ui.Element
 	// A width or panel change keeps the cursor's baseline on screen.
 	heldY float32
 	hold  bool

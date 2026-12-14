@@ -42,10 +42,10 @@ type MarkdownBlock struct {
 	figure  MarkdownFigure
 }
 
-func basisMarkdownBlocks(src string) []MarkdownBlock {
+func basisMarkdownBlocks(src string, figures bool) []MarkdownBlock {
 	visible, omitted := content.Clip(src)
 	d := markdownDocument(visible)
-	blocks := markdownBlocksIn(d)
+	blocks := markdownBlocksIn(d, figures)
 	if omitted == 0 || len(blocks) == 0 {
 		return blocks
 	}
@@ -68,7 +68,9 @@ func basisMarkdownBlocks(src string) []MarkdownBlock {
 }
 
 func (s *MarkdownSurface) mountBasisBlocks(source func() string, options func(func() string, bool, bool) *markdown.Options) {
-	blocks := ui.NewMemoFunc(func() []MarkdownBlock { return basisMarkdownBlocks(source()) }, slices.Equal)
+	blocks := ui.NewMemoFunc(func() []MarkdownBlock {
+		return basisMarkdownBlocks(source(), s.opts.Figure != nil)
+	}, slices.Equal)
 	mounted := make(map[int]MarkdownBlock)
 	s.basis = func() []MarkdownBlock {
 		out := make([]MarkdownBlock, 0, len(mounted))
@@ -98,9 +100,8 @@ func (s *MarkdownSurface) mountBasisBlocks(source func() string, options func(fu
 		// give both selection ownership and the painted block's note anchor.
 		row := ui.Column().Style(style.MinWidth(0), style.MarginTop(b.gap))
 		row.Children(func() {
-			if f, ok := publishedFigure(b); ok && s.opts.Figure != nil {
-				b.figure = f
-				b.Element = ui.Column().Unselectable().Children(func() { s.opts.Figure(f) })
+			if b.figure.ID != "" {
+				b.Element = ui.Column().Unselectable().Style(style.MinWidth(0)).Children(func() { s.opts.Figure(b.figure) })
 			} else {
 				b.Element = markdown.View(markdownDisplay(b.raw, b.clipped), options(func() string { return b.raw }, true, b.clipped)).
 					Style(style.MinWidth(0))

@@ -32,7 +32,9 @@ func (p *decisionReader) passage(b *decisionBasis, block decisionPassage, number
 			})).Children(func() {
 			// Do not clip a selectable block. Use the shared display preparation
 			// for normal blocks; exceptionally long ones render as literal text.
-			if _, omitted := content.Clip(quote); omitted == 0 {
+			if block.inline.id != "" {
+				p.inlineFigure(block.inline, selecting)
+			} else if _, omitted := content.Clip(quote); omitted == 0 {
 				markdown.View(content.Prepare(quote), &markdown.Options{
 					Extensions: content.MarkdownExtensions, WrapCode: true, ShareSelection: true,
 					// No automatic image loader. OnLink replaces mygo's URL
@@ -59,6 +61,9 @@ func (p *decisionReader) passage(b *decisionBasis, block decisionPassage, number
 		})
 		p.savedNote(b, block.target, number, note)
 		for _, f := range block.figures {
+			if f.id == block.inline.id {
+				continue // the picture itself is the action
+			}
 			phoneButton("Inspect figure: "+f.label, func() { p.figure.Set(f) }).Style(
 				style.Width(style.Fill), style.Padding(4, 10), style.Justify(style.Start), style.Background(style.Palette.Surface),
 			).Children(func() {

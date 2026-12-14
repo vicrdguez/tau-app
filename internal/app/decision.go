@@ -377,7 +377,10 @@ func (p *decisionPage) view() {
 
 func (p *decisionPage) content() {
 	a := p.a
-	page := ui.Box()
+	marginHeight := ui.NewSignal[float32](0)
+	// Margin cards are positioned at passage anchors. Reserve their scroll
+	// extent even when a recorded screenshot reaches past the prose.
+	page := ui.Box().Style(style.MinHeight(marginHeight.Get))
 	page.Children(func() {
 		text := ui.Column().Style(style.Width(p.textWidth), style.Shrink(0))
 		text.Children(func() {
@@ -420,7 +423,7 @@ func (p *decisionPage) content() {
 			ui.Show(func() bool { return p.facts().row.HasText }, p.mountBasis)
 			p.renderChoices()
 		})
-		ui.Show(p.wide, func() { p.wideNotes() })
+		ui.Show(p.wide, func() { p.wideNotes(marginHeight) })
 		ui.DynamicOn(p.editing.Get, func(e *decisionNoteEditor) {
 			if e != nil {
 				p.mountNoteEditor(page, e)

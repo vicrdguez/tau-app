@@ -60,7 +60,8 @@ func (b *decisionBasis) dock(block MarkdownRange, blocks func() []MarkdownBlock)
 	})
 }
 
-func (p *decisionPage) wideNotes() {
+func (p *decisionPage) wideNotes(height *ui.Signal[float32]) {
+	ui.OnCleanup(func() { height.Set(0) })
 	a := p.a
 	tops := ui.NewSignalFunc(map[decisionNoteKey]float32{}, maps.Equal)
 	cards := make(map[decisionNoteKey]ui.Element)
@@ -90,13 +91,20 @@ func (p *decisionPage) wideNotes() {
 			}
 			places := b.md.PlacePassages(notes, floor, true)
 			next := make(map[decisionNoteKey]float32, len(places))
+			bottom := head.LayoutBounds().Y + head.LayoutBounds().H - marginY
 			for _, place := range places {
-				next[keys[place.Note]] = basisY - marginY + place.Top
+				top := basisY - marginY + place.Top
+				next[keys[place.Note]] = top
+				bottom = max(bottom, top+notes[place.Note].Height)
 			}
-			if !posted && !maps.Equal(tops.Peek(), next) {
+			if !posted && (height.Peek() != bottom || !maps.Equal(tops.Peek(), next)) {
 				posted = true
 				a.ctx.Post(func() {
+					if !margin.Valid() {
+						return
+					}
 					posted = false
+					height.Set(bottom)
 					tops.Set(next)
 					if e := p.editing.Peek(); e != nil && e.measure.Valid() {
 						e.measure.Repaint()

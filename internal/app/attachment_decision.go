@@ -104,13 +104,21 @@ func (p *decisionPage) figureRenderer() func(MarkdownFigure) {
 		return nil
 	}
 	project := p.ref.Project
-	return func(f MarkdownFigure) { u.figure(project, f) }
+	return func(f MarkdownFigure) { p.trackImageFocus(u.figure(project, f)) }
 }
 
 func (p *decisionPage) recordedImages(project client.ProjectID, refs []client.SnapshotRef) {
 	for _, ref := range refs {
-		p.opts.Attachments.remotePreview(project, ref, 110)
+		p.trackImageFocus(p.opts.Attachments.remotePreview(project, ref, ref.Name))
 	}
+}
+
+func (p *decisionPage) trackImageFocus(button ui.Element) {
+	button.OnFocus(func(focused bool) {
+		if focused && p.basis != nil {
+			p.basis.lastImageFocus = button
+		}
+	})
 }
 
 func (p *decisionPage) inspectFigure() bool {
