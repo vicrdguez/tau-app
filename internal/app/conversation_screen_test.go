@@ -175,6 +175,50 @@ func TestConversationRealSendAndFollowup(t *testing.T) {
 	}
 }
 
+func TestConversationPlacedSteerOnlyInTranscript(t *testing.T) {
+	m := mountConversationFixture(t, design.Fixture, client.DemoNormal, convFixtureRunning, 1000, 800)
+	// Stock Demo opens with this steer in the server queue and its receipt
+	// already in Outbox. Later open frames place it in the transcript.
+	const steer = "Also keep the `NOTES_CONFIG` environment variable working; it should win over both files."
+	shown := strings.ReplaceAll(steer, "`", "")
+	if copies := workspaceTextCount(m.Tester, shown); copies != 1 || !m.HasExactText("steer · queued") || m.HasExactText("steer · accepted · awaiting placement") {
+		t.Fatalf("queued steer should appear only once in the queue; prompt copies = %d", copies)
+	}
+	m.Advance(6 * time.Second)
+	if m.HasExactText("steer · queued") {
+		t.Error("steer is still shown as queued after placement")
+	}
+	assertPlacedInput(t, m.Tester, "steer", steer)
+	if !slices.ContainsFunc(m.store.Peek().Outbox, func(p client.Pending) bool {
+		in, ok := p.InputDraft()
+		return ok && in.Conv == convFixtureRunning && in.Text == steer && p.State == client.WriteDone
+	}) {
+		t.Error("the steer receipt did not survive placement in Outbox")
+	}
+}
+
+func assertPlacedInput(t *testing.T, tt *ui.Tester, mode, input string) {
+	t.Helper()
+	shown := strings.ReplaceAll(input, "`", "")
+	transcript, _ := tt.Find("Conversation transcript")
+	body, ok := tt.Find(shown)
+	if !ok || !transcript.Contains(body.Center()) {
+		t.Errorf("%s input not shown inside the transcript", mode)
+	}
+	composer, ok := tt.AccessByRole(ui.RoleTextField, "Composer")
+	if !ok || composer.Value != "" {
+		t.Errorf("%s did not leave an empty conversation composer", mode)
+	}
+
+	copies := workspaceTextCount(tt, shown)
+	awaiting := tt.HasExactText(mode + " · accepted · awaiting placement")
+	if copies != 1 || awaiting {
+		t.Errorf("placed %s: prompt copies = %d, awaiting placement = %t; want 1, false", mode, copies, awaiting)
+	} else {
+		t.Logf("placed %s: prompt copies = %d, awaiting placement = %t", mode, copies, awaiting)
+	}
+}
+
 func TestConversationRealMarkdownStreamingWake(t *testing.T) {
 	m := mountConversationFixture(t, design.Fixture, client.DemoStreaming, convFixtureTail, 1280, 800)
 	conversationTexts(t, m.Tester, "The log flows through the export tool.", "mermaid")
@@ -392,6 +436,9 @@ func TestConversationRetryKeepsExactInput(t *testing.T) {
 	m.Type(unrecorded)
 	m.Key(ui.Cmd, ui.KeyEnter)
 	m.Advance(25 * time.Millisecond)
+	if !m.HasText("steer · no reply") || !m.HasExactText(unrecorded) {
+		t.Error("unresolved steer did not keep its feedback above the composer")
+	}
 	var want client.Pending
 	for _, p := range m.store.Peek().Outbox {
 		if in, ok := p.InputDraft(); ok && p.Conv == convFixtureRunning && p.CanRetry && in.Text == unrecorded {
