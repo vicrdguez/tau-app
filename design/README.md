@@ -1,6 +1,6 @@
 # tau desktop
 
-The `tau` desktop client is built in Go with mygo and connects to one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom). Its default theme is [`tau-ink`](reference/ink-paper.md). A thin divider separates the sidebar from the reading pane.
+The `tau` desktop client is built in Go with mygo and connects to one tau server. It shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project, and how that work performs over time (Metrics). It knows no workflow: it is complete for the bare agent and shows any workflow through the core's own shapes. It is keyboard-first, with nvim and Doom Emacs habits (modes, a leader with which-key, the `:` line, pickers rising from the bottom). Its default palette is [`tau-ink`](reference/ink-paper.md). All five palettes share the same desktop layout, including a thin divider between the sidebar and the reading pane.
 
 The core it talks to is tau, in the `render-core` branch of the tau repository: start with `docs/protocol.md` and `docs/host.md`, then `core/src/host`. Where this folder and the core disagree, the core wins.
 
@@ -27,15 +27,15 @@ The desktop entry point is in `cmd/tau/`. The UI, protocol client, and device-lo
 | `keymap.toml` | every key: one declarative table, lint-clean |
 | `tools/` | `keymap_answer_rule.py`, the package's own keymap rule (KL4g), and `keymap-mutants.toml`, the seeded faults each lint rule must catch |
 | `reference/grammar.md` | what the keymap means: modes, contexts and focus (the sidebar, the start page), verbs and objects, the leader, resolution, the float shell, the answer dialect, printed keys, the lint rules |
-| [`reference/ink-paper.md`](reference/ink-paper.md) | the default dark theme `tau-ink` and its light companion `tau-paper` |
-| `reference/visual-language.md` | Ember type (`title.page`), colour, coral and its one-cursor rule, the container style, radii, tints and the note leader, small marks, chrome versus content, brand use, how charts draw |
-| `tokens.json` | shared colours, type, spacing and timing for the five themes |
-| `brand/` | the logo files the app uses (the single-colour and coral marks, the Dock icon), the macOS icon sizes, and where each goes |
+| [`reference/ink-paper.md`](reference/ink-paper.md) | the default dark palette `tau-ink`, its light companion `tau-paper`, and the reference that inspired the shared layout |
+| [`reference/visual-language.md`](reference/visual-language.md) | shared layout, typography, focus, containers, brand use and chart drawing, with Ember colour values |
+| `tokens.json` | palette colours and shared type, spacing and timing |
+| [`brand/`](brand/README.md) | the shared sidebar mark, palette wordmarks, and macOS app icons |
 | `fixture.json`, `fixture.py` | test data in the protocol's exact shapes: three projects, conversations in every state, open and answered decisions, two timelines, faults, options with a secret and models, the start page's `create` and `input`, refusals (the start page's `create` ones included), a `hostile` block of content that tries to pass as chrome, telemetry definitions and metric rows with a project that refuses them, device-local state (open items, places, Metrics pins, last project and workflow). `python3 -B fixture.py` regenerates it |
 | `failure-catalogue.md` | how this client could mislead its user, the defence, and the check for each |
 | `evidence.md` | what was measured, looked at, or only reasoned |
 | `open-questions.md` | the owner's defaults (accepted and open), copy still owed, what is unmeasured, requests to the core, what is left out of v1 |
-| `mockups/`, `wireframes/` | renders of the HTML prototype of the calm pass, made before the calm challenge's rulings, and of Metrics (`metrics-*.png`); the text wins over any image |
+| `mockups/`, `wireframes/` | historical HTML prototype renders of the calm pass and Metrics (`metrics-*.png`), not the current native layout reference |
 
 ## How to read it
 
@@ -54,4 +54,5 @@ The desktop entry point is in `cmd/tau/`. The UI, protocol client, and device-lo
 - **Prototyped, calm pass:** 47 states (49 renders) and 4 wireframes in `mockups/` and `wireframes/`, rendered after the challenge's rulings; every check family passes on every render, the checks read only what a render shows (mode, region, visible pixels), printed keys and hints resolve against `keymap.toml`, and 79 of 79 seeded faults are caught (`evidence.md` §1).
 - **Challenged, calm pass** 2026-11-15: 32 findings (2 block, 14 major, 16 minor), each ruled by the coordinator and settled in the text, plus one ruling from the prototype's checks (no `global` under a float). The keymap stays lint-clean (9 of 9 seeded faults caught) and the fixture regenerates byte-identically (`evidence.md` §2, §3, §6).
 - **Metrics** drafted 2026-11-23 and revised 2026-11-24 after a UI review, then accepted by the owner: a place with a board of pinned charts and a chart view (`spec.md` §5.10), the `telemetry` and `metrics` calls (`client.md` §4, §5.2), the failures FT1 to FT19 (`failure-catalogue.md`) and the owner's defaults D13 to D19 (`open-questions.md` §1.3). Its mockups are states 48 to 55 of the prototype, and every check family passes on them (`evidence.md` §7). The size of a `metrics` reply per range is unmeasured, so ranges stop at 7 days.
+- **Shared desktop layout (#128783).** All five palettes use the Ink layout. The Ink and Paper Home goldens at `d30bf9d` are the native layout baseline. The Ember renders from that revision and the calm-pass mockups show the earlier layout.
 - **Open:** D3, D11 and D12 (`open-questions.md` §1.2), a short list of owed copy, the requests to the core, and checks that still need native measurements or a real server.

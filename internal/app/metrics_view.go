@@ -65,7 +65,7 @@ func (m *metricsPage) Mount() {
 }
 
 func (m *metricsPage) text(s, role, token string, extra ...style.Attr) ui.Element {
-	return ui.Text(s).Style(textStyle(role, m.variant), style.Dynamic(func() style.Attr {
+	return ui.Text(s).Style(Type(role).Style(), style.Dynamic(func() style.Attr {
 		return style.TextColor(m.variant().Color(token))
 	}), style.Of(extra...))
 }
@@ -202,10 +202,15 @@ func (m *metricsPage) pinRow(c metricChart) {
 			}
 		})
 		ui.Effect(func() {
-			selected := chosen()
+			chosen()
 			m.stageKeys()
 			m.variant()
 			row.Repaint()
+		})
+		// Selection and focus can reveal a pin; a palette change only repaints it.
+		ui.Effect(func() {
+			selected := chosen()
+			m.stageKeys()
 			if selected {
 				outer.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			}

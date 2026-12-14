@@ -136,7 +136,9 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 	}
 	caption := func() ui.Element {
 		role := "ui"
-		if id == "readback.details" {
+		if sidebar != nil {
+			role = "sidebar.caption"
+		} else if id == "readback.details" {
 			role = "ui.small"
 		}
 		return ui.Text(func() string {
@@ -163,7 +165,7 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 				}
 				return a.Color("fg.muted")
 			}))
-			caption().Style(a.inkPaperStyle(style.FontSize(15)), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).AccessHidden(true)
+			caption().Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).AccessHidden(true)
 		}
 		ui.Show(func() bool { c := state.Get(); return c.key != "" && !c.off }, func() {
 			label := func() string { return state.Get().key }

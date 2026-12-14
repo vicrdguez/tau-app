@@ -63,9 +63,15 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 		size := s.Element.Size()
 		width = func() float32 { return size.Get().Width }
 	}
+	fenceTheme := ui.NewMemo(func() *ui.Theme { return markdownFencePalette(opts.Variant()) })
+	fence := func(paint func(*markdown.CodeBlockView)) func(*markdown.CodeBlockView) {
+		return func(b *markdown.CodeBlockView) {
+			ui.Themed(fenceTheme).Style(style.Background(style.Transparent), style.MinWidth(0)).Children(func() { paint(b) })
+		}
+	}
 	options := func(raw func() string, share, clipped bool) *markdown.Options {
 		muted := opts.Kind == MarkdownThinking || opts.Kind == MarkdownTranscript && opts.Done != nil
-		theme := tauMarkdownTheme(ui.Untrack(opts.Variant), opts.Kind, muted)
+		theme := tauMarkdownTheme(opts.Kind, muted)
 		// The pin has one line-height ratio per view. Committed heading
 		// rows and basis headings already have their own view.
 		if opts.Done == nil || share {
@@ -82,31 +88,27 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 			OnLink: func(dest string) { s.activatePreparedLink(raw(), dest) },
 			Reveal: &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}, WrapCode: true,
 			ShareSelection: share,
+			CodeBlock:      fence(func(b *markdown.CodeBlockView) { markdown.DefaultCodeBlock(b) }),
 			Code: map[string]func(*markdown.CodeBlockView){
-				"mermaid": diagram(opts.Variant, width, func(line int) string { return mermaidFallback(raw(), line, clipped) }),
+				"mermaid": fence(diagram(opts.Variant, width, func(line int) string { return mermaidFallback(raw(), line, clipped) })),
 			},
 		}
 	}
-	// mygo snapshots font metrics and syntax colours when it mounts Markdown.
-	// Rebuild only when the type family changes. Light/dark switches within
-	// a family update the existing text, stream and selection in place.
 	s.Element.Children(func() {
-		ui.DynamicOn(func() bool { return opts.Variant().inkPaper() }, func(_ bool) {
-			if opts.Kind == MarkdownBasis {
-				s.mountBasisBlocks(source, options)
+		if opts.Kind == MarkdownBasis {
+			s.mountBasisBlocks(source, options)
+		} else {
+			// Only the changed view observes streaming text. Reader metadata is
+			// evaluated on demand, not as part of each text update.
+			s.document = func() []MarkdownBlock { return markdownBlocks(source()) }
+			opt := options(source, false, opts.Clipped)
+			display := ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) })
+			if opts.Done != nil {
+				markdown.Stream(display.Get, opts.Done, opt).Style(style.MinWidth(0))
 			} else {
-				// Only the changed view observes streaming text. Reader metadata is
-				// evaluated on demand, not as part of each text update.
-				s.document = func() []MarkdownBlock { return markdownBlocks(source()) }
-				opt := options(source, false, opts.Clipped)
-				display := ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) })
-				if opts.Done != nil {
-					markdown.Stream(display.Get, opts.Done, opt).Style(style.MinWidth(0))
-				} else {
-					markdown.View(display.Get, opt).Style(style.MinWidth(0))
-				}
+				markdown.View(display.Get, opt).Style(style.MinWidth(0))
 			}
-		})
+		}
 		omitted := ui.NewMemo(func() int { _, n := content.Clip(source()); return n })
 		ui.Show(func() bool { return omitted.Get() != 0 }, func() {
 			ui.Text(func() string { return fmt.Sprintf("… %d more lines", omitted.Get()) }).
@@ -147,41 +149,55 @@ func markdownHeadingRole(level int, kind MarkdownKind) string {
 	return "fg.default"
 }
 
-// Palette colors remain reactive after mygo snapshots the Options theme.
+// mygo snapshots markdown.Theme, but resolves its Palette references at
+// paint time. The fixed Palette doesn't have room for both sets of
+// roles without displacing native UI colors. Each scope borrows slots
+// its Markdown renderer doesn't use, leaving selection, focus and
+// scrollbar colors intact. Avoid AccentHover/Pressed, which mygo
+// replaces when the window is inactive.
 func markdownPalette(v Variant) *ui.Theme {
 	t := v.UITheme()
 	t.SurfaceHover = v.Color("surface.code")
 	t.SurfacePressed = v.Color("content.h1")
+	// The scope has a transparent background. Keep the original inverse
+	// text for native tooltips before borrowing Background for link ink.
+	t.InverseText = t.Background
+	t.Background = v.Color("kind.link")
+	t.AccentText = v.Color("content.strong")
 	t.Success = v.Color("content.h2")
-	t.AccentHover = v.Color("kind.link")
-	t.AccentPressed = v.Color("content.strong")
+	t.Danger = v.Color("fg.alt")
+	return t
+}
+
+func markdownFencePalette(v Variant) *ui.Theme {
+	t := v.UITheme()
+	t.SurfaceHover = v.Color("surface.code")
+	t.SurfacePressed = v.Color("syntax.keyword")
+	t.Surface = v.Color("syntax.type")   // also syntax.function in all five palettes
+	t.Success = v.Color("syntax.string") // also syntax.diff.plus
 	t.Warning = v.Color("syntax.constant")
+	t.AccentText = v.Color("syntax.punct") // also syntax.variable
 	t.Danger = v.Color("syntax.diff.minus")
 	return t
 }
 
-func tauMarkdownTheme(v Variant, kind MarkdownKind, muted bool) *markdown.Theme {
-	light, dark := EmberLight, Ember
-	if v.inkPaper() {
-		light, dark = Paper, Ink
-	}
-	pair := func(role string) style.Color { return style.LightDark(light.Color(role), dark.Color(role)) }
-	alt := pair("fg.alt")
+func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 	p := style.Palette
+	alt := p.Danger
 	body, mono := markdownBody(kind), Type("mono")
 	rule := p.BorderStrong
 	th := &markdown.Theme{
-		Font: v.font(), FontSize: body.Size, LineHeight: body.Line / body.Size,
+		Font: body.Family, FontSize: body.Size, LineHeight: body.Line / body.Size,
 		CodeFont: mono.Family, CodeSize: mono.Size / body.Size, CodeLineHeight: mono.Line / mono.Size,
-		Text: p.Text, Muted: p.TextMuted, Link: p.AccentHover,
-		Strong: p.AccentPressed, StrongWeight: style.Bold,
-		Code: pair("kind.code"), CodeBackground: p.SurfaceHover,
+		Text: p.Text, Muted: p.TextMuted, Link: p.Background,
+		Strong: p.AccentText, StrongWeight: style.Bold,
+		Code: p.Warning, CodeBackground: p.SurfaceHover,
 		InlineCodeSize: Type("prose.code").Size / body.Size,
 		BlockSpacing:   12 / body.Size, ListIndent: 24 / body.Size,
 		QuoteText: alt, QuoteBar: rule, Rule: rule,
 		Alerts:              [5]style.Color{rule, rule, rule, rule, rule},
 		CodeBlockBackground: p.SurfaceHover, CodeBlockBorder: p.Border,
-		CodeColors:  markdownNativeCodeColors(pair),
+		CodeColors:  markdownNativeCodeColors(),
 		TableBorder: p.Border, TableHeader: p.Surface,
 		TableCellPadding: [2]float32{12 / body.Size, 6 / body.Size},
 		Checkbox:         alt,
@@ -211,19 +227,30 @@ func tauMarkdownTheme(v Variant, kind MarkdownKind, muted bool) *markdown.Theme 
 	return th
 }
 
-func markdownNativeCodeColors(pair func(string) style.Color) *markdown.CodeColors {
+func markdownNativeCodeColors() *markdown.CodeColors {
+	// These references resolve in markdownFencePalette, including when
+	// Mermaid uses mygo's default code block for an open or failed drawing.
+	p := style.Palette
 	return markdownCodeColors(func(role string) style.Color {
 		switch role {
 		case "fg.default":
-			return style.Palette.Text
+			return p.Text
 		case "syntax.comment":
-			return style.Palette.TextMuted
+			return p.TextMuted
+		case "syntax.keyword":
+			return p.SurfacePressed
+		case "syntax.string", "syntax.diff.plus":
+			return p.Success
 		case "syntax.constant":
-			return style.Palette.Warning
+			return p.Warning
+		case "syntax.type", "syntax.function":
+			return p.Surface
+		case "syntax.punct", "syntax.variable":
+			return p.AccentText
 		case "syntax.diff.minus":
-			return style.Palette.Danger
+			return p.Danger
 		default:
-			return pair(role)
+			panic("unmapped native Markdown color: " + role)
 		}
 	})
 }

@@ -214,7 +214,7 @@ func freezePlaceRows(old, fresh []placeRow, section placeSection) []placeRow {
 
 func (v *placeView) header(a *App, snapshot func() placeSnapshot) {
 	ui.Row().Style(style.Height(30), style.Align(style.Center), style.Gap(10), style.PaddingX(12)).Children(func() {
-		ui.Text(func() string { return snapshot().title }).Role(ui.RoleHeading).Style(textStyle("title.page", a.theme.Get), style.TextColor(a.paint("state.attn")), style.SingleLine(true))
+		ui.Text(func() string { return snapshot().title }).Role(ui.RoleHeading).Style(Type("title.page").Style(), style.TextColor(a.paint("state.attn")), style.SingleLine(true))
 		ui.Show(func() bool { return v.kind == RouteHome && snapshot().counts.NeedsKnown && snapshot().counts.Needs > 0 }, func() {
 			ui.Text(func() string { return fmt.Sprint(snapshot().counts.Needs) }).Style(
 				Type("mono.small").Style(), style.TextColor(a.paint("state.attn")), style.Shrink(0))

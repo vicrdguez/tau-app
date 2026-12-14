@@ -49,7 +49,7 @@ func (s *startPage) view(a *App, _ Route) {
 			// mygo includes the 1 DIP border in layout. Insets here give the
 			// reference's 19/11 DIP vertical and 15 DIP right insets.
 			ui.Column().Style(style.MinHeight(112), style.Padding(18, 14, 10, 7), style.Gap(6),
-				style.Background(a.paint("surface.raised")), style.Radius(a.surfaceRadius), style.BorderWidth(1),
+				style.Background(a.paint("surface.raised")), style.Radius(themeTokens.surfaceRadius), style.BorderWidth(1),
 				style.BorderColor(func() style.Color {
 					if !frozen() && a.Focus() == StageRegion && owner.scope.Get().mode == keys.Insert {
 						return a.Color("state.attn")

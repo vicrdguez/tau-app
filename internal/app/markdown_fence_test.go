@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"image"
 	"os"
 	"strings"
 	"testing"
@@ -50,11 +52,11 @@ func TestMarkdownOrdinaryFenceFrameAndWrapping(t *testing.T) {
 			label.Center().Y < copy.Y || label.Center().Y >= copy.Y+copy.H || body.H != 60 {
 			t.Errorf("unexpected native fence geometry: frame=%+v label=%+v Copy=%+v body=%+v", frame, label, copy, body)
 		}
-		for _, v := range []Variant{Ember, EmberSoft, EmberLight} {
+		for _, v := range markdownPaletteSwitches {
 			variant.Set(v)
 			tt.Frame()
 			img := tt.Image()
-			for _, ink := range []string{"border.hairline", "surface.code", "fg.default", "fg.muted", "syntax.keyword", "syntax.string", "syntax.constant", "syntax.type", "syntax.punct"} {
+			for _, ink := range []string{"border.hairline", "surface.code", "fg.default", "syntax.comment", "syntax.keyword", "syntax.string", "syntax.constant", "syntax.type", "syntax.punct"} {
 				if markdownInk(img, markdownPixelRect(frame), v, ink) == 0 {
 					t.Errorf("%s fence painted no %s pixels", v, ink)
 				}
@@ -98,6 +100,94 @@ func TestMarkdownOrdinaryFenceFrameAndWrapping(t *testing.T) {
 		clickFenceCopy(t, tt, words+"\n"+token+"\n")
 		t.Logf("column=%v, spaced+wide=%v, short+wide=%v, both short=%v; Copy includes all %d token characters", long.W, long.H, spaceless.H, short.H, len(token))
 	})
+}
+
+func TestMarkdownInlineAndDiffPaletteSwitchMatchesColdMount(t *testing.T) {
+	if os.Getenv("TAU_ASSETS") != "" {
+		if err := RegisterFonts(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const diff = "+added lines\n-deleted lines"
+	const src = "## Heading\n\n**Strong emphasis**\n\n[Read the link](https://example.test)\n\n" +
+		"`Inline code`\n\n> A quotation\n\n```diff\n" + diff + "\n```\n\n"
+	wide := strings.Repeat("wide header ", 8)
+	table := "| " + wide + " | " + wide + " |\n| --- | --- |\n| first column | second column |"
+	scrollTable := func(tt *ui.Tester) {
+		b := convBounds(t, tt, "first column")
+		tt.Scroll(b.Center(), 120, 0)
+	}
+	mount := func(variant func() Variant) *ui.Tester {
+		tt := ui.NewTester(func() {
+			// Deliberately leave the window theme alone. Markdown's tokens are scoped.
+			ui.Column().Style(style.Padding(8)).Children(func() {
+				MountMarkdown(func() string { return src + table }, MarkdownOptions{Variant: variant})
+			})
+		}, 460, 530)
+		tt.SetLocale("en-US")
+		return tt
+	}
+	variant := ui.NewSignal(Ember)
+	tt := mount(variant.Get)
+	defer tt.Close()
+	beforeScroll := convBounds(t, tt, "first column")
+	scrollTable(tt)
+	scrolled := convBounds(t, tt, "first column")
+	if scrolled.X >= beforeScroll.X {
+		t.Fatalf("table did not scroll sideways: before %+v, after %+v", beforeScroll, scrolled)
+	}
+	if err := tt.Focus("Copy code"); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range markdownPaletteSwitches {
+		before := tt.Stats()
+		variant.Set(v)
+		tt.Frame()
+		assertMarkdownPaintOnly(t, tt, before, v)
+		if !tt.Focused("Copy code") {
+			t.Errorf("%s: Copy lost focus", v)
+		}
+		img := tt.Image()
+		cold := mount(func() Variant { return v })
+		if err := cold.Focus("Copy code"); err != nil {
+			cold.Close()
+			t.Fatal(err)
+		}
+		// Exclude the table's transient scrollbar from the pixel comparison;
+		// its position and paint token are checked separately below.
+		end := img.Stride * markdownPixelRect(convBounds(t, tt, "Code, diff")).Max.Y
+		if !bytes.Equal(img.Pix[:end], cold.Image().Pix[:end]) {
+			t.Errorf("%s: mounted repaint differs from a cold mount", v)
+		}
+		cold.Close()
+		for _, c := range []struct{ text, token string }{
+			{"Heading", "content.h2"}, {"Strong emphasis", "content.strong"},
+			{"Read the link", "kind.link"}, {"Inline code", "kind.code"},
+			{"Inline code", "surface.code"}, {"A quotation", "fg.alt"},
+		} {
+			box := markdownPixelRect(convBounds(t, tt, c.text))
+			if markdownInk(img, box, v, c.token) == 0 {
+				t.Errorf("%s: %q missing %s pixels", v, c.text, c.token)
+			}
+		}
+		box := markdownPixelRect(convBounds(t, tt, diff))
+		mid := box.Min.Y + box.Dy()/2
+		if markdownInk(img, image.Rect(box.Min.X, box.Min.Y, box.Max.X, mid), v, "syntax.diff.plus") == 0 ||
+			markdownInk(img, image.Rect(box.Min.X, mid, box.Max.X, box.Max.Y), v, "syntax.diff.minus") == 0 {
+			t.Errorf("%s: missing added or deleted ink on its diff line", v)
+		}
+		if got := convBounds(t, tt, "first column"); got != scrolled {
+			t.Errorf("%s: scrolled table cell moved from %+v to %+v", v, scrolled, got)
+		}
+		if markdownInk(img, image.Rect(8, int(scrolled.Y), 452, 530), v, "rule.note_leader") == 0 {
+			t.Errorf("%s: horizontal table scrollbar missing its token", v)
+		}
+		copyBox := markdownPixelRect(convBounds(t, tt, "Copy code")).Inset(-3)
+		if markdownInk(img, copyBox, v, "rule.focus") == 0 || markdownInk(img, copyBox, v, "fg.muted") == 0 {
+			t.Errorf("%s: Copy button missing focus ring or label ink", v)
+		}
+	}
+	clickFenceCopy(t, tt, diff+"\n")
 }
 
 func TestConversationFenceCopyLeavesBlockKeysUsable(t *testing.T) {

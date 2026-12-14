@@ -10,7 +10,7 @@ The native desktop client of a tau server: what it shows, how it flows, and what
 
 1. **One window onto one server.** What needs you (open decisions), what broke (failed runs, faulted tasks), what runs (conversations), and what happened (events), across every project. Everything else is a detail of one of these.
 2. **It knows no workflow.** It is complete for the bare agent, and it shows any workflow through the core's own shapes: decisions, events, conversations, faults, options.
-3. **Quiet means nothing asks.** A calm screen has colour, a coral page title and the brand, but no coral fill and no `◆` tag.
+3. **Quiet means nothing asks.** A calm screen keeps its title and brand, but has no solid attention fill or `◆` tag.
 4. **Answering is a separate dialect.** Only `␣ad` (answer) and `␣ar` (send the answer again) send an answer. Both run in that decision's view only, both read back what they send, and only `y` sends. An answer whose reply was lost is sent again only with `␣ar`, never from the outbox (owner defaults D5, D7).
 5. **Say what is true, including "unknown".** Every call ends as done, refused or unknown, and the screen says which (`client.md`). Before the server has said anything, the screen says that, not "nothing" (§4.8).
 6. **Chrome and content never mix.** Agent and extension text render only in content lanes, or as one plain line in a row or a page title. Content can't produce an icon, a fill, a chip, a container, a chrome face or a coral mark.
@@ -95,12 +95,14 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 
 ## 4. The frame
 
+All five palettes use the same [desktop layout and type scale](reference/visual-language.md). `theme` changes colours only. Controls, hit areas, line breaks, scroll positions, focus, selections, folds, and drafts stay put. There is no separate layout setting. Colour names below describe the Ember palette's roles.
+
 Window 1512 × 982 logical px (a 14″ MacBook Pro, maximised), with the sidebar shown at its default 248 px. The smallest window is 800 × 600.
 
 | Region | Box (x, y, w, h) | Surface | Holds |
 |---|---|---|---|
-| Sidebar | 0, 0, 248, 956 | `surface.side` | the window controls; brand and server; `+ New`, `Find`; the places; `OPEN`, the open items by project; `Server` (§4.1) |
-| Stage header | 248, 0, 1264, 44; a 1 px `border.hairline` at its foot | `surface.read` | left: the sidebar toggle and the breadcrumb; right: the view's action segments (§4.2) |
+| Sidebar | 0, 0, 248, 956 | `surface.side` | the window controls; brand and server; `+ New`, `Find`; the places; `Open`, the open items by project; `Server` (§4.1) |
+| Stage header | 248, 0, 1264, 44; a 1 px `border.hairline` at its foot | `surface.read` | left: the sidebar toggle, appearance switch and breadcrumb; right: the view's action segments (§4.2) |
 | Stage | 248, 44, 1264, 912 | `surface.read` | one page |
 | Notice band (when a state needs one) | top of the stage, its width, 38 px for one line, 56 px when its sentence takes two; pushes the page down | `surface.side` | offline, refused, revoked, superseded, a stream that keeps failing |
 | Peek (Home and the places, stage ≥ 1000 px) | 1072, 44, 440, 912; a hairline at its left and no line inside | `surface.read` | the cursor row, live (§5.4) |
@@ -114,16 +116,16 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 
 ### 4.1 The sidebar
 
-248 px wide by default, full height above the bottom bar, square. Top to bottom:
+248 px wide by default, full height above the bottom bar, square, with a 1 px `border.hairline` at its right edge. Sidebar groups are inset 14 px. Top to bottom:
 
 1. **The window controls** at x 16, y 16.
-2. **Brand and server,** from y 44: the avatar (`brand/tau-icon-small-coral.svg`, 24 px) and beside it two lines, `tau` (`sidebar.brand`) and the **server line** (`sidebar.server`, 11.5/16). A click on the server line opens the Server float.
+2. **Brand and server,** from y 44: the 24 px monochrome mark ([`tau-mark-small.svg`](brand/tau-mark-small.svg), tinted with `fg.default`) and beside it two lines, `tau` (`sidebar.brand`) and the **server line** (`sidebar.server`, 11.5/16). A click on the server line opens the Server float.
 3. **`+ New`** with its chip `␣cn`, and **`Find`** with its chip `␣.`, at the right. `+ New` is the current row while the start page shows.
 4. **The places:** **Home**, with the count tags at its right (§4.4); **Conversations**; **Timeline**; **Projects**; **Metrics** (Carbon `chart--column`). Faults has no row: it is reached with `␣of` and from the overflow line of Home's Failed group, and while it shows, Home is the current row. While a chart shows, Metrics is the current row (§5.10).
-5. **`OPEN`** (`sidebar.section`, 24 px above), then the open items, grouped by project. Each group starts with a button across the heading: the project's name in sage (`sidebar.group`, 22 px), with a small chevron before it pointing down when expanded and right when folded. Each item is one 28 px row: a kind icon (`chat` conversation, outline diamond decision, `folder` project), a label cut with `…`, and a small state mark at the right. The section scrolls; everything above it and the `Server` row stay put.
+5. **`Open`** (`sidebar.section`, 24 px above), then the open items, grouped by project. Each group starts with a button across the heading: the project's name in sage (`sidebar.group` in a 22 px heading), with a small chevron before it pointing down when expanded and right when folded. Open items are inset a further 24 px. A 1 px guide with branches runs to the middle of the last visible item. Each item is one 28 px row: a kind icon (`chat` conversation, outline diamond decision, `folder` project), a label cut with `…`, and a small state mark at the right. The section scrolls; everything above it and the `Server` row stay put.
 6. **`Server`** at the bottom (`settings` icon): opens the Server float.
 
-**Rows** are 28 px, `ui` in `fg.alt`, with a 16 px icon in `fg.muted` (14 px for open items). **The current row** (what the stage shows) has a neutral `surface.cursor.side` fill, `fg` text and no bar unless it also has the cursor. If the current item is hidden by a fold, its heading carries the current highlight instead.
+**Rows** are 28 px, with `sidebar.caption` for actions and places and `ui` for open-item labels. Labels use `fg.alt`, with 16 px icons in `fg.muted` (14 px for open items). **The current row** (what the stage shows) uses `surface.current` with 4 px corners and `fg` label text. It has no bar unless it also has the cursor. If a fold hides the current item, its heading carries the current highlight instead.
 
 **Open items.**
 
@@ -140,11 +142,11 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 - **Items stay** until you close them, whatever happens to their object: an answered, superseded or withdrawn decision keeps its item and loses its mark; an object the server no longer has keeps its label in `fg.muted`, and the stage reads `gone from the server`.
 - **Open items and folds survive** a restart (`client.md` §8).
 - **Cycling:** `]b` and `[b` show the next and the previous open item in order, wrapping and including hidden items. A group stays folded when the stage shows one of its items. While the stage shows a place, the keys count from the item shown last. The places are not in the cycle.
-- **None open:** `OPEN` and its section are left out.
+- **None open:** `Open` and its section are left out.
 
 **Focus.** The stage has the keys by default.
 - `C-h` gives them to the sidebar (window left). Its cursor starts on the current row or its folded heading and takes the 2 px coral bar; the stage's cursor keeps its band and loses its bar (a Needs you head turns from solid coral to the neutral band).
-- `j k gg G` move over visible stops, `+ New` to `Server`. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). In `OPEN`, a folded heading takes the place of its items. An expanded heading is not a stop, so a group jump lands on its first item. Sidebar row search, hints, and peek skip hidden items.
+- `j k gg G` move over visible stops, `+ New` to `Server`. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). In `Open`, a folded heading takes the place of its items. An expanded heading is not a stop, so a group jump lands on its first item. Sidebar row search, hints, and peek skip hidden items.
 - In the sidebar, `za` on an item folds its group and puts the cursor on its heading. `za`, `⏎` or `l` on a folded heading expands it and moves the cursor to the current item if it belongs to that group, otherwise to its first item.
 - On other rows, `⏎` or `l` opens the row and gives the stage the keys (`+ New` and `Find` run `␣cn` and `␣.`). `x` closes the open item under the cursor. `K` on a visible open item opens its peek in the float. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
 - Any command that changes what the stage shows (`␣oh`, `]b`, `␣cn`, a float's choice) gives the stage the keys. The badge stays `NORMAL` in the sidebar.
@@ -160,11 +162,15 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 
 44 px, the stage's width, a hairline at its foot.
 
-**Left:** the sidebar toggle (16 px `side-panel--close` while the sidebar shows, `side-panel--open` while hidden, `fg.muted`), then the **breadcrumb** (`ui`, separators `›` in `fg.muted`). The breadcrumb lives only here. Connect draws neither.
+**Left:** the sidebar toggle (16 px `side-panel--close` while the sidebar shows, `side-panel--open` while hidden, `fg.muted`), the appearance switch, then the **breadcrumb** (`ui`, separators `›` in `fg.muted`). The breadcrumb lives only here. Connect draws none of these.
 - Start page: `New conversation`.
 - Home: the group and the cursor's place in it (`Home › Needs you › 1 of 3`). Home has no filter, and the breadcrumb never claims one.
 - A place: its filter (`Timeline › all projects`, `Conversations › render-core · failed`, `Metrics › render-core`, `Projects`). While the filter is not the default, a quiet pressable `show all` (`ui.small`, `fg.muted`) stands 12 px after it and resets that place's filter, and no other place's; `␣pf`, whose first row is `all projects`, does the same from the keys.
 - A view: its object (`notes-cli › #4`, `render-core › w1:3:design#2`, `Projects › render-core`, `Metrics › render-core › pi.ai.tokens`). The project is sage, `#4`, the decision ID and a metric name orange mono.
+
+**Appearance switch.** The 24 px button appears outside Connect when the shell has both a sidebar and Settings. It keeps its slot when the sidebar is hidden and is inert while a modal float holds the keys. The icon shows the target (sun for light, moon for dark), as does the accessible label `Switch to <palette>`. Clicking the button keeps the current focus. Ink switches to Paper and back. Ember and Ember Soft switch to Ember Light, which switches back to Ember.
+
+**Palette preference.** Settings and `␣ht` (`:theme`) use the order `tau-ink` (default), `tau-paper`, `ember`, `ember-soft`, `ember-light`, then wrap. The preview names `ink` and `paper` are still accepted in `settings.toml`. The header switch and the cycle apply immediately and save the canonical `theme` value without rewriting unrelated settings. If saving fails, the live change lasts until quit and the app reports the failure. Hand edits take effect at the next launch.
 
 **Right:** the view's action segments, 16 px apart: quiet `ui` in `fg.alt` with a key chip.
 - Conversation: running `␣cx stop`; failed or stopped `␣cc continue`; idle none.
@@ -258,7 +264,7 @@ Each screen: the question it answers, what it shows, the calls and streams behin
 **Answers:** which server, and is this device allowed on it.
 
 - The sidebar is not drawn: there is nothing yet to list. No sidebar toggle, no breadcrumb, no count tags; the bottom bar reads `INSERT`.
-- A centred 600 px column: the wordmark (`brand/tau-wordmark-on-dark-coral.svg`, `-on-light-coral` in Ember Light, 44 px tall), then the page title `Connect to a tau server` (`title.page`).
+- A centred 600 px column: the wordmark (44 px tall, [palette variants](brand/README.md)), then the page title `Connect to a tau server` (`title.page`).
 - Field **Server**, prefilled `http://127.0.0.1:6283`. Field **Pairing code**, `XXXX-XXXX`. Both are modal text fields (`reference/visual-language.md` §1.1, `reference/grammar.md` §10).
 - One paragraph (`prose`, `fg.alt`): "On the server's machine, run `tau device pair <name>`, with a new name for this device such as `laptop`; a name is never used twice. It prints a code that works once, for 10 minutes. The token it gives this device is kept in the macOS Keychain."
 - The form's footer segment `⏎ connect` (neutral; a form footer prints its own keys, as a composer's does).
@@ -275,7 +281,7 @@ Each screen: the question it answers, what it shows, the calls and streams behin
 A page in the stage, not a float. The app opens on it (D11). Breadcrumb `New conversation`; no actions; the sidebar's `+ New` is the current row.
 
 **Layout.** Only three things, centred in the stage:
-- the wordmark (`tau-wordmark-on-dark-coral.svg`, `-on-light-coral` in Ember Light), 44 px tall, 36 px above the composer;
+- the [wordmark](brand/README.md), 44 px tall, 36 px above the composer;
 - **the composer**, the container style, 640 px wide and at least 112 px tall, growing to 12 lines and then scrolling; its top edge at 0.325 of the stage's height below the header (296 px at 982). A float takes none of that height: the composer moves only when a float would cover it or the start line (at 800 × 600 the palette does), and then rides the float's edge (§4). Placeholder `What do you want to work on?` in `fg.muted`. In Insert its edge is coral and `⌘⏎ start` sits inside at the bottom right (`hint`); a press on that hint does what `⌘⏎` does, in each of its wordings;
 - **the start line**, 12 px under the composer (`ui.small`): a `folder` icon, the project (sage) and its hint `M-p`, `·`, then the workflow, `w1` (`mono`, `fg`) and `workflow` (`fg.alt`), and its hint `M-w`: `render-core M-p · w1 workflow M-w`. For the bare agent the line names the model, and its thinking level unless it is `off`: `notes-cli M-p · bare agent · claude-sonnet-4-5 · thinking high M-w`. The two hints are lit in Insert and in Normal: both keys work in both modes (**Keys**, below). The project part (icon, name, hint) and the workflow part (its words and hint) are each one control: a press runs `start.project` or `start.workflow` as its key does, only while that key is lit, and the text and its caret stay as they were through the picker.
 
@@ -316,7 +322,7 @@ The draft clears when `create` succeeds. This device then remembers the project 
 
 **Answers:** what needs me, what broke, what runs, and what happened while I was away. Once you are there it needs no key. The app opens on the start page (D11), so at launch Home is `Esc ␣oh` away, and the since-line is first seen there. Home always shows every project; each row names its project.
 
-**Title and Needs you.** The page title (`title.page`, coral) is the Needs you group's head and carries its count once, as the coral count tag at 18 px after it: `Needs you ◆ 3`. Calm: `Nothing needs you`, no tag, and no Needs you rows. Before the first `inbox` frame: `Home`, and the line `Nothing received from the server yet` in place of the groups (§4.8).
+**Title and Needs you.** The page title (`title.page`, `state.attn`) is the Needs you group's head and carries its count once, as the coral count tag at 18 px after it: `Needs you ◆ 3`. Calm: `Nothing needs you`, no tag, and no Needs you rows. Before the first `inbox` frame: `Home`, and the line `Nothing received from the server yet` in place of the groups (§4.8).
 
 **Since-line** under the title (`ui.small`, `fg.alt`, steel `time` mark): `Since 12:30 on this device · away 4 h 10 m · 3 new for you · 1 new fault · 5 events`. When it doesn't fit, it drops whole parts from its end, never a cut word.
 - **Base:** the moment this window last lost focus or the app quit, stored with the newest event ID per project. The line shows when the window gains focus after at least 5 minutes away, and stays until it loses focus again. Never left: no line.
@@ -366,7 +372,7 @@ Offline, the peek's state facts end with `as of 16:41`; ages keep counting (`cli
 
 **Header:** breadcrumb `notes-cli › #4`; running `␣cx stop`, failed or stopped `␣cc continue`. No coral: nothing in a conversation is a decision. `␣cx` and `␣cc` work only here, in the conversation's own view, where `pi.live` is live; while its stream is down they read `· off` (§4.9).
 
-**Title block,** 28 px below the header: the title is the conversation's label (`title.page`, coral, one line, cut with `…`), so the first input stays at the top even when it has scrolled far away. Under it, 4 px down, one facts line (`ui.small` `fg.alt`) with `details ›` at its right end (`details ‹` while the panel shows):
+**Title block,** 28 px below the header: the title is the conversation's label (`title.page`, `state.attn`, one line, cut with `…`), so the first input stays at the top even when it has scrolled far away. Under it, 4 px down, one facts line (`ui.small` `fg.alt`) with `details ›` at its right end (`details ‹` while the panel shows):
 - running: `▶ running · claude-sonnet-4-5 · turn 6` (steel triangle; the turn from `pi.live.run.turns`);
 - idle: `idle · claude-sonnet-4-5`;
 - failed: `× run failed · model_error · claude-sonnet-4-5` (rose `×`, words in `fg.alt`);
@@ -375,9 +381,11 @@ Offline, the peek's state facts end with `as of 16:41`; ages keep counting (`cli
 
 The project and `#4` are in the breadcrumb, and the rest of the settings in the details panel (§4.5). The transcript starts 24 px below.
 
-**The cursor.** The reader stops on whole text blocks, including wrapped blocks, and on whole tool rows, folds, and headers. The band spans the box edge with a 2 px coral bar on its left edge, drawn over a code block that reaches it (`reference/visual-language.md` §1). `v` and `V` both start a selection of whole blocks. `]m [m` move by message, and `]t [t` by tool call.
+**The cursor.** The reader stops on whole text blocks, including wrapped blocks, and on whole tool rows, folds, and headers. The band spans the box edge with a 2 px coral bar on its left edge (`reference/visual-language.md` §1). `v` and `V` both start a selection of whole blocks. `]m [m` move by message, and `]t [t` by tool call.
 
-**One axis, one box edge, a gutter.** Every line of text starts on one x, X0, and prose wraps at X1, X0 plus the reading width. On X0: the title and its facts line (its mark's slot on X0, its words after), the `input` and `agent` headers, your message's text, agent prose, record headers and bodies, chrome lines, each tool row's mark (its name follows 24 px on), opened output, code in a code block, the run-failure lines, the queued and unsent rows' words and text, and the composer's caption and text. Prose and the last thing in a row end on X1 (`details ›`, a tool row's chevron). Every box spans X0 − 16 to X1 + 16: your message's container, a tool row's band (its tint, the cursor's band), opened output, a code block in bare prose, the run-failure head, a record's header band and the composer. So every box is one width, and text in a box is on the axis. The 2 px content bar of a queued or unsent row hangs at X0 − 12, its text on X0. A code block in your message can't reach past the container: it keeps X0 to X1, its code inset. Tables, quote bars and list markers are content inside the text column (`reference/visual-language.md` §3).
+**One axis, one box edge, a gutter.** Prose starts on one x, X0, and prose wraps at X1, X0 plus the reading width. On X0: the title and its facts line (its mark's slot on X0, its words after), the `input` and `agent` headers, your message's text, agent prose, record headers and bodies, chrome lines, each tool row's mark (its name follows 24 px on), opened output, the run-failure lines, the queued and unsent rows' words and text, and the composer's caption and text. Prose and the last thing in a row end on X1 (`details ›`, a tool row's chevron). Every box spans X0 − 16 to X1 + 16: your message's container, a tool row's band (its tint, the cursor's band), opened output, the run-failure head, a record's header band and the composer. The 2 px content bar of a queued or unsent row hangs at X0 − 12, its text on X0. Tables, quote bars and list markers are content inside the text column (`reference/visual-language.md` §3).
+
+Native Markdown fences also stay inside the text column. The [fence box](reference/visual-language.md#3-reading-layout) has a `surface.code` fill, a 1 px `border.hairline`, 6 px corners, and inset code beneath the language and **Copy** header. A supported closed [Mermaid fence](reference/visual-language.md#9-mermaid-diagrams) draws inline and fits that column. A streaming fence that is still open, or a fence that cannot draw, uses the native code block. Switching palettes repaints both without moving or rewrapping them.
 
 Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 px, centred in a 16 px slot 8 px clear of the box and on its header's line, all on one vertical line: Carbon `user` in steel by a `pi.user` entry's `input`, Carbon `bot` in `fg.muted` by each `agent` header, the live message's included. Records, tool rows, chrome lines and queued or unsent rows have none. The mark comes from the entry's kind, never from its text, and has no name of its own: the header word names the speaker (`reference/visual-language.md` §6, §8.4).
 
@@ -391,7 +399,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 | `pi.system` | one chrome line, `fg.muted`: `tools: read, bash, web_search, publish_design` |
 | any other kind (`w1.design`, `w2.forecast`) | a **record**: a header line with the kind (`mono.small` orange) and `by a task` when it has `byTaskId` (`K` gives the task ID); the body is `data.text` as Markdown when it is a string, else `no text`; no box. `K` shows the entry's `data` as JSON |
 
-**Tool rows.** Each card spans the box edge with `radius.pill` and no border. Cards are 4 px apart. The 30 px header shows a small mark, the tool name (`mono` `fg`), and an argument preview (`mono` `fg.alt`, cut with `…`). On the right it shows the outcome word (`ui.small`), a 44 px slot for the running duration (`mono.small` `fg.muted`, right-aligned), and a chevron (`fg.muted`). The cursor keeps the state tint and shows its coral bar on the header. The outcome comes from the core's records, not from the tool's output:
+**Tool rows.** Each card spans the box edge with 6 px corners and no border. Cards are 4 px apart. The 30 px header shows a small mark, the tool name (`mono` `fg`), and an argument preview (`mono` `fg.alt`, cut with `…`). On the right it shows the outcome word (`ui.small`), a 44 px slot for the running duration (`mono.small` `fg.muted`, right-aligned), and a chevron (`fg.muted`). The cursor keeps the state tint and shows its coral bar on the header. The outcome comes from the core's records, not from the tool's output:
 
 - A `pi.tool-result` with `isError: false` gives an olive checkmark and `ok` on `tint.row_ok`. A fold of adjacent `ok` rows uses the same tint.
 - `isError: true` gives a rose `×` and bold rose `failed` on `tint.row_fail`.
@@ -441,7 +449,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **Header:** breadcrumb `render-core › w1:3:design#2`. Right: open → `◆ ␣ad Answer` (§4.2); `␣ar send again` when the `then` task ended `faulted` or this device's answer has an unknown outcome. Otherwise nothing.
 
-**Title block:** the title (`title.page`, coral; extension text as one plain line), with no `#n`: it is in the ID. Facts line with `details ›` at its right: `open · requested 13:55 · 2 h 45 m ago`; or `answered revise · by phone 13:30`; or `superseded by #3`; or `withdrawn`; or `? answer sent 16:42 · no reply`. After an answer the line adds the `then` task's state (table below).
+**Title block:** the title (`title.page`, `state.attn`; extension text as one plain line), with no `#n`: it is in the ID. Facts line with `details ›` at its right: `open · requested 13:55 · 2 h 45 m ago`; or `answered revise · by phone 13:30`; or `superseded by #3`; or `withdrawn`; or `? answer sent 16:42 · no reply`. After an answer the line adds the `then` task's state (table below).
 
 **Text column** (840 px), 24 px below the title block:
 - Answered with a faulted `then` task: a head line on `tint.row_fail` with the rose `×` and `The work after this answer failed`; under it, unboxed, the task kind and error in `mono.small`.
@@ -612,7 +620,7 @@ A search that matches nothing reads `No matching rows.`
 
 tau records telemetry per project. Model cost, tokens and request time come from pi-ai. Task phase durations and reports come from pi-durable. tau records the wait for an answered decision, and each workflow can declare its own metrics. In Metrics you pick any declared metric, cut it by its attributes, see it drawn the way its kind calls for or as a plot you choose, and pin the chart to a board. The client still knows no workflow (§1, principle 2): everything it draws comes from the server's metric definitions and rows, and no metric name appears in its code. A project's metrics are those of `pi-durable`, `pi-ai`, `tau` and the extensions bound to it (`client.md` §4).
 
-Metrics is a place. It opens with `␣om`, `:metrics` or its sidebar row (§4.1), and from the Project view's Work row `Metrics`, which sets the board's filter to that project (§5.9). It shows the board, or one chart as a view of the board. The renders are `mockups/metrics-*.png`; the text wins over them.
+Metrics is a place. It opens with `␣om`, `:metrics` or its sidebar row (§4.1), and from the Project view's Work row `Metrics`, which sets the board's filter to that project (§5.9). It shows the board, or one chart as a view of the board. The HTML prototype renders in `mockups/metrics-*.png` are historical. Palette changes leave the board and plot geometry, numeric columns, time bucket and strip cursors, and kept chart state unchanged.
 
 **The board.**
 - **Frame.** Breadcrumb `Metrics › all projects`, or `Metrics › render-core` with the quiet `show all` while filtered (§4.2). `␣pf` filters the board by project, as in every place. The header has no action segments, as no place has. Title `Metrics`. The list column, the cursor band and the peek follow §4.7 and §5.8.
@@ -715,7 +723,7 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 ## 6. Floats
 
 **One shell for every bottom float.**
-- **Frame:** spans the stage, inset 12 px at the sides and 10 px at the foot; `surface.raised`, a 1 px `border.hairline`, a 2 px coral top rule, `radius.surface`, the upward shadow; up to 40 % of the window tall; 12 px padding above, 10 below. It rises from the stage's foot when it opens, goes back down when it closes, and its top edge glides to every new height (`reference/visual-language.md` §7). The page is clipped at the float's top edge, so the insets beside and under it show `surface.read`, never a line of the page.
+- **Frame:** spans the stage, inset 12 px at the sides and 10 px at the foot; `surface.raised`, a 1 px `border.hairline`, a 1 px `state.attn` top rule, 4 px corners, and the [shared upward shadow](reference/visual-language.md#5-surfaces-elevation-radius); up to 40 % of the window tall; 12 px padding above, 10 below. It rises from the stage's foot when it opens, goes back down when it closes, and its top edge glides to every new height (`reference/visual-language.md` §7). The page is clipped at the float's top edge, so the insets beside and under it show `surface.read`, never a line of the page.
 - **Head,** one line, 24 px in: an optional **tag** (the solid coral verb tag, or the neutral outline `◇ NOT RECORDED`), the **title** (`float.title`; it may carry an `#id` in orange mono, a project in sage, or a key glyph), a **subtitle** (`ui.small` `fg.muted`), and **meta** right-aligned (`ui.small` `fg.muted`).
 - **Body,** one of: **rows** (30 px, 24 px in, the selection a `surface.cursor.side` fill with the 2 px coral bar), optionally under group heads; a **key-value grid** (96 px steel labels, `fg` values, muted hints at the right); a **key grid** (which-key: 200 px columns of 26 px entries); or the readback's two columns (§5.7). Results freeze once you move. The head and the foot stay put and the body scrolls between them: when the float opens, when the selection moves either way, when typing changes the rows and when the window resizes, it moves just far enough to show the whole selected row (or the bind float's field with the caret).
 - **Group heads** split the Metrics pickers' rows: a `group` head (steel) with the count of its rows the query keeps, 12 px below the rows above it, with no rule. It isn't selectable, and the cursor skips it. Typing filters every group, and a group with no match goes with its head.
@@ -814,6 +822,4 @@ Bindings come from the bundled keymap. Settings cannot override them. Saving pre
 - **W2:** a forecast's probability and dates are raw basis text (`Resolve by 1794664800000 (epoch milliseconds)`); calibration exists only as a tool's output; there is no list of open forecasts.
 - **Any workflow:** options are a generic form, errors are JSON paths, choices are bare strings. Its metrics show only in the generic Metrics place, where their descriptions, attribute values and strip labels are extension text, drawn as plain lines (§5.10).
 
-**Where a hook would go** (not designed): a renderer per entry kind, used by the transcript's record, the decision's basis and the peek; one panel per project on Home, between Running and Activity, and in the Project view; commands an extension adds under `␣m` and to the palette. The sidebar may become one more slot (an extension's own section under `OPEN`); that is a note, not a design. Whether a hook is client-side code or a declarative hint from the extension module is a core question, through the admission rule. The owner has his own plans for malleable UI; this section only keeps the slots named.
-
-**Deferred with it:** Mermaid diagrams. In v1 a `mermaid` fence renders as an ordinary code block with its language label (`reference/visual-language.md` §9).
+**Where a hook would go** (not designed): a renderer per entry kind, used by the transcript's record, the decision's basis and the peek; one panel per project on Home, between Running and Activity, and in the Project view; commands an extension adds under `␣m` and to the palette. The sidebar may become one more slot (an extension's own section under `Open`); that is a note, not a design. Whether a hook is client-side code or a declarative hint from the extension module is a core question, through the admission rule. The owner has his own plans for malleable UI; this section only keeps the slots named.

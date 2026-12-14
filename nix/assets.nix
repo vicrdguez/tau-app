@@ -1,14 +1,9 @@
-# Runtime assets include the three Iosevka families (v34.9.1, SIL OFL 1.1).
+# Runtime assets include the Iosevka and Iosevka Aile families (v34.9.1, SIL OFL 1.1).
 { pkgs, root }:
 let
   iosevka = pkgs.fetchzip {
     url = "https://github.com/be5invis/Iosevka/releases/download/v34.9.1/PkgTTF-Iosevka-34.9.1.zip";
     hash = "sha256-prLvuNpU8BomZlyMHTyDU35rfWy20+oD8e7YwdJdciQ=";
-    stripRoot = false;
-  };
-  etoile = pkgs.fetchzip {
-    url = "https://github.com/be5invis/Iosevka/releases/download/v34.9.1/PkgTTF-IosevkaEtoile-34.9.1.zip";
-    hash = "sha256-Q8yAcqciqary1uubOU0o0vsmne8rCAW1aaqqxxB2wVI=";
     stripRoot = false;
   };
   aile = pkgs.fetchzip {
@@ -21,17 +16,6 @@ let
     hash = "sha256-D2Bm9F3SiuFRS3f5js9k0ZW9gdxKTJi7Umj0OOpPNwE=";
   };
   faces = [
-    {
-      dir = etoile;
-      names = [
-        "IosevkaEtoile-Regular"
-        "IosevkaEtoile-Italic"
-        "IosevkaEtoile-SemiBold"
-        "IosevkaEtoile-SemiBoldItalic"
-        "IosevkaEtoile-Bold"
-        "IosevkaEtoile-BoldItalic"
-      ];
-    }
     {
       dir = aile;
       names = [

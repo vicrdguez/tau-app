@@ -80,7 +80,7 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 	f := &ModalField{opts: opts, lines: lines, grammar: edit.New(lines)}
 	f.state = editor.State{
 		Buffer: editor.NewBuffer(opts.Text), Label: opts.Label, Placeholder: opts.Placeholder,
-		Font: editor.Font{Family: opts.Variant.font(), Size: font.Size, Weight: int(font.Weight)}, LineHeight: font.Line / font.Size,
+		Font: editor.Font{Family: font.Family, Size: font.Size, Weight: int(font.Weight)}, LineHeight: font.Line / font.Size,
 		SoftWrap: lines == edit.MultiLine, FitContent: true, NoScrollPastEnd: true,
 		NoAutoClose: true, NoIndentGuides: true, NoFolding: true, NoActiveLine: true,
 		NoInputMethod: true, CursorShape: editor.CursorBlock,

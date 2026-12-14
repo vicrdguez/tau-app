@@ -104,10 +104,11 @@ func TestFK9HomeSidebarAndPickerGiveTheCursorToOneRegion(t *testing.T) {
 	}
 	sidebar := catalogueRect(convBounds(t, tt, "Sidebar"))
 	sidebarRow := catalogueRect(home.Bounds)
-	// The reference band starts 8 DIP into the sidebar and has a 2 DIP
-	// rail. Use the actual Home button for the row's vertical extent.
+	// The Ink band starts 14 DIP into the sidebar, with a 2 DIP rail.
+	// Count the straight segment separately from the antialiased 4 DIP corners.
 	sidebarEdge := image.Rect(sidebar.Min.X, sidebarRow.Min.Y, sidebarRow.Min.X, sidebarRow.Max.Y)
-	rail := image.Rect(sidebar.Min.X+8, sidebarRow.Min.Y, sidebar.Min.X+10, sidebarRow.Max.Y)
+	rail := image.Rect(sidebar.Min.X+14, sidebarRow.Min.Y, sidebar.Min.X+16, sidebarRow.Max.Y)
+	straight := image.Rect(rail.Min.X, rail.Min.Y+5, rail.Max.X, rail.Max.Y-5)
 	if rail.Empty() || !rail.In(sidebarEdge) {
 		t.Fatalf("Home rail %v is not in the sidebar row gutter %v", rail, sidebarEdge)
 	}
@@ -115,9 +116,9 @@ func TestFK9HomeSidebarAndPickerGiveTheCursorToOneRegion(t *testing.T) {
 		t.Errorf("Home starts with only its solid stage cursor: stage=%d sidebar=%d (%+v, %+v)", stage, side, head(), sidebarEdge)
 	}
 	tt.Key(ui.Ctrl, ui.KeyH)
-	wantRail := rail.Dx() * rail.Dy()
-	if stage, side, onRail := ink(head()), ink(sidebarEdge), ink(rail); stage != 0 || side != wantRail || onRail != wantRail {
-		t.Errorf("Ctrl-H must transfer the coral cursor to the sidebar rail %v: stage=%d sidebar=%d rail=%d, want %d rail pixels and none outside it", rail, stage, side, onRail, wantRail)
+	wantStraight := straight.Dx() * straight.Dy()
+	if stage, side, onRail, onStraight := ink(head()), ink(sidebarEdge), ink(rail), ink(straight); stage != 0 || side != onRail || onStraight != wantStraight {
+		t.Errorf("Ctrl-H must transfer the coral cursor to the sidebar rail %v: stage=%d sidebar=%d rail=%d, straight=%d want %d and no ink outside the rail", rail, stage, side, onRail, onStraight, wantStraight)
 	}
 	tt.Key(ui.Ctrl, ui.KeyL)
 	workspacePress(tt, ui.KeySpace, ui.KeyO, ui.KeyS)
