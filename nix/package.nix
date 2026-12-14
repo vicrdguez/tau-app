@@ -6,6 +6,7 @@
 }:
 let
   inherit (pkgs) lib;
+  version = "0.1.0";
   rootTests = lib.mapAttrsToList (name: _: root + "/${name}") (
     lib.filterAttrs (name: type: type == "regular" && lib.hasSuffix "_test.go" name) (
       builtins.readDir root
@@ -39,7 +40,7 @@ let
   ];
   package = (pkgs.buildGoModule.override { inherit go; }) {
     pname = "tau";
-    version = "0.1.0";
+    inherit version;
     src = lib.fileset.toSource {
       inherit root;
       fileset = sourceFiles;
@@ -54,6 +55,7 @@ let
       "-w"
       "-X=github.com/egoist/mygo.production=1"
       "-X=main.assetsDir=${assets}"
+      "-X=tau/internal/app.nixVersion=${version}"
     ];
     doCheck = false; # The untagged suite runs in checks.test.
     nativeBuildInputs = lib.optionals pkgs.stdenv.isLinux [ pkgs.makeWrapper ];

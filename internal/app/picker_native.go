@@ -174,7 +174,9 @@ func (p *picker) changeQuery(s string) {
 func (p *picker) move(by int) {
 	rows := p.visible()
 	if i := p.current(rows); i >= 0 {
-		p.frozen.Set(&pickerFreeze{p.query.Peek(), slices.Clone(rows)})
+		if !p.c.settings { // Settings has a fixed order and presents newly available update actions live.
+			p.frozen.Set(&pickerFreeze{p.query.Peek(), slices.Clone(rows)})
+		}
 		p.selected.Set(rows[max(0, min(len(rows)-1, i+by))].ID)
 	}
 }

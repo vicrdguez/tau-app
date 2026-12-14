@@ -1,0 +1,89 @@
+// Copied into cmd/tau only in the isolated rehearsal source tree.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/plugins/automation"
+)
+
+// Bound by the rehearsal build so profile isolation survives Launch Services.
+var rehearsalDir string
+
+func init() {
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil || rehearsalDir == "" || exe != filepath.Join(rehearsalDir, "installed/tau.app/Contents/MacOS/tau") {
+		fatal(fmt.Errorf("offline upgrade fixture can only run at its disposable install path"))
+	}
+	for name, value := range map[string]string{
+		"TAU_CLIENT_DIR": filepath.Join(rehearsalDir, "profile"),
+		"TAU_TOKEN_DIR":  filepath.Join(rehearsalDir, "tokens"),
+		"HOME":           filepath.Join(rehearsalDir, "home"),
+		"TMPDIR":         filepath.Join(rehearsalDir, "tmp"),
+		"TAU_ASSETS":     "", // use resources inside the installed bundle
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			fatal(err)
+		}
+	}
+	mygo.Updater.SetHTTPClient(&http.Client{Transport: diskTransport{}})
+	if err := os.WriteFile(filepath.Join(rehearsalDir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		fatal(err)
+	}
+}
+
+type diskTransport struct{}
+
+func (diskTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != http.MethodGet || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+		return nil, fmt.Errorf("unexpected method or credentials in offline update request")
+	}
+	// Exact URL matching, no fallback transport (including on errors).
+	data, err := os.ReadFile(filepath.Join(rehearsalDir, "routes.json"))
+	if err != nil {
+		return nil, err
+	}
+	var routes map[string]string
+	if err := json.Unmarshal(data, &routes); err != nil {
+		return nil, err
+	}
+	url := req.URL.String()
+	code, size := 404, int64(0)
+	var body io.ReadCloser = io.NopCloser(strings.NewReader(""))
+	if path, ok := routes[url]; ok {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		code, size, body = 200, info.Size(), f
+	}
+	log, err := os.OpenFile(filepath.Join(rehearsalDir, "requests"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+	if err != nil {
+		body.Close()
+		return nil, err
+	}
+	_, err = fmt.Fprintf(log, "%d %s\n", code, url)
+	log.Close()
+	if err != nil {
+		body.Close()
+		return nil, err
+	}
+	return &http.Response{StatusCode: code, Status: fmt.Sprintf("%d %s", code, http.StatusText(code)),
+		Header: make(http.Header), Body: body, ContentLength: size, Request: req}, nil
+}

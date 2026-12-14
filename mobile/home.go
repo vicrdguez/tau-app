@@ -42,6 +42,9 @@ func (a *app) home() {
 			})
 		})
 	}, func() {
+		if a.updates != nil {
+			a.updates.homeEntry(func() { a.open(updatesRoute{}) })
+		}
 		ui.DynamicOn(a.settingsError.Get, func(msg string) {
 			if msg != "" {
 				errorLine(msg)

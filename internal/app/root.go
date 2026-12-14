@@ -15,15 +15,16 @@ import (
 // RootOptions supplies the profile and the real paired pages. Dial and Pair
 // default to the live client; startup can inject a fixture-backed constructor.
 type RootOptions struct {
-	Profile      local.Profile
-	Keys         *keys.Map
-	Variant      Variant
-	ReduceMotion bool
-	Paired       func(PairedSession) ShellOptions
-	Dial         func(client.Env) *client.Client
-	Pair         func(context.Context, local.Profile, string, string, bool) (local.Server, error)
-	Platform     PlatformHooks
-	demoEpoch    time.Time
+	Profile        local.Profile
+	Keys           *keys.Map
+	Variant        Variant
+	ReduceMotion   bool
+	Paired         func(PairedSession) ShellOptions
+	Dial           func(client.Env) *client.Client
+	Pair           func(context.Context, local.Profile, string, string, bool) (local.Server, error)
+	Platform       PlatformHooks
+	demoEpoch      time.Time
+	desktopUpdates desktopUpdateOptions
 }
 
 // PairedSession is the authority and read model for exactly one shell mount.
@@ -90,6 +91,7 @@ func MountRoot(o RootOptions) {
 		}
 	})
 	r.holdPlatform()
+	updater := mountDesktopUpdates(ctx, o.Profile, o.desktopUpdates)
 	// Current reads the selection file only. Dial loads its token off-thread.
 	server, booting, err := o.Profile.Current()
 	if err != nil {
@@ -115,12 +117,13 @@ func MountRoot(o RootOptions) {
 			}
 			connect := ShellOptions{
 				Keys: o.Keys, Variant: o.Variant, ReduceMotion: o.ReduceMotion,
-				Initial: Route{Kind: RouteConnect}, Pages: Pages{Connect: r.connect()},
+				Initial: Route{Kind: RouteConnect}, Pages: Pages{Connect: r.connect()}, updates: updater,
 			}
 			if profileAppearance {
 				// Preferences may have changed while the paired shell was open.
 				settings := loadCommandSettings(o.Profile)
-				connect.Variant, connect.ReduceMotion = settings.prefs.variant, !settings.prefs.motion
+				connect.settings = &settings
+				connect.Global = map[keys.CommandID]Handler{"help.settings": (*App).openSettings}
 			}
 			Mount(connect)
 			return
@@ -133,6 +136,7 @@ func MountRoot(o RootOptions) {
 			ps := s.PairedSession
 			ps.now = now
 			paired := o.Paired(ps)
+			paired.updates = updater
 			paired.Keys, paired.Model, paired.Variant, paired.ReduceMotion = o.Keys, s.Model, o.Variant, o.ReduceMotion
 			paired.Global = maps.Clone(paired.Global)
 			if paired.Global == nil {
@@ -150,4 +154,5 @@ func MountRoot(o RootOptions) {
 			Mount(paired)
 		})
 	})
+	updater.checker.SetActive(true)
 }

@@ -206,22 +206,44 @@ func (a *App) openSettings(r Run) {
 			{ID: "reading_width", Group: "Preferences", Label: "reading width", Meta: fmt.Sprintf("%d px", p.width)},
 			{ID: "motion", Group: "Preferences", Label: "motion", Meta: map[bool]string{true: "on", false: "off"}[p.motion]},
 		}
+		if a.updates != nil {
+			out = append(out, a.updates.rows()...)
+		}
 		return slices.DeleteFunc(out, func(r PickerRow) bool { return !r.Matches(q) })
 	}
-	refresh := func(why string) {
-		feedback.Set(why)
-		version.Set(version.Peek() + 1)
+	apply := func(row PickerRow, by int, activate bool) {
+		if row.ID == "" || row.Why != "" {
+			return
+		}
+		switch row.ID {
+		case "theme", "reading_width", "motion":
+			feedback.Set(a.changePreference(row.ID, by))
+			version.Set(version.Peek() + 1)
+		default:
+			a.updates.choose(row.ID, activate)
+		}
 	}
-	controls := pickerControls{settings: true, verb: "change", status: feedback.Get}
+	status := func() string {
+		if a.updates != nil {
+			if text := a.updates.feedback(); text != "" {
+				if other := feedback.Get(); other != "" {
+					return other + " · " + text
+				}
+				return text
+			}
+		}
+		return feedback.Get()
+	}
+	controls := pickerControls{settings: true, verb: "change", status: status}
 	controls.choose = func(p *picker, row PickerRow, _ bool) {
-		if row.ID == "" {
+		if row.ID == "" || row.Why != "" {
 			return
 		}
 		p.selected.Set(row.ID)
 		if p.input != nil {
 			p.input.Focus(ui.FocusOptions{PreventScroll: true})
 		}
-		refresh(a.changePreference(row.ID, 1))
+		apply(row, 1, true)
 	}
 	controls.handle = func(p *picker, k keys.Key, repeat bool) bool {
 		switch k {
@@ -235,7 +257,7 @@ func (a *App) openSettings(r Run) {
 				if k == "<C-h>" || k == "<Left>" {
 					by = -1
 				}
-				refresh(a.changePreference(rows[i].ID, by))
+				apply(rows[i], by, false)
 			}
 			return true
 		}

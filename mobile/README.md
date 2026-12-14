@@ -1,5 +1,15 @@
 # Tau for Android
 
+## Install and update
+
+1. On an Android 8.0 or newer device, open [Tau's GitHub Releases](https://github.com/vicrdguez/tau-app/releases) in your browser. Pick **Latest** for Stable or deliberately choose a **Pre-release** for Beta.
+2. Download and open `tau-phone-VERSION-VERSION_CODE.apk`. Approve the installation in Android and, if asked, allow installs from your browser. This is a direct APK install, not a Google Play install.
+3. Open Tau. During pairing or from **Home**, tap **Updates** to see the installed version, choose a channel, or tap **Check now**. When Tau offers a newer version, tap **Download APK in browser**, then open the downloaded APK and approve the update in Android. Tau does not install it for you.
+
+**Already using a debug APK?** Android can't install the release APK over a debug-signed copy of `dev.tau.phone`. Uninstall the debug copy first only if you're ready to lose its local data, including pairing and drafts. Stable and Beta use the same package and release signer, so normal signed updates install over the existing app and preserve its data.
+
+[Channel and automatic check settings](../README.md#choose-a-release-channel) work the same way on Android. Before the first stable release, a working beta-only feed offers no update on Stable. To receive beta updates, opt in on this device.
+
 ## Desktop preview
 
 From the repository root (in the repo's Nix development shell):

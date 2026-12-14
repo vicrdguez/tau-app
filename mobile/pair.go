@@ -61,7 +61,8 @@ func (s *phoneSession) pairForm(initialAddress string) {
 			})
 		}()
 	}
-	ui.DynamicOn(step.Get, func(stepNow pairStep) {
+	showUpdates := ui.NewSignal(false)
+	form := func(stepNow pairStep) {
 		cancel := func() { step.Set(enterPairCode) }
 		if stepNow == confirmPlainHTTP {
 			ui.Shortcut(0, ui.KeyBack, cancel)
@@ -73,6 +74,12 @@ func (s *phoneSession) pairForm(initialAddress string) {
 					phoneButton("Cancel", cancel).Children(func() { ui.Text("‹  Back") })
 				}
 				titleText("Pair this phone")
+				if stepNow == enterPairCode && s.updates != nil {
+					spacer()
+					phoneButton("Updates", func() { showUpdates.Set(true) }).
+						Style(style.Padding(0, 10), style.Background(style.Palette.Surface)).
+						Children(func() { ui.Text("Updates") })
+				}
 			})
 		}, func() {
 			switch stepNow {
@@ -103,6 +110,16 @@ func (s *phoneSession) pairForm(initialAddress string) {
 				pairButton("Pair over HTTP", func() { submit(true) }, canSubmit)
 			}
 		})
+	}
+	ui.DynamicOn(showUpdates.Get, func(open bool) {
+		if !open {
+			ui.DynamicOn(step.Get, form)
+			return
+		}
+		back := func() { showUpdates.Set(false) }
+		ui.Shortcut(0, ui.KeyBack, back)
+		ui.Shortcut(0, ui.KeyEscape, back)
+		s.updates.view(back)
 	})
 }
 

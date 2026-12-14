@@ -11,12 +11,37 @@
 </p>
 
 <p align="center">
-  Built in Go with <a href="https://github.com/egoist/mygo">mygo</a> · built and run with Nix
+  Built in Go with <a href="https://github.com/egoist/mygo">mygo</a> · <a href="#install-tau">Install Tau</a> · Develop with Nix
 </p>
 
 ---
 
 The app shows what needs you (open decisions), what broke (failed runs and faulted tasks), what runs (conversations) and what happened (events), across every project on the server. It knows no workflow of its own: it is complete for the bare agent and shows any workflow through the core's own shapes. Keys follow nvim and Doom Emacs habits: modes, a leader with which-key, the `:` line and pickers rising from the bottom.
+
+## Install Tau
+
+Get Tau from [GitHub Releases](https://github.com/vicrdguez/tau-app/releases). Choose **Latest** for Stable. If there is no stable release yet, wait for it or deliberately choose a **Pre-release** to try Beta. You don't need Nix for these downloads.
+
+- **Apple Silicon Mac:** Open `tau-app-VERSION-arm64.dmg`, drag Tau into Applications (or your own `~/Applications`), and open the installed copy, not the one on the disk image.
+- **Linux:** Download `tau-app-VERSION-linux-amd64.tar.gz` for x86-64 or `tau-app-VERSION-linux-arm64.tar.gz` for ARM64. Extract it into a dedicated, writable directory, such as `~/.local/tau-app`. Keep the bundled fonts and icons beside the executable. From that directory run `./tau-app` (or `./tau-app --demo` to try it offline). Don't extract it into a shared bin directory: the updater manages files in the install directory.
+  Use a graphical session with GTK 4.14 or newer, libsecret, Vulkan, and working graphics drivers. On Ubuntu 24.04 the release smoke uses `libgtk-4-1 libsecret-1-0 libvulkan1 libgl1-mesa-dri`. Use a desktop keyring that provides Secret Service for pairing.
+- **Android:** Follow [Install and update on Android](mobile/README.md#install-and-update).
+
+### Update desktop Tau
+
+1. Open **Settings** with `⌘,`, `Space h s`, or `:settings`, even from **Connect**. Filter for **Updates** to see the installed version and channel.
+2. Choose **Check now** to look for a release. If one is offered, choose **Install update**. Tau verifies the signed download.
+3. When installation finishes, choose **Relaunch** to start the new version. Tau does not install or relaunch automatically.
+
+If Tau can't write to its install location, install a fresh download in a writable location. Update Nix-managed copies through Nix instead. Demo and development builds do not check for releases.
+
+### Choose a release channel
+
+**Stable** is the default, even if you installed a beta by hand. Before the first stable release, the desktop Stable check reports a failure because GitHub has no Latest update manifest. Tau does not switch you to Beta. Select **Beta** in Updates to get newer prereleases as well as newer stable releases. Switching back to Stable waits for a newer stable release; it never downgrades Tau.
+
+The channel and **Automatic checks** are saved on this device, not on the paired server. Release builds check GitHub directly on launch and about every six hours while in use, unless you turn automatic checks off. Android also checks when it returns to the foreground. **Check now** still works with automatic checks off. Checks send no Tau credentials, server addresses, or conversation content.
+
+Release maintainers: see the [activation and recovery runbook](tools/release/README.md).
 
 ## Themes
 
