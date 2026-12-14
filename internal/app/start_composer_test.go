@@ -106,8 +106,8 @@ func TestStartComposerReference(t *testing.T) {
 			}
 			assertStartField(t, tt, "")
 
-			// A real newline is draft text. A longer draft must grow without
-			// separating the row, and scrolling past 12 lines must not bury it.
+			// A real newline is draft text. The control row stays fixed until
+			// the draft outgrows the minimum text area.
 			tt.Type("first")
 			tt.Key(0, ui.KeyEnter)
 			tt.Type("second")
@@ -139,8 +139,8 @@ func TestStartComposerReference(t *testing.T) {
 			tt.Type(strings.TrimPrefix(long, "first\nsecond"))
 			assertStartDraft(t, server, "render-core", long)
 			grown := startComposerButton(t, tt, "Attach file").Bounds
-			if grown.X != file.Bounds.X || grown.Y-file.Bounds.Y < 179 || grown.Y-file.Bounds.Y > 194 || grown.H != file.Bounds.H {
-				t.Errorf("long draft should cap the editor at 12 lines, preserving the control row: %v → %v", file.Bounds, grown)
+			if grown.X != file.Bounds.X || !nearDIP(grown.Y-file.Bounds.Y, 18*Type("prose").Line-60) || grown.H != file.Bounds.H {
+				t.Errorf("long draft should cap the editor at 18 lines, preserving the control row: %v → %v", file.Bounds, grown)
 			}
 			tt.Compose("漢字", 1)
 			tt.Key(ui.Super, ui.KeyEnter)
@@ -149,6 +149,152 @@ func TestStartComposerReference(t *testing.T) {
 			assertStartDraft(t, server, "render-core", long+"漢字")
 		})
 	}
+}
+
+func TestStartComposerScroll(t *testing.T) {
+	if os.Getenv("TAU_ASSETS") == "" {
+		t.Skip("Start line geometry needs the packaged TAU_ASSETS fonts")
+	}
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	for _, scene := range []struct {
+		name                   string
+		lines, topEnd, tailBeg int
+		suffix                 string
+	}{
+		{"newlines", 27, 18, 10, " review the import"},
+		// Each paragraph at this width takes two visual rows. Fewer than
+		// 18 newlines must still overflow the 18-row viewport.
+		{"wraps", 14, 9, 6, strings.Repeat(" Check the result.", 8)},
+	} {
+		t.Run(scene.name, func(t *testing.T) {
+			p, server, _, err := client.DemoProfile(design.Fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dial := func(env client.Env) *client.Client { return client.Demo(design.Fixture, env) }
+			tt := startTester(t, p, dial)
+			tt.Advance(150 * time.Millisecond)
+			assertStartField(t, tt, "")
+			short := startComposerButton(t, tt, "Attach file").Bounds
+			var paragraphs []string
+			for i := 1; i <= scene.lines; i++ {
+				paragraphs = append(paragraphs, fmt.Sprintf("%02d%s", i, scene.suffix))
+			}
+			draft := strings.Join(paragraphs, "\n")
+			tt.SetClipboard(draft)
+			tt.Key(ui.Super, ui.KeyV)
+			// Let layout and the caret reveal reach the painted frame.
+			tt.Advance(120 * time.Millisecond)
+			assertStartField(t, tt, draft)
+			assertStartVisibleLines(t, tt, "paste", scene.tailBeg, scene.lines)
+			field, _ := tt.AccessByRole(ui.RoleTextField, startPrompt)
+			if want := 18 * Type("prose").Line; !nearDIP(field.Bounds.H, want) {
+				t.Errorf("tall window shows %.0f DIP of prompt, want %.0f (18 rows)", field.Bounds.H, want)
+			}
+
+			controls := []string{"Attach file", "Attach folder", "start", "Project: render-core", "w1 workflow"}
+			var bounds []ui.Rect
+			for _, label := range controls {
+				bounds = append(bounds, startComposerButton(t, tt, label).Bounds)
+			}
+			wheel := func(label string, dy float32, first, last int) {
+				t.Helper()
+				tt.Scroll(field.Bounds.Center(), 0, dy)
+				// Sample after later frames too: scrolling away from the
+				// caret must stick, not just move for one frame.
+				tt.Advance(250 * time.Millisecond)
+				assertStartVisibleLines(t, tt, label, first, last)
+				for i, name := range controls {
+					if got := startComposerButton(t, tt, name).Bounds; got != bounds[i] {
+						t.Errorf("%s moved %s: %v → %v", label, name, bounds[i], got)
+					}
+				}
+				for _, n := range tt.Access().Nodes {
+					if n.Label == startPrompt && (n.SelStart != len(draft) || n.SelEnd != len(draft)) {
+						t.Errorf("%s moved the caret: selection %d..%d, want %d", label, n.SelStart, n.SelEnd, len(draft))
+					}
+				}
+			}
+			wheel("wheel up", -1000, 1, scene.topEnd)
+			wheel("wheel down", 1000, scene.tailBeg, scene.lines)
+			wheel("wheel away from caret", -1000, 1, scene.topEnd)
+			tt.Type(" Today.")
+			draft += " Today."
+			assertStartField(t, tt, draft)
+			assertStartDraft(t, server, "render-core", draft)
+			assertStartVisibleLines(t, tt, "typed at end", scene.tailBeg, scene.lines)
+
+			if scene.name != "newlines" {
+				return
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Type("g")
+			tt.Type("g")
+			assertStartVisibleLines(t, tt, "gg", 1, 18)
+			editorTypeKey(tt, ui.Shift, ui.KeyG, "G", false)
+			assertStartVisibleLines(t, tt, "G", 10, 27)
+
+			// A Normal-mode replacement leaves the caret's offset unchanged.
+			tt.Scroll(field.Bounds.Center(), 0, -1000)
+			tt.Advance(120 * time.Millisecond)
+			assertStartVisibleLines(t, tt, "wheel before replace", 1, 18)
+			tt.Type("r")
+			tt.Type("X")
+			draft = strings.Replace(draft, "\n27", "\nX7", 1)
+			assertStartField(t, tt, draft)
+			assertStartVisibleLines(t, tt, "replaced at caret", 10, 27)
+
+			tt.Resize(800, 600)
+			tt.Advance(120 * time.Millisecond)
+			assertStartVisibleLines(t, tt, "resized to 800×600", 14, 27)
+			field, _ = tt.AccessByRole(ui.RoleTextField, startPrompt)
+			if want := 14 * Type("prose").Line; !nearDIP(field.Bounds.H, want) {
+				t.Errorf("compact window shows %.0f DIP of prompt, want %.0f (14 rows)", field.Bounds.H, want)
+			}
+			for i, label := range controls {
+				c := startComposerButton(t, tt, label)
+				if c.Offscreen || c.Bounds.H < bounds[i].H || c.Bounds.W == 0 {
+					t.Errorf("compact window clips %s: %v", label, c.Bounds)
+				}
+			}
+
+			tt.Close()
+			tt = startTester(t, p, dial)
+			tt.Advance(150 * time.Millisecond)
+			assertStartField(t, tt, draft)
+			assertStartVisibleLines(t, tt, "reopened draft", 10, 27)
+			tt.Key(ui.Super, ui.KeyA)
+			tt.Type("short")
+			assertStartField(t, tt, "short")
+			assertStartVisibleLines(t, tt, "shortened draft", 1, 1)
+			if got := startComposerButton(t, tt, "Attach file").Bounds; got != short {
+				t.Errorf("shortened draft did not restore short composer: %v, originally %v", got, short)
+			}
+		})
+	}
+}
+
+// LineBoxes describes the actual lines painted in view, not the full draft
+// returned by the field's accessible Value. It counts logical lines; the
+// wrapped fixture reaches the cap after nine two-row paragraphs.
+func assertStartVisibleLines(t *testing.T, tt *ui.Tester, step string, first, last int) {
+	t.Helper()
+	for _, n := range tt.Access().Nodes {
+		if n.Label != startPrompt {
+			continue
+		}
+		if boxes := n.LineBoxes; len(boxes) != 0 {
+			from, to := boxes[0].Line+1, boxes[len(boxes)-1].Line+1
+			t.Logf("%s: visible lines %d–%d", step, from, to)
+			if from != first || to != last {
+				t.Errorf("%s: visible lines %d–%d, want %d–%d", step, from, to, first, last)
+			}
+			return
+		}
+	}
+	t.Errorf("%s: no visible prompt lines", step)
 }
 
 func TestStartComposerFrozenTargets(t *testing.T) {
