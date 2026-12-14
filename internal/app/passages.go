@@ -36,6 +36,7 @@ type MarkdownBlock struct {
 	Kind    parser.Kind
 	Element ui.Element // actual mounted View (Decision only)
 	Text    string     // logical reader text, independent of note coordinates
+	gap     float32
 	raw     string
 	clipped bool
 	figure  MarkdownFigure
@@ -95,15 +96,7 @@ func (s *MarkdownSurface) mountBasisBlocks(source func() string, options func(fu
 	ui.For(func() []MarkdownBlock { return blocks.Get() }, func(b MarkdownBlock) int { return b.Range.Start }, func(b MarkdownBlock) {
 		// The gap and the note dock are outside the text view. Its bounds
 		// give both selection ownership and the painted block's note anchor.
-		row := ui.Column().Style(style.MinWidth(0), style.MarginTop(func() float32 {
-			if all := blocks.Get(); len(all) > 0 && b.Range.Start != all[0].Range.Start {
-				if b.Kind == parser.Heading {
-					return 18
-				}
-				return 12
-			}
-			return 0
-		}))
+		row := ui.Column().Style(style.MinWidth(0), style.MarginTop(b.gap))
 		row.Children(func() {
 			if f, ok := publishedFigure(b); ok && s.opts.Figure != nil {
 				b.figure = f

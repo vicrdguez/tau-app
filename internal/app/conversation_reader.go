@@ -57,6 +57,8 @@ type ReaderMarkdown struct {
 	Muted     bool
 	Read      func() string // per-block source for a mounted streaming surface
 	Done      func() bool   // true when this block is no longer the tail
+	display   func() string
+	extraGap  func() float32
 }
 
 type ReaderOptions struct {
@@ -207,6 +209,10 @@ func readerTranscript(s shown, f folds) []item {
 			if c.lines != 0 {
 				row.ClipEnd = c.end
 				row.Label = fmt.Sprintf("… %d more lines", c.lines)
+				// The omission line interrupts the prose before the next row.
+				if i+1 < len(rows) {
+					rows[i+1].MarkdownGap = 0
+				}
 				c.lines = 0
 				cuts[ReaderStop{Entry: row.Key.Entry, Block: row.Key.Block}] = c
 			}

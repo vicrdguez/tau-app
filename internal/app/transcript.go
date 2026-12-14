@@ -80,6 +80,8 @@ type item struct {
 	Task  client.TaskID
 
 	Source, Label, Output string
+	MarkdownGap           float32
+	markdownKind          parser.Kind
 	Start                 int // byte offset of Source in its committed content block
 	ClipEnd               int // nonzero end of the line-limited prefix, for Markdown display only
 	Outcome               outcome
@@ -296,8 +298,12 @@ func appendMarkdownParts(dst []item, e client.Entry, b client.Block) []item {
 	}
 	d := parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtAlerts)
 	d.Set(b.Text)
-	part := 0
-	add := func(i int) {
+	part, previousList := 0, 0
+	previous := parser.Root
+	if n := len(dst); n > 0 && dst[n-1].Key.Kind == ReaderText && !dst[n-1].EndMessage {
+		previous = dst[n-1].markdownKind
+	}
+	add := func(i, list int) {
 		node := d.Block(i)
 		source := b.Text[node.Start:node.End]
 		if endsInTable(d, i) {
@@ -316,16 +322,19 @@ func appendMarkdownParts(dst []item, e client.Entry, b client.Block) []item {
 		dst = append(dst, item{
 			Key: ReaderStop{Kind: ReaderText, Entry: e.ID, Block: b.Index, Part: part}, Entry: e, Block: b,
 			Source: source, Start: node.Start, InputLane: e.Kind == client.Input,
+			MarkdownGap:  markdownGap(previous, node.Kind, list != 0 && list == previousList && d.Block(list).Tight),
+			markdownKind: node.Kind,
 		})
+		previous, previousList = node.Kind, list
 		part++
 	}
 	for i := range d.Children(0) {
 		if d.Block(i).Kind == parser.List {
 			for j := range d.Children(i) {
-				add(j)
+				add(j, i)
 			}
 		} else {
-			add(i)
+			add(i, 0)
 		}
 	}
 	return dst

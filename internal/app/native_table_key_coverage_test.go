@@ -41,7 +41,8 @@ func TestWorkspaceNativeTableKeyCoverage(t *testing.T) {
 			a, tt := coverageWorkspace(t, 640, func(_ local.Profile, o *RootOptions) {
 				o.Dial = func(env client.Env) *client.Client { return client.Demo(fixture, env) }
 			})
-			tt.Resize(640, 600)
+			// Leave both table headers visible with the prose gaps between them.
+			tt.Resize(640, 648)
 			route := coverageRoute(tc.kind)
 			if !a.Show(route) {
 				t.Fatalf("real %s route unavailable", tc.name)

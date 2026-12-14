@@ -25,15 +25,18 @@ func markdownBlocks(src string) []MarkdownBlock {
 func markdownBlocksIn(d *parser.Document) []MarkdownBlock {
 	visible := d.Source()
 	var out []MarkdownBlock
+	previous := parser.Root
 	for i := range d.Children(0) {
 		a, z := content.BlockBytes(d, i)
 		if a == z || d.Block(i).Kind == parser.Paragraph && d.LineCount(i) == 0 {
 			continue
 		}
+		kind := d.Block(i).Kind
 		out = append(out, MarkdownBlock{
-			Range: MarkdownRange{a, z}, Kind: d.Block(i).Kind, raw: visible[a:z],
-			Text: readerBlockText(d, i),
+			Range: MarkdownRange{a, z}, Kind: kind, raw: visible[a:z],
+			Text: readerBlockText(d, i), gap: markdownGap(previous, kind, false),
 		})
+		previous = kind
 	}
 	return out
 }
@@ -130,15 +133,49 @@ func (s *MarkdownSurface) activatePreparedLink(src, dest string) {
 	}
 }
 
-// The native link exposes its destination to assistive technology even
-// with OnLink disabled. Hide user-info URLs before giving mygo the text;
-// they are never actionable. The original is still available as Source.
+type preparedTailMarkdown struct {
+	display     string
+	first, last parser.Kind
+}
+
+func prepareTailMarkdown(src string) preparedTailMarkdown {
+	var md preparedTailMarkdown
+	md.display = hideMarkdownCredentials(content.PrepareWithDocument(src, func(d *parser.Document, clipped bool) {
+		endsInBody := !clipped
+		for i := range d.Children(0) {
+			kind := d.Block(i).Kind
+			if kind == parser.Paragraph && d.LineCount(i) == 0 {
+				continue
+			}
+			if kind == parser.FootnoteDefinition {
+				// Native footnotes render after the body regardless of source order.
+				endsInBody = false
+				continue
+			}
+			if md.first == parser.Root {
+				md.first = kind
+			}
+			md.last = kind
+		}
+		if !endsInBody {
+			md.last = parser.Root
+		}
+	}))
+	return md
+}
+
 func markdownDisplay(src string, clipped bool) string {
 	if clipped {
 		src = content.PrepareClipped(src)
 	} else {
 		src = content.Prepare(src)
 	}
+	return hideMarkdownCredentials(src)
+}
+
+// The native link exposes its destination to assistive technology even
+// with OnLink disabled. Hide user-info URLs; they are never actionable.
+func hideMarkdownCredentials(src string) string {
 	if !strings.Contains(src, "@") && !strings.Contains(src, "&") {
 		return src
 	}

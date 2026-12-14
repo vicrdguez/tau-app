@@ -13,19 +13,26 @@ const MarkdownExtensions = parser.GFM | parser.ExtFootnotes | parser.ExtAlerts
 // Prepare clips the display, exposes hidden characters, and preserves the
 // line endings that mygo parsed as soft breaks. It does not change the input
 // used for source, byte ranges or wire offsets.
-func Prepare(src string) string {
+func Prepare(src string) string { return PrepareWithDocument(src, nil) }
+
+// PrepareWithDocument also lets the caller read the unmodified visible parse
+// during preparation. The document is borrowed only for the callback.
+func PrepareWithDocument(src string, inspect func(d *parser.Document, clipped bool)) string {
 	prefix, omitted := Clip(src)
-	return prepare(prefix, omitted > 0)
+	return prepare(prefix, omitted > 0, inspect)
 }
 
 // PrepareClipped prepares a prefix already cut at a line limit by a caller
 // that split the visible document into blocks before mounting Markdown.
 // The prefix must include the line ending at the cut.
-func PrepareClipped(prefix string) string { return prepare(prefix, true) }
+func PrepareClipped(prefix string) string { return prepare(prefix, true, nil) }
 
-func prepare(src string, clipped bool) string {
+func prepare(src string, clipped bool, inspect func(d *parser.Document, clipped bool)) string {
 	d := parser.New(MarkdownExtensions)
 	d.Set(src)
+	if inspect != nil {
+		inspect(d, clipped)
+	}
 	type edit struct {
 		from, to int
 		text     string
