@@ -122,8 +122,8 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 			if route.Kind != RouteConversation {
 				t.Fatalf("expected a tracked OPEN conversation, got %v", route)
 			}
-			// Leave the conversation tracked under OPEN but remove its matching
-			// breadcrumb from Stage before locating the Sidebar identifier.
+			// Leave the conversation tracked under Open but remove its matching
+			// breadcrumb from Stage before locating the Sidebar name and ID.
 			workspacePress(tt, ui.KeySpace, ui.KeyC, ui.KeyN)
 			if a.Route().Kind != RouteStart {
 				t.Fatal("New did not return to Start")
@@ -131,7 +131,7 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 			workspacePress(tt, ui.KeyEscape)
 			tt.Key(ui.Ctrl, ui.KeyH)
 			gs(tt)
-			sidebarCaptionHint(t, tt, a, fmt.Sprintf("#%d", route.Conversation.ID), nil)
+			sidebarCaptionHint(t, tt, a, fmt.Sprintf("Export the event log #%d", route.Conversation.ID), nil)
 		})
 	}
 }

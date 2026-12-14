@@ -16,7 +16,7 @@ func TestNativeSidebarPeekDoesNotOpenStage(t *testing.T) {
 	if w.Focused() != w.Element(`[group] "Sidebar"`) {
 		t.Fatal("sidebar did not get the keys from Start Normal mode")
 	}
-	w.Key("]", "g", "]", "g") // first open conversation, not a place
+	w.Key("]", "g", "]", "g", "j") // first project heading, then its first conversation
 	w.Key("Shift+k")
 	w.Visible(`[text] "PEEK"`)
 	w.Visible("last agent text")

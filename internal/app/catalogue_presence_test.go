@@ -216,8 +216,7 @@ func TestFM10MissingProjectKeepsItsOpenItemWithGoneState(t *testing.T) {
 	if !found || row.Description != "gone from the server" {
 		t.Fatalf("open item no longer on the server did not say so: %+v (found=%v)", row, found)
 	}
-	// The open item and its project group share the same text. Act on the
-	// measured open item, not a name lookup that can hit the group heading.
+	// The single heading represents the gone project and still opens it.
 	tt.ClickAt(row.Bounds.Center())
 	workspaceText(t, tt, "Gone from the server. Drafts stay on this device.")
 }

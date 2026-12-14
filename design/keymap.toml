@@ -19,7 +19,7 @@ jumplist_size = 100
 [contexts]                         # child = parent; "" = root
 global = ""
 list = "global"                    # Home, Conversations, Timeline, Faults, Projects
-sidebar = "list"                   # the sidebar while it has the keys: places, open items or folded headings, Server
+sidebar = "list"                   # the sidebar while it has the keys: places, project headings, conversation branches, decisions, Server
 metrics = "list"
 reader = "global"
 chart = "global"
@@ -85,7 +85,7 @@ desc = "focus the sidebar"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "Window left. A sidebar that is not drawn (hidden by choice, or under a 1000 px window) is drawn over the stage while it, or a float opened from it, has the keys; nothing reflows. In the sidebar: j k move across visible stops; Enter or l expands a folded OPEN heading or opens a row in the stage; za toggles a project group; x closes a visible open item; - and + resize; C-l, Esc or q go back."
+note = "Window left. A sidebar hidden by choice, or under a 1000 px window, overlays the stage while it or its float has the keys. Nothing reflows. j k move across visible stops. - and + resize. C-l, Esc or q go back."
 keys = [{ mode = "n", ctx = "global", seq = "<C-h>", tui_alt = "<C-w>h" }]
 
 [[command]]
@@ -126,7 +126,7 @@ object = "b"
 jump = true
 countable = true
 ctx = ["global"]
-note = "Cycles the sidebar's open items top to bottom, wrapping, from the item shown last when the stage shows a place; folded items remain in the cycle; the places and headings are not in it."
+note = "Cycles actual open items by project, then in the order opened within each project. It wraps, includes hidden items, and leaves folds in place. From a place, it starts from the item shown last."
 keys = [{ mode = "n", ctx = "global", seq = "]b" }, { mode = "n", ctx = "global", seq = "[b" }]
 
 [[command]]
@@ -194,7 +194,7 @@ desc = "close item (drafts stay)"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = ":q closes the open item the stage shows; x in the sidebar closes the one under the cursor. Drafts are device-local and survive closing, so it never asks. Places and folded headings can't be closed."
+note = ":q closes the open item the stage shows. In the sidebar, x closes only a visible open item, including an open original conversation or an open project on its heading. Closing a parent leaves its children open. Drafts stay on this device."
 keys = [{ mode = "n", ctx = "sidebar", seq = "x", shadows = "parent" }]
 
 [[command]]
@@ -357,7 +357,7 @@ desc = "sidebar"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "Shows or hides the sidebar. Visibility, preferred width and OPEN folds are saved in the device workspace for this server. Hidden, its count tags and any abnormal server state move to the bottom bar's right end. Under a 1000 px window it does what C-h does."
+note = "Shows or hides the sidebar. Visibility, preferred width, project folds and conversation folds are saved in the device workspace for this server. Hidden, its count tags and any abnormal server state move to the bottom bar's right end. Under a 1000 px window it does what C-h does."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>tb" }]
 
 [[command]]
@@ -419,7 +419,7 @@ desc = "details"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "On a list row: the peek float when the stage is under 1000 px, with its own keys; at 1000 px and wider the peek is already the right column and K does nothing. On a visible open item in the sidebar: the peek float. Folded headings and hidden items cannot be peeked. On a field or a record: its full value. In the outbox: outbox.keys."
+note = "On a list row: the peek float when the stage is under 1000 px, with its own keys; at 1000 px and wider the peek is already the right column and K does nothing. In the sidebar: peek only a visible open item, including an open original conversation or an open project on its heading. On a field or a record: its full value. In the outbox: outbox.keys."
 keys = [{ mode = "n", ctx = "global", seq = "K" }]
 
 [[command]]
@@ -464,7 +464,7 @@ tier = "local"
 kind = "command"
 jump = true
 ctx = ["list", "conversation", "decision", "project"]
-note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: expand a folded OPEN heading without leaving the sidebar, or open a place or visible item and give the stage the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
+note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: open the selected destination, even on a folded heading, and give the stage the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
 keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" },
         { mode = "n", ctx = "conversation", seq = "<CR>" }, { mode = "n", ctx = "decision", seq = "<CR>" },
         { mode = "n", ctx = "project", seq = "<CR>" }]
@@ -479,7 +479,7 @@ object = "g"
 jump = false
 countable = true
 ctx = ["list"]
-note = "In the sidebar, lands on the first item of an expanded OPEN group or on a folded group's heading."
+note = "In the sidebar, lands on the project heading, folded or expanded. Press j from an expanded heading to enter the group."
 keys = [{ mode = "n", ctx = "list", seq = "]g" }, { mode = "n", ctx = "list", seq = "[g" }]
 
 [[command]]
@@ -771,7 +771,7 @@ desc = "toggle fold"
 tier = "local"
 kind = "command"
 ctx = ["conversation", "decision", "sidebar"]
-note = "Tool blocks, folded tool groups, thinking blocks, long inputs. In a conversation reader, za and Enter toggle the fold under the cursor; a press also toggles a tool row, tool group or thinking line and puts the cursor there. An opened tool row shows full input above output when its summary omits fields or lines. In the sidebar, za on a visible open item folds its project; za on the folded heading expands it and lands on the current or first item."
+note = "Tool blocks, folded tool groups, thinking blocks, long inputs. In a conversation reader, za and Enter toggle the fold under the cursor; a press also toggles a tool row, tool group or thinking line and puts the cursor there. An opened tool row shows full input above output when its summary omits fields or lines. In the sidebar, za toggles the row under the cursor if foldable, otherwise its nearest foldable ancestor. The cursor stays on its stop if visible, including when a heading expands. If hidden, it moves to the nearest visible ancestor."
 keys = [{ mode = "n", ctx = "conversation", seq = "za" }, { mode = "n", ctx = "conversation", seq = "zo" }, { mode = "n", ctx = "conversation", seq = "zc" },
         { mode = "n", ctx = "conversation", seq = "zR" }, { mode = "n", ctx = "conversation", seq = "zM" },
         { mode = "n", ctx = "decision", seq = "za" }, { mode = "n", ctx = "decision", seq = "zo" }, { mode = "n", ctx = "decision", seq = "zc" },
@@ -1141,7 +1141,7 @@ desc = "peek float keys"
 tier = "local"
 kind = "modal"
 ctx = ["peek"]
-note = "K on a list row when the stage is under 1000 px, or on a visible open item in the sidebar: j k move that cursor and the float follows, skipping folded items; Enter opens the row; K, q, Esc close. Every other key is inert. The badge reads PEEK."
+note = "j k move the cursor and the float follows. In the sidebar they skip hidden items and links that are not open. Enter opens the row. K, q and Esc close. Every other key is inert. The badge reads PEEK."
 keys = [{ mode = "ho", ctx = "peek", seq = "j" }, { mode = "ho", ctx = "peek", seq = "k" },
         { mode = "ho", ctx = "peek", seq = "<CR>" },
         { mode = "ho", ctx = "peek", seq = "K" }, { mode = "ho", ctx = "peek", seq = "q" }, { mode = "ho", ctx = "peek", seq = "<Esc>" }]

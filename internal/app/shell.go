@@ -188,6 +188,7 @@ func Mount(o ShellOptions) *App {
 	if a.workspace != nil {
 		a.jumps = a.workspace.readJumps()
 		a.workspace.shown(o.Initial)
+		a.workspace.mountSidebar(a)
 		a.workspace.keepLabels(a)
 	}
 	ctx.SetTheme(o.Variant.UITheme())
@@ -248,7 +249,7 @@ func (a *App) FocusSidebar() {
 		a.resetKeys()
 		a.focusSidebar.Set(true)
 		if a.workspace != nil {
-			a.sidebar.target.Set(a.workspace.sidebarCurrent(a.Route()))
+			a.sidebar.target.Set(a.workspace.sidebarPage.Get())
 		} else {
 			a.sidebar.target.Set(a.Route().target())
 		}

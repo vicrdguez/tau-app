@@ -10,14 +10,44 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
-	"tau/internal/content"
 	"tau/internal/keys"
 )
 
 type sidebarRow struct {
 	target Target
 	group  int
-	label  string
+	label  string // fixed caption outside Open
+	route  Route
+	actual bool
+}
+
+// One projection follows workspace changes and the poll (not each live
+// transcript frame). Its visible rows are also the command destinations.
+type sidebarOpen struct {
+	tree    openTree
+	visible []openTreeRow
+}
+
+func (o *sidebarOpen) row(t Target) openTreeRow {
+	if i := slices.IndexFunc(o.visible, func(r openTreeRow) bool { return r.target == t }); i >= 0 {
+		return o.visible[i]
+	}
+	return openTreeRow{}
+}
+
+func (w *WorkspaceState) mountSidebar(a *App) {
+	poll := a.Model.SelectFunc(func(m *client.Model) []client.ConvRow { return m.Conversations }, slices.Equal)
+	w.sidebarOpen = ui.NewMemo(func() *sidebarOpen {
+		tree := w.openTree(&client.Model{Conversations: poll.Get()})
+		return &sidebarOpen{tree: tree, visible: tree.visibleRows()}
+	})
+	w.sidebarPage = ui.NewMemo(func() Target { return w.sidebarCurrent(a.Route()) })
+	// Metadata can regroup the selected row without a key or pointer event.
+	ui.Watch(w.sidebarOpen.Get, func(_, _ *sidebarOpen) {
+		if t := a.sidebar.target.Peek(); t != (Target{}) {
+			w.restoreSidebarTarget(a, t)
+		}
+	})
 }
 
 type sidebarAction struct {
@@ -55,54 +85,41 @@ var sidebarPlaces = [...]struct {
 	{RouteMetrics, "Metrics", "chart"},
 }
 
-func (g *openGroup) visibleItems() []openItem {
-	if g == nil || g.folded {
-		return nil
-	}
-	return g.items
-}
-
 func groupHeading(project client.ProjectID) Target {
 	return Target{Sidebar: SidebarGroup, Project: project}
 }
 
 func (w *WorkspaceState) visibleSidebarItem(t Target) Route {
-	w.changed.Get()
-	r := workspaceItem(t)
-	g := w.group(workspaceProject(r))
-	if len(g.visibleItems()) != 0 && g.find(r) != nil {
-		return r
+	if row := w.sidebarOpen.Get().row(t); row.actual {
+		return row.route
 	}
 	return Route{}
 }
 
 func (w *WorkspaceState) rows() []sidebarRow {
-	w.changed.Get()
-	var rows []sidebarRow
+	open := w.sidebarOpen.Get()
+	rows := make([]sidebarRow, 0, len(sidebarActions)+len(sidebarPlaces)+len(open.visible)+1)
 	for _, action := range sidebarActions {
-		rows = append(rows, sidebarRow{action.target, 0, action.name})
+		rows = append(rows, sidebarRow{target: action.target, group: 0, label: action.name})
 	}
 	for _, p := range sidebarPlaces {
-		rows = append(rows, sidebarRow{Target{Place: p.place}, 1, p.label})
+		rows = append(rows, sidebarRow{target: Target{Place: p.place}, group: 1, label: p.label})
 	}
-	for i := range w.groups {
-		g := &w.groups[i]
-		items := g.visibleItems()
-		if len(items) == 0 {
-			rows = append(rows, sidebarRow{groupHeading(g.project), i + 2, content.Plain(string(g.project))})
+	group := 1
+	for _, row := range open.visible {
+		if row.route.Kind == RouteProject {
+			group++
 		}
-		for _, item := range items {
-			rows = append(rows, sidebarRow{item.route.target(), i + 2, ""})
-		}
+		rows = append(rows, sidebarRow{target: row.target, group: group, route: row.route, actual: row.actual})
 	}
-	return append(rows, sidebarRow{Target{Sidebar: SidebarServer}, len(w.groups) + 2, "Server"})
+	return append(rows, sidebarRow{target: Target{Sidebar: SidebarServer}, group: group + 1, label: "Server"})
 }
 
 func (w *WorkspaceState) sidebarScreen() Screen {
 	p := w.opts.Places
 	commands := map[keys.CommandID]Handler{
 		"list.open":           w.activateSidebar,
-		"fold.toggle":         w.toggleGroup,
+		"fold.toggle":         w.toggleSidebarFold,
 		"list.filter_project": func(a *App, r Run) { p.filterPicker(a, r.Target.Place, r.Target) },
 		"toggle.hidden":       func(a *App, r Run) { p.togglePlaceHidden(a, r.Target.Place) },
 		"row.hide": func(a *App, r Run) {
@@ -158,8 +175,7 @@ func (w *WorkspaceState) sidebarSearchStops(m *client.Model) []rowSearchStop {
 	for _, row := range rows {
 		label := row.label
 		if label == "" {
-			r := workspaceItem(row.target)
-			label = strings.TrimSpace(w.itemLabel(r, workspaceFace(m, r)) + " " + itemSuffix(r))
+			label = sidebarItemName(w.itemLabel(row.route, workspaceFace(m, row.route)), row.route)
 		}
 		stops = append(stops, rowSearchStop{row.target, label})
 	}
@@ -169,8 +185,8 @@ func (w *WorkspaceState) sidebarSearchStops(m *client.Model) []rowSearchStop {
 func (w *WorkspaceState) sidebarWhy(a *App, r Run) string {
 	switch r.Command {
 	case "fold.toggle":
-		if w.foldGroup(r.Target) == nil {
-			return "select an open item or project heading"
+		if w.sidebarOpen.Get().tree.foldTarget(r.Target) == (Target{}) {
+			return "no items to fold here"
 		}
 	case "list.filter_project":
 		switch r.Target.Place {
@@ -208,10 +224,7 @@ func (w *WorkspaceState) sidebarFailure(a *App, t Target) Target {
 	if face.mark != sidebarFailed {
 		return Target{}
 	}
-	if r.Kind == RouteDecision {
-		return Target{Project: r.Decision.Project, Task: face.task}
-	}
-	return Target{Conv: r.Conversation}
+	return failureTarget(r, face)
 }
 
 func keyStrings(k []keys.Key) []string {
@@ -226,46 +239,39 @@ func sidebarIndex(rows []sidebarRow, target Target) int {
 	return max(0, slices.IndexFunc(rows, func(r sidebarRow) bool { return r.target == target }))
 }
 
-func (w *WorkspaceState) foldGroup(t Target) *openGroup {
-	if t.Sidebar == SidebarGroup {
-		w.changed.Get()
-		return w.group(t.Project)
-	}
-	return w.group(workspaceProject(w.visibleSidebarItem(t)))
-}
-
-func (w *WorkspaceState) toggleGroup(a *App, r Run) {
-	if g := w.foldGroup(r.Target); g != nil {
-		g.folded = !g.folded
+func (w *WorkspaceState) toggleSidebarFold(a *App, r Run) {
+	open := w.sidebarOpen.Get()
+	row := open.row(open.tree.foldTarget(r.Target))
+	switch row.route.Kind {
+	case RouteProject:
+		w.group(row.route.Project).folded = !row.folded
 		w.changed.Set(w.changed.Peek() + 1)
-		w.restoreSidebarTarget(a, a.sidebar.target.Peek())
 		w.saveWorkspace()
+	case RouteConversation:
+		w.setConversationExpanded(row.route.Conversation, row.folded)
 	}
 }
 
-// Restore a cursor even if its old stop is now hidden, expanded or closed.
+// Keep a visible stop, including an expanded heading. Old jumps may carry
+// a project page target, or a child target now represented by its ancestor.
 func (w *WorkspaceState) restoreSidebarTarget(a *App, t Target) {
-	switch r := workspaceItem(t); {
-	case t.Sidebar == SidebarGroup:
-		if g := w.group(t.Project); g != nil {
-			if items := g.visibleItems(); len(items) != 0 {
-				if current, ok := workspaceRoute(a.Route()); ok && g.find(current) != nil {
-					t = current.target()
-				} else {
-					t = items[0].route.target()
-				}
+	open := w.sidebarOpen.Get()
+	switch {
+	case t.Place != 0, t.Sidebar == SidebarFind, t.Sidebar == SidebarServer:
+		// Static stops do not depend on Open.
+	default:
+		next := open.tree.nearest(t)
+		if next == (Target{}) {
+			project := t.Project
+			if project == "" {
+				project = workspaceProject(workspaceItem(t))
 			}
-		} else {
-			t = w.sidebarCurrent(a.Route())
+			next = open.tree.nearest(groupHeading(project))
 		}
-	case r.Kind != RouteConnect:
-		if w.find(r) != nil {
-			t = w.sidebarCurrent(r)
-		} else {
-			t = w.sidebarCurrent(a.Route())
+		if next == (Target{}) {
+			next = w.sidebarPage.Get()
 		}
-	case t == (Target{}):
-		t = w.sidebarCurrent(a.Route())
+		t = next
 	}
 	a.SetTarget(SidebarRegion, t)
 }
@@ -273,11 +279,6 @@ func (w *WorkspaceState) restoreSidebarTarget(a *App, t Target) {
 func (w *WorkspaceState) activateSidebar(a *App, r Run) {
 	var command keys.CommandID
 	switch {
-	case r.Target.Sidebar == SidebarGroup:
-		if g := w.group(r.Target.Project); g != nil && g.folded {
-			w.toggleGroup(a, r)
-		}
-		return
 	case r.Target.Sidebar == SidebarFind:
 		command = "find.object"
 	case r.Target.Sidebar == SidebarServer:
@@ -285,8 +286,10 @@ func (w *WorkspaceState) activateSidebar(a *App, r Run) {
 	case r.Target.Place == RouteStart:
 		command = "conv.new"
 	default:
-		if to, ok := workspaceTargetRoute(r.Target); ok && (r.Target.Place != 0 || to == w.visibleSidebarItem(r.Target)) {
-			a.Show(to)
+		if r.Target.Place != 0 {
+			a.Show(Route{Kind: r.Target.Place})
+		} else if row := w.sidebarOpen.Get().row(r.Target); row.route.Kind != RouteConnect {
+			a.Show(row.route)
 		}
 		return
 	}
@@ -334,30 +337,11 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 				}
 			})
 		}
-		ui.Show(func() bool { w.changed.Get(); return len(w.groups) != 0 }, func() {
+		ui.Show(func() bool { return len(w.sidebarOpen.Get().tree) != 0 }, func() {
 			a.text("Open", "sidebar.section", "fg.muted").Style(style.MarginTop(24), style.PaddingX(sidebarRowPadding), style.Shrink(0))
 		})
 		ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Scroll)).Children(func() {
-			ui.For(func() []client.ProjectID {
-				w.changed.Get()
-				ids := make([]client.ProjectID, 0, len(w.groups))
-				for _, g := range w.groups {
-					ids = append(ids, g.project)
-				}
-				return ids
-			}, func(id client.ProjectID) client.ProjectID { return id }, func(project client.ProjectID) {
-				w.sidebarHeading(a, project)
-				ui.Column().Style(style.Shrink(0), style.PaddingLeft(24)).Draw(a.drawBranches).Children(func() {
-					ui.For(func() []Route {
-						w.changed.Get()
-						var routes []Route
-						for _, i := range w.group(project).visibleItems() {
-							routes = append(routes, i.route)
-						}
-						return routes
-					}, func(r Route) Route { return r }, func(r Route) { w.sidebarItem(a, r) })
-				})
-			})
+			w.sidebarOpenView(a, func() []openTreeRow { return w.sidebarOpen.Get().tree }, 0)
 		})
 		t := Target{Sidebar: SidebarServer}
 		band := w.sidebarBand(a, t)
@@ -371,61 +355,17 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 	})
 }
 
-func (w *WorkspaceState) sidebarHeading(a *App, project client.ProjectID) {
-	t := groupHeading(project)
-	title := content.Plain(string(project))
-	folded := func() bool {
-		w.changed.Get()
-		g := w.group(project)
-		return g != nil && g.folded
-	}
-	// mygo's Expanded doesn't mark the button as expandable, so describe both states.
-	heading := w.sidebarBand(a, t).Style(style.Height(22), style.MarginTop(10), style.Gap(sidebarItemGap)).
-		Role(ui.RoleButton).Label("Open items for " + title).Focusable().KeepFocus().Expanded(func() bool { return !folded() }).
-		Description(func() string {
-			if folded() {
-				return "Collapsed"
-			}
-			return "Expanded"
-		}).
-		OnClick(func() {
-			a.dispatch(a.sidebar, Run{Run: keys.Run{Command: "fold.toggle"}, Route: a.Route(), Target: t, Click: true})
-		})
-	ui.Show(folded, func() {
-		a.hintTargetAt(SidebarRegion, t, heading, sidebarRowPadding+sidebarItemIconSize+sidebarItemGap)
-	})
-	heading.Children(func() {
-		ui.Icon(func() *ui.SVG {
-			if folded() {
-				return sidebarIcons()["chevron-right"]
-			}
-			return sidebarIcons()["chevron-down"]
-		}).Style(style.Size(sidebarItemIconSize), style.Shrink(0), style.TextColor(a.paint("fg.muted"))).AccessHidden(true)
-		a.text(title, "sidebar.group", "kind.worker").Style(style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-	})
-}
-
-// The group owns the whole guide, ending at the middle of its last visible row.
-func (a *App) drawBranches(p *ui.Painter, box ui.Rect) {
-	if box.H < sidebarRowHeight {
-		return
-	}
-	line := p.Theme().Border
-	x := box.X + sidebarRowPadding + sidebarItemIconSize/2 + .5
-	last := box.Y + box.H - sidebarRowHeight/2
-	p.Line(x, box.Y, x, last, 1, line)
-	for y := box.Y + sidebarRowHeight/2; y <= last; y += sidebarRowHeight {
-		p.Line(x, y+.5, x+7, y+.5, 1, line)
-	}
-}
-
 func sidebarOn(a *App, t Target) bool {
-	return a.workspace.sidebarCurrent(a.Route()) == t || a.Target(SidebarRegion) == t && a.focusSidebar.Get()
+	return a.workspace.sidebarPage.Get() == t || a.Target(SidebarRegion) == t && a.focusSidebar.Get()
 }
 
 func (w *WorkspaceState) sidebarBand(a *App, t Target) ui.Element {
+	return w.sidebarBandAt(a, t, ui.Row().Style(style.Height(sidebarRowHeight), style.Align(style.Center)))
+}
+
+func (w *WorkspaceState) sidebarBandAt(a *App, t Target, band ui.Element) ui.Element {
 	selected := func() bool { return a.Target(SidebarRegion) == t }
-	row := ui.Row().Style(style.Height(sidebarRowHeight), style.Shrink(0), style.Align(style.Center), style.MinWidth(0),
+	row := band.Style(style.Shrink(0), style.MinWidth(0),
 		style.PaddingLeft(sidebarRowPadding-sidebarRailWidth), style.PaddingRight(sidebarRowPadding), style.Radius(4),
 		style.Background(func() style.Color {
 			if sidebarOn(a, t) {
@@ -447,89 +387,21 @@ func (w *WorkspaceState) sidebarBand(a *App, t Target) ui.Element {
 }
 
 func sidebarTextToken(a *App, t Target) string {
-	if a.workspace.sidebarCurrent(a.Route()) == t {
+	if a.workspace.sidebarPage.Get() == t {
 		return "fg.default"
 	}
 	return "fg.alt"
 }
 
 func (w *WorkspaceState) sidebarButton(a *App, t Target, name func() string) ui.Element {
-	return ui.Row().Role(ui.RoleButton).Label(name).Focusable().Style(style.Grow(1), style.MinWidth(0), style.Height(sidebarRowHeight), style.Align(style.Center), style.Gap(sidebarItemGap)).
-		OnClick(func() {
-			a.dispatch(a.sidebar, Run{Run: keys.Run{Command: "list.open"}, Target: t, Route: a.Route(), Click: true})
-		})
+	return w.sidebarOpenButton(a, t, name).
+		Style(style.Grow(1), style.MinWidth(0), style.Height(sidebarRowHeight), style.Align(style.Center), style.Gap(sidebarItemGap))
 }
 
-func (w *WorkspaceState) sidebarItem(a *App, r Route) {
-	face := ui.NewMemo(func() itemFace { return w.face(a, r) })
-	name := func() string { return w.itemLabel(r, face.Get()) }
-	suffix := itemSuffix(r)
-	mark := func() (string, string, string) {
-		switch face.Get().mark {
-		case sidebarNeeds:
-			return "◆", "state.attn", "open decision"
-		case sidebarFailed:
-			return "×", "state.blocked", "failed"
-		case sidebarRunning:
-			return "▸", "state.stale", "running"
-		default:
-			return "", "fg.muted", ""
-		}
-	}
-	t := r.target()
-	band := w.sidebarBand(a, t)
-	a.hintTargetAt(SidebarRegion, t, band, sidebarRowPadding+sidebarItemIconSize+sidebarItemGap)
-	band.Children(func() {
-		w.sidebarButton(a, t, func() string { return strings.TrimSpace(name() + " " + suffix) }).
-			Description(func() string {
-				if face.Get().gone {
-					return "gone from the server"
-				}
-				_, _, desc := mark()
-				return desc
-			}).Children(func() {
-			switch r.Kind {
-			case RouteConversation:
-				sidebarIcon(a, "chat", sidebarItemIconSize)
-			case RouteDecision:
-				sidebarIcon(a, "decision", sidebarItemIconSize)
-			case RouteProject:
-				sidebarIcon(a, "folder", sidebarItemIconSize)
-			}
-			id := func() {
-				ui.Text(suffix).Style(Type("mono.small").Style(), style.Shrink(0), style.TextColor(func() style.Color {
-					if face.Get().gone {
-						return a.Color("fg.muted")
-					}
-					return a.Color("kind.literal")
-				}))
-			}
-			if suffix != "" && r.Kind == RouteConversation {
-				id()
-			}
-			ui.Text(name).Style(Type("ui").Style(), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"), style.TextColor(func() style.Color {
-				if face.Get().muted {
-					return a.Color("fg.muted")
-				}
-				return a.Color(sidebarTextToken(a, t))
-			}))
-			if suffix != "" && r.Kind == RouteDecision {
-				id()
-			}
-			ui.Box().Style(style.Grow(1), style.MinWidth(0))
-			ui.Show(func() bool { return face.Get().mark != noSidebarMark }, func() {
-				ui.Text(func() string { text, _, _ := mark(); return text }).Style(Type("mono.small").Style(), style.Shrink(0),
-					style.TextColor(func() style.Color { _, token, _ := mark(); return a.Color(token) })).AccessHidden(true)
-			})
-		})
+func (w *WorkspaceState) sidebarOpenButton(a *App, t Target, name func() string) ui.Element {
+	return ui.Row().Role(ui.RoleButton).Label(name).Focusable().OnClick(func() {
+		a.dispatch(a.sidebar, Run{Run: keys.Run{Command: "list.open"}, Target: t, Route: a.Route(), Click: true})
 	})
-	if r.Kind == RouteConversation && w.client != nil {
-		ui.Watch(func() bool { return face.Get().lookup }, func(need, _ bool) {
-			if need && !face.Get().gone {
-				w.client.WantLabel(r.Conversation)
-			}
-		})
-	}
 }
 
 func (w *WorkspaceState) countTags(a *App) {

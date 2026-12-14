@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +174,7 @@ func TestFK2FS5FM10WorkspaceIdentityOrderAndMarks(t *testing.T) {
 	w.Track(workD) // joins Alpha, not the end of Beta
 	w.Track(workA)
 	tt.Frame()
-	if a.Route().Kind != RouteHome || workspaceTextCount(tt, "Alpha original") != 1 || !tt.HasExactText("#2") || !tt.HasExactText("◆") {
+	if a.Route().Kind != RouteHome || workspaceTextCount(tt, "Alpha original #7") != 1 || !tt.HasExactText("#2") || !tt.HasExactText("◆") {
 		t.Fatalf("background receipt, identity suffix or open mark lost: %q", tt.Texts())
 	}
 	workspaceKeys(tt, ui.KeyBracketRight, ui.KeyB)
@@ -188,7 +190,7 @@ func TestFK2FS5FM10WorkspaceIdentityOrderAndMarks(t *testing.T) {
 	})
 	tt.Frame()
 	if a.Focus() != SidebarRegion || a.Target(SidebarRegion).Conv != workA.Conversation || a.Route() != workA ||
-		!tt.HasExactText("Alpha renamed") || tt.HasExactText("Alpha original") || tt.HasExactText("◆") {
+		!tt.HasExactText("Alpha renamed #7") || tt.HasExactText("Alpha original #7") || tt.HasExactText("◆") {
 		t.Fatalf("data changed focus/order or left a stale mark: %q", tt.Texts())
 	}
 	workspaceKeys(tt, ui.KeyJ, ui.KeyEnter)
@@ -217,7 +219,7 @@ func TestWorkspaceRetainsGoneDecisionLabelAndStop(t *testing.T) {
 		t.Fatalf("inbox did not name and mark the open item: %q", tt.Texts())
 	}
 	tt.Key(ui.Ctrl, ui.KeyH)
-	workspaceKeys(tt, ui.Key5, ui.KeyJ) // Home, across the places to the first open item
+	workspaceKeys(tt, ui.Key6, ui.KeyJ) // Home, across the places and heading to the first open item
 	if a.Target(SidebarRegion) != workD.target() {
 		t.Fatal("could not select the decision")
 	}
@@ -253,7 +255,7 @@ func TestFM11WorkspaceCloseDraftAndRestart(t *testing.T) {
 	a.Navigate(workB)
 	tt.Frame()
 	tt.Key(ui.Ctrl, ui.KeyH)
-	workspaceKeys(tt, ui.KeyK, ui.KeyX) // close Alpha while reading Beta
+	workspaceKeys(tt, ui.Key2, ui.KeyK, ui.KeyX) // cross Beta's heading to close Alpha
 	if a.Route() != workB || a.Focus() != SidebarRegion {
 		t.Fatal("closing an inactive item moved the stage or took the keys")
 	}
@@ -281,6 +283,100 @@ func TestFM11WorkspaceCloseDraftAndRestart(t *testing.T) {
 	if b.Route() != workA || b.Target(StageRegion) != anchor {
 		t.Fatal("open item cursor did not survive restart")
 	}
+}
+
+func TestWorkspaceOpenTreeExpansionRestart(t *testing.T) {
+	const legacy = `{"sidebarVisible":false,"sidebarWidth":248,"detailsVisible":true,"groups":[
+		{"project":"alpha","items":[{"kind":"conversation","id":9},{"kind":"conversation","id":7},{"kind":"conversation","id":13},{"kind":"conversation","id":11}]},
+		{"project":"beta","items":[{"kind":"conversation","id":9}]},
+		{"project":"gamma","folded":true,"items":[{"kind":"project"},{"kind":"conversation","id":9}]}
+	]}`
+	root := t.TempDir()
+	t.Setenv("TAU_TOKEN_DIR", filepath.Join(root, "tokens"))
+	dir := filepath.Join(root, "profile")
+	profile, err := local.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := profile.Remember("https://example.test", "tree-test", "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Write(local.Workspace, []byte(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	restart := func() local.Server {
+		t.Helper()
+		p, err := local.Open(dir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, ok, err := p.Current()
+		if !ok || err != nil {
+			t.Fatalf("reopen profile: ok=%t, err=%v", ok, err)
+		}
+		return s
+	}
+	read := func(s local.Server) *WorkspaceState {
+		return InstallWorkspace(&ShellOptions{}, PairedSession{Server: s}, WorkspaceOptions{})
+	}
+	child, other, otherChild := treeConv("alpha", 9), treeConv("alpha", 11), treeConv("alpha", 13)
+	betaChild, gammaChild := treeConv("beta", 9), treeConv("gamma", 9)
+	gammaRoot := treeConv("gamma", 7)
+	m := client.Model{Conversations: []client.ConvRow{
+		polled("alpha", 7, 0, "First", client.Idle), polled("alpha", 9, 7, "First child", client.Idle),
+		polled("alpha", 11, 0, "Second", client.Idle), polled("alpha", 13, 11, "Second child", client.Idle),
+		polled("beta", 7, 0, "Same ID in Beta", client.Idle), polled("beta", 9, 7, "Beta child", client.Idle),
+		polled("gamma", 7, 0, "Gamma", client.Idle), polled("gamma", 9, 7, "Gamma child", client.Idle),
+	}}
+	alpha, beta, gamma := groupHeading("alpha"), groupHeading("beta"), groupHeading("gamma")
+	w := read(server)
+	wantTreeRows(t, w.openTree(&m), alpha, workA.target(), other.target(), beta, workB.target(), gamma)
+	w.setConversationExpanded(workA.Conversation, true)
+	w.setConversationExpanded(other.Conversation, true)
+	w = read(restart())
+	wantTreeRows(t, w.openTree(&m), alpha, workA.target(), child.target(), other.target(), otherChild.target(), beta, workB.target(), gamma)
+	w.setConversationExpanded(other.Conversation, false)
+
+	// Restart without the poll, then close the real root. A save during the gap
+	// must not prune the expansion that its surviving child will use later.
+	tt, a, w := workspaceTest(t, 1280, restart(), workA, ui.NewStore(client.Model{}), WorkspaceOptions{}, nil)
+	wantTreeRows(t, w.openTree(&client.Model{}), alpha, child.target(), workA.target(), otherChild.target(), other.target(), beta, betaChild.target(), gamma)
+	w.close(a, Run{})
+	if w.find(workA) != nil || w.find(child) == nil {
+		t.Fatalf("closing root changed the wrong real routes: %v", w.itemRoutes())
+	}
+	tt.Close()
+
+	w = read(restart())
+	tree := w.openTree(&m)
+	rows := wantTreeRows(t, tree, alpha, workA.target(), child.target(), other.target(), beta, workB.target(), gamma)
+	if rows[1].actual || rows[1].route != workA || !rows[6].actual || !rows[6].folded {
+		t.Fatalf("root should be context, and the legacy project should stay open and folded: %+v, %+v", rows[1], rows[6])
+	}
+	if got := rows[6].hiddenRoutes(); !slices.Equal(got, []Route{gammaChild}) {
+		t.Fatalf("folded project's hidden routes = %v; want its real child only", got)
+	}
+	for _, target := range []Target{gammaRoot.target(), gammaChild.target()} {
+		if got := tree.nearest(target); got != gamma {
+			t.Fatalf("nearest to %v in folded project = %v, want heading", target, got)
+		}
+	}
+	if w.sidebarVisible || w.sidebarWidth != 248 || !w.DetailsVisible() {
+		t.Fatal("saving choices did not preserve legacy workspace settings")
+	}
+
+	// Removing the last actual item removes the group and its choice; reopening
+	// the same project should not resurrect either the old fold or a fake item.
+	tt, a, w = workspaceTest(t, 1280, restart(), betaChild, ui.NewStore(m), WorkspaceOptions{}, nil)
+	w.setConversationExpanded(workB.Conversation, true)
+	wantTreeRows(t, w.openTree(&m), alpha, workA.target(), child.target(), other.target(), beta, workB.target(), betaChild.target(), gamma)
+	w.close(a, Run{})
+	tt.Close()
+	w = read(restart())
+	wantTreeRows(t, w.openTree(&m), alpha, workA.target(), child.target(), other.target(), gamma)
+	w.Track(betaChild)
+	wantTreeRows(t, w.openTree(&m), alpha, workA.target(), child.target(), other.target(), gamma, beta, workB.target())
 }
 
 func TestWorkspaceDoesNotOverwriteUnreadableState(t *testing.T) {

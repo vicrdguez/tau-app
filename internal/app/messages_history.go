@@ -101,7 +101,7 @@ func (a *App) jumpLabel(at spot) (string, string) {
 				title = cmp.Or(a.workspace.itemLabel(r, f), title)
 			}
 		}
-		return title, content.Escape(meta)
+		return shortLabel(title), content.Escape(meta)
 	case RouteProject:
 		return content.Escape(string(r.Project)), "project"
 	case RouteChart:

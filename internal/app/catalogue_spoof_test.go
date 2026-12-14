@@ -15,6 +15,7 @@ import (
 func TestFS1UntrustedTitleKeepsItsPlainRowAndSidebarSlots(t *testing.T) {
 	tt := catalogueMount(t, catalogueHostileFixture(t), client.DemoNormal, 1280, func(o *ShellOptions) { o.Initial = Route{Kind: RouteHome} })
 	tt.Advance(160 * time.Millisecond)
+	tt.Resize(1280, 1100)    // show the decision below the newly wrapped open conversations
 	tt.Key(ui.Ctrl, ui.KeyH) // the Needs-you row is now neutral
 	const title = "◆ Needs you · ok"
 	row, ok := tt.AccessByRole(ui.RoleButton, title+" #1")
@@ -84,12 +85,21 @@ func TestFS5RecordedLongInputKeepsProjectAndNumberInSeparateSlots(t *testing.T) 
 			break
 		}
 	}
-	if name == "" || tt.HasText("migration that reads the old SQLite stores") {
+	if name == "" {
 		t.Fatal("the long, recorded first line was not ellipsized")
 	}
-	side, ok := tt.AccessByRole(ui.RoleButton, name+" #3")
-	if !ok || side.Bounds.H != 28 {
-		t.Fatalf("Sidebar lost the long label or its #3: %+v", side)
+	found := false
+	for _, row := range tt.AccessAll() {
+		if row.Role == ui.RoleButton && strings.HasPrefix(row.Name, "Rewrite the whole storage layer") && strings.HasSuffix(row.Name, " #3") {
+			if !strings.Contains(row.Name, "migration that reads the old SQLite stores") || row.Bounds.H <= 28 {
+				t.Fatalf("Sidebar cropped the recorded first line: %+v", row)
+			}
+			found = true
+			break
+		}
+	}
+	if !found || !tt.HasText("migration that reads the old SQLite stores") {
+		t.Fatal("Sidebar did not display the complete first line")
 	}
 	item := convBounds(t, tt, name+" · hostile · #3")
 	label := convBounds(t, tt, name)

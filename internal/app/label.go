@@ -36,6 +36,10 @@ type labelFacts struct {
 }
 
 func labelOf(m *client.Model, ref client.ConvRef, facts labelFacts) label {
+	return boundLabel(conversationTitleOf(m, ref, facts))
+}
+
+func conversationTitleOf(m *client.Model, ref client.ConvRef, facts labelFacts) label {
 	var polled string
 	if i := slices.IndexFunc(m.Conversations, func(row client.ConvRow) bool { return row.Ref == ref }); i >= 0 {
 		polled = m.Conversations[i].Name
@@ -44,21 +48,30 @@ func labelOf(m *client.Model, ref client.ConvRef, facts labelFacts) label {
 	if i := slices.IndexFunc(m.Open, func(c client.Conv) bool { return c.Ref == ref }); i >= 0 {
 		open = &m.Open[i]
 	}
-	return conversationLabel(polled, open, facts)
+	return conversationTitle(polled, open, facts)
 }
 
-// conversationLabel is shared by labelOf and the list, which already indexes
-// open and polled rows by project and ID.
+// The list already has the open and polled rows indexed.
 func conversationLabel(polled string, open *client.Conv, facts labelFacts) label {
+	return boundLabel(conversationTitle(polled, open, facts))
+}
+
+func boundLabel(l label) label {
+	l.Text = shortLabel(l.Text)
+	return l
+}
+
+// Open wraps the full plain title; other surfaces retain the 80-rune cap.
+func conversationTitle(polled string, open *client.Conv, facts labelFacts) label {
 	if facts.StreamLive && open != nil {
-		if text := plainLabel(open.Name); text != "" {
+		if text := fullLabel(open.Name); text != "" {
 			return label{Text: text}
 		}
 	}
-	if text := plainLabel(polled); text != "" {
+	if text := fullLabel(polled); text != "" {
 		return label{Text: text}
 	}
-	if text := inputLabel(facts.StartText); text != "" {
+	if text := inputTitle(facts.StartText); text != "" {
 		return label{Text: text}
 	}
 	first, known := facts.FirstInput, facts.FirstInputKnown
@@ -72,25 +85,31 @@ func conversationLabel(polled string, open *client.Conv, facts labelFacts) label
 		}
 	}
 	if known {
-		if text := inputLabel(first); text != "" {
+		if text := inputTitle(first); text != "" {
 			return label{Text: text}
 		}
 	}
 	return label{Text: emptyConversationLabel, Muted: true, NeedsFirstInput: !known}
 }
 
-func inputLabel(text string) string {
+func inputTitle(text string) string {
 	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
 		text = text[:i]
 	}
-	return plainLabel(text)
+	return fullLabel(text)
 }
 
-func plainLabel(text string) string {
+func plainLabel(text string) string { return shortLabel(fullLabel(text)) }
+
+func fullLabel(text string) string {
 	text = content.Plain(text)
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
+	return text
+}
+
+func shortLabel(text string) string {
 	const maxRunes = 80
 	n, end := 0, 0
 	for i := range text {

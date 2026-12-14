@@ -12,9 +12,11 @@ Ember keeps its warm graphite, ivory text, and coral accents. Colour names in th
 
 **Spacing** on a 4 px base: `space.1` 2 · `space.2` 4 · `space.3` 8 · `space.4` 12 · `space.5` 16 · `space.6` 24 · `space.7` 32.
 
-**The frame** is in `../spec.md` §4: the resizable sidebar at its 248 px default, the stage with its 44 px header, the peek 440, the details panel 240, the bottom floats, the bottom bar 26. The sidebar has a 14 px group inset and another 24 px for children. Under `Open`, chevrons fold and unfold each project's items. A 1 px guide branches to each visible child and ends at the last one. The header switch stays in its slot when the sidebar is hidden ([spec §4.2](../spec.md#42-the-stage-header)).
+**The frame** is in `../spec.md` §4: the resizable sidebar at its 248 px default, the stage with its 44 px header, the peek 440, the details panel 240, the bottom floats, the bottom bar 26. The header switch stays in its slot when the sidebar is hidden ([spec §4.2](../spec.md#42-the-stage-header)).
 
-**Rows:** dense rows are 28 px, with no rules between them. Needs you entries are a 26 px head and a 22 px byline, 6 px apart. Group heads use `group` (13/18 600 steel), 26 px above. Float rows are 30 px. Ordinary rows, bands and the sidebar are square. The sidebar bands have 4 px corners.
+**Sidebar tree.** From the sidebar's left edge, the project band starts at x 14 px. Conversation and decision bands start 16 px farther in at x 30 px, with text at x 56 px. Descendant bands start another 25 px in at x 55 px, with text at x 69 px. Only expanded conversation branches draw a guide, at x 43 px under the conversation chevron. It meets each child at the center of its first line and ends at the last child. A chevron points right when folded and down when expanded.
+
+**Rows:** dense rows are 28 px, with no rules between them. Sidebar conversation rows grow to fit the full label. Their bands and hit areas span the full height, and chevrons and state marks align with the first line. Needs you entries are a 26 px head and a 22 px byline, 6 px apart. Group heads use `group` (13/18 600 steel), 26 px above. Float rows are 30 px. Ordinary rows, bands and the sidebar are square. The sidebar bands have 4 px corners.
 
 **Hairlines:** one under the stage header, one at the left of the peek and of the details panel, one at the right of the sidebar, docked or overlaid, the dividers inside a float (above its foot, between the readback's columns, between which-key's groups and commands), and the containers' edges. All are 1 px `border.hairline`. The sidebar's right edge shows a 1 px `border.strong` line on hover or drag, with a horizontal resize cursor. The tree guides are also 1 px `border.hairline`. Other lines belong to content (heading rules, table rules, code block borders, quote bars), the 2 px content bar, or the note leader.
 
@@ -52,14 +54,14 @@ Both families are bundled under SIL OFL 1.1, version 34.9.1. **Iosevka Aile** is
 | `prose.small` | Aile | 13/19 | 400 | content on the 2 px content bar: peek bodies, queue items, unsent rows |
 | `peek.h1` / `h2` / `h3` | Aile | 14/20 · 13/19 · 13/19 | 700 · 600 · 600 | headings inside the peek: rose with rule · orange · `fg` |
 | `peek.body` · `prose.table` | Aile | 13/19 | 400 | peek body · Markdown table cells (header 600) |
-| `ui` · `row.label` | Aile | 13/18 | 400 | rows, open-item labels, the breadcrumb, float rows |
-| `ui.strong` · `row.new` | Aile | 13/18 | 600 | an event row new since you left; author names |
+| `ui` · `row.label` | Aile | 13/18 | 400 | rows, sidebar labels, the breadcrumb, float rows |
+| `ui.strong` · `row.new` | Aile | 13/18 | 600 | an event row new since you left; author names; original conversations with open descendants |
 | `ui.small` | Aile | 12/16 | 400 | bylines, facts lines, the bottom bar and its echo, captions, field labels (steel) |
 | `float.title` | Aile | 14/20 | 600 | a float's head title |
 | `sidebar.brand` · `sidebar.server` | Aile | 14/18 · 11.5/16 | 600 · 400 | `tau` beside the mark · the server line |
 | `sidebar.caption` | Aile | 15/20.77 | 400 | sidebar actions and places, in a 28 px row |
 | `sidebar.section` | Aile | 13/16.55 | 400 | `Open`, `fg.muted` |
-| `sidebar.group` | Aile | 14/18.67 | 400 | project name in sage, in a 22 px heading with a chevron (down when expanded, right when folded) |
+| `sidebar.group` | Aile | 14/18.67 | 400 | project name in sage, in a 22 px heading |
 | `mono` | Iosevka | 13/20 | 400 | code blocks, tool rows |
 | `float.input` | Iosevka | 14/20 | 400 | a float's input, the `:` line included |
 | `mono.small` | Iosevka | 12/16 | 400 | times, IDs in rows, every fixed numeric column |
@@ -79,8 +81,8 @@ Chrome is told from content by lane, surface, size and case, not by face: conten
 - **Wrapping:** follow Unicode line-break rules (UAX #14). Never insert hyphens or other characters. Copied text equals the source bytes. IDs, paths, key names and inline code up to 40 characters never break: inline code is a drawn pill; IDs and paths in prose are transparent pills, only when they contain a break opportunity (`-`, `/`, `.`). A longer token wraps anywhere.
 - **Line breaks:** in every rendered Markdown (basis, inputs, agent text, records, peek), a single newline is a line break, as in a chat or a GitHub comment. Paragraphs are separated by a blank line.
 - **Blocks that don't wrap** (tables) start at the text column's left edge and grow right to the pane's content edge, or to the column's edge where a margin or a panel sits beside it (the decision's notes margin, the details panel); beyond it they scroll, and each clipped edge shows a 32 px fade, a 2 px `fg.muted` edge rule and a `caret--right`.
-- **Truncation:** labels end in `…`; paths keep their leaf (`…/notes-cli`); IDs never truncate, and a span that holds one (a faulted task's `after w1:6:design#1`) shows whole or not at all; the one exception is a faulted task's kind in a Failed row, which is cut with `…` before its `after` span drops (`spec.md` §4.7); a facts or since-line drops whole parts from its end; numbers and times drop whole, never cut. Rows drop whole fields from the right.
-- **Rows are plain text.** Extension and agent text in a row is one `ui` line: no Markdown, no bold, control characters escaped, paired inline-code backticks dropped, cut at the end.
+- **Truncation:** labels end in `…` when cut, except that sidebar conversation labels wrap (§1). Paths keep their leaf (`…/notes-cli`); IDs never truncate, and a span that holds one (a faulted task's `after w1:6:design#1`) shows whole or not at all; the one exception is a faulted task's kind in a Failed row, which is cut with `…` before its `after` span drops (`spec.md` §4.7); a facts or since-line drops whole parts from its end; numbers and times drop whole, never cut. Rows drop whole fields from the right.
+- **Rows are plain text.** Extension and agent text in a row has no Markdown or bold. Control characters are escaped and paired inline-code backticks are dropped. Rows use one `ui` line, cut at the end, except for sidebar conversation labels (§1).
 - **Markdown blocks** (CommonMark plus GFM tables, task lists, strikethrough, autolinks, footnotes, and alerts. See §9 for Mermaid.):
 
 | Block | Rendering |
@@ -225,7 +227,7 @@ IBM Carbon icons (`@carbon/icons` 11.90.0, Apache-2.0), drawn as SVG paths and t
 | a waiting or queued task | Carbon `hourglass` | `fg.muted` |
 | local draft | Carbon `edit` | sage |
 | offline, reconnecting | ring | `fg.muted` |
-| sidebar rows and kinds | `add` new, `search` find, `home`, `chat` conversation and Conversations, `time` Timeline, `folder` project and Projects, `chart--column` Metrics, outline diamond decision, `settings` Server | `fg.muted`; `fg.alt` on the current row |
+| sidebar row icons | 16 px: `add` New, `search` Find, `home` Home, `chat` Conversations, `time` Timeline, `folder` Projects, `chart--column` Metrics, `settings` Server. 14 px: outline diamond for decisions | `fg.muted`; `fg.alt` on the current row |
 | the sidebar toggle | `side-panel--close` (shown), `side-panel--open` (hidden) | `fg.muted` |
 | who speaks: your message, the agent's | Carbon `user` by `input`, Carbon `bot` by `agent`; 14 px | steel (`state.stale`); `fg.muted` |
 
@@ -259,7 +261,7 @@ Motion off, or the system's Reduce Motion, sets every duration to 0. There are n
 4. **Provenance comes from structure.** Your message's container only from a `pi.user` entry; the agent header only from `pi.assistant`; a record only from an entry of another kind. Hue is not provenance.
 5. **Inert rendering.** No HTML, no remote images, no command links. Bidi, zero-width and control characters render as visible escapes in `mono.small` on `surface.bar`.
 6. **Size cap:** a content block clips at 2,000 lines, with `… N more lines`.
-7. **Rows** hold extension and agent text only as one plain line after the client's own mark (`../spec.md` §5.3).
+7. **Rows** hold extension and agent text as plain text after the client's own mark. It fits on one line (`../spec.md` §5.3), except for sidebar conversation labels (§1).
 
 ## 9. Mermaid diagrams
 
@@ -272,7 +274,7 @@ An open streaming fence shows the ordinary code block, with no diagram failure l
 ## 10. Focus, cursor, hint labels
 
 - One keyboard focus per window: the stage, the sidebar, or the top float. The focused region's cursor is coral (§4.3); the others keep a neutral band.
-- **The sidebar's current item** (what the stage shows) has a neutral `surface.current` fill. If a fold hides that item, its heading gets the fill instead. When the sidebar has the keys, only its cursor row or heading adds the 2 px coral bar, and the stage's cursor drops its bar (a Needs you head turns from solid coral to the neutral band).
+- **The sidebar's current item** (what the stage shows) has a neutral `surface.current` fill. If a fold hides that item, its nearest visible ancestor gets the fill instead. When the sidebar has the keys, only its cursor row adds the 2 px coral bar, and the stage's cursor drops its bar (a Needs you head turns from solid coral to the neutral band).
 - In documents: a full-width current-line band, the 2 px coral bar at its left, a coral block caret (drawn as an element).
 - In Insert: a bar caret in coral, and the edge of its container in coral.
 - Hint labels: chips in `mono.small`, `surface.read` text on an `fg` fill, `radius.pill`, at the start of the target's text after its mark.
