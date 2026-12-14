@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
-	"tau/internal/keys"
 )
 
 const (
@@ -23,13 +22,13 @@ func sidebarItemName(title string, r Route) string {
 }
 
 func (w *WorkspaceState) sidebarOpenView(a *App, rows func() []openTreeRow, depth int) {
-	ui.ForStore(rows, func(row openTreeRow) Target { return row.target }, func(row *ui.Store[openTreeRow]) {
+	ui.ForStore(rows, func(row openTreeRow) Target { return row.Target }, func(row *ui.Store[openTreeRow]) {
 		if depth == 2 {
 			// Each member draws the segment alongside its own measured height.
 			// Only the final member ends at its first line, not the row midpoint.
 			last := func() bool {
 				siblings := rows()
-				return len(siblings) != 0 && siblings[len(siblings)-1].target == row.Peek().target
+				return len(siblings) != 0 && siblings[len(siblings)-1].Target == row.Peek().Target
 			}
 			ui.Column().Style(style.Shrink(0), style.MinWidth(0)).Draw(func(p *ui.Painter, box ui.Rect) {
 				x, y := box.X+sidebarGuideInset+.5, box.Y+sidebarRowHeight/2
@@ -44,16 +43,16 @@ func (w *WorkspaceState) sidebarOpenView(a *App, rows func() []openTreeRow, dept
 			return
 		}
 		w.sidebarOpenRow(a, row, depth)
-		w.sidebarOpenView(a, func() []openTreeRow { return row.Get().visibleChildren() }, depth+1)
+		w.sidebarOpenView(a, func() []openTreeRow { return row.Get().VisibleChildren() }, depth+1)
 	})
 }
 
 func (w *WorkspaceState) sidebarOpenRow(a *App, row *ui.Store[openTreeRow], depth int) {
-	t, r := row.Peek().target, row.Peek().route
+	t, r := row.Peek().Target, row.Peek().Route
 	face := ui.NewMemo(func() itemFace { return w.face(a, r) })
 	name := func() string { return w.itemLabel(r, face.Get()) }
 	marks := w.sidebarRowMarks(a, row, face)
-	canFold := func() bool { return row.Get().canFold() }
+	canFold := func() bool { return row.Get().CanFold() }
 	band := w.sidebarBandAt(a, t, ui.Row()).Style(style.MinHeight(sidebarRowHeight), style.Align(style.Start))
 	inset := float32(26)
 	lead := float32(24)
@@ -132,7 +131,7 @@ func (w *WorkspaceState) sidebarOpenRow(a *App, row *ui.Store[openTreeRow], dept
 			}
 		})
 	})
-	if r.Kind == RouteConversation && w.client != nil {
+	if r.Kind == RouteConversation && w.opts.Client != nil {
 		// First-line lookup is a cached history read, not a visit or watch.
 		// A context anchor needs it just as much as an actual item.
 		ui.Watch(func() bool {
@@ -140,16 +139,16 @@ func (w *WorkspaceState) sidebarOpenRow(a *App, row *ui.Store[openTreeRow], dept
 			return f.lookup && !f.gone
 		}, func(lookup, _ bool) {
 			if lookup {
-				w.client.WantLabel(r.Conversation)
+				w.opts.Client.WantLabel(r.Conversation)
 			}
 		})
 	}
 }
 
 func (w *WorkspaceState) sidebarDisclosure(a *App, row *ui.Store[openTreeRow], name func() string, width float32) {
-	folded := func() bool { return row.Get().folded }
+	folded := func() bool { return row.Get().Folded }
 	height := float32(sidebarRowHeight)
-	if row.Peek().route.Kind == RouteProject {
+	if row.Peek().Route.Kind == RouteProject {
 		height = sidebarProjectHeight
 	}
 	ui.Row().Style(style.Width(width), style.Height(height), style.Shrink(0), style.Align(style.Center), style.Justify(style.Center)).
@@ -160,7 +159,7 @@ func (w *WorkspaceState) sidebarDisclosure(a *App, row *ui.Store[openTreeRow], n
 		}
 		return "Expanded"
 	}).OnClick(func() {
-		a.dispatch(a.sidebar, Run{Run: keys.Run{Command: "fold.toggle"}, Route: a.Route(), Target: row.Peek().target, Click: true})
+		a.clickSidebarRow("fold.toggle", row.Peek().Target)
 	}).Children(func() {
 		ui.Icon(func() *ui.SVG {
 			if folded() {
@@ -191,7 +190,7 @@ func (w *WorkspaceState) sidebarRowMarks(a *App, row *ui.Store[openTreeRow], fac
 	}
 	hidden := a.Model.SelectFunc(func(m *client.Model) []markedRoute {
 		var marked []markedRoute
-		for _, r := range row.Get().hiddenRoutes() {
+		for _, r := range row.Get().HiddenRoutes() {
 			if f := workspaceFace(m, r); f.mark != noSidebarMark {
 				marked = append(marked, markedRoute{r, f})
 			}
@@ -200,7 +199,7 @@ func (w *WorkspaceState) sidebarRowMarks(a *App, row *ui.Store[openTreeRow], fac
 	}, slices.Equal)
 	return ui.NewMemo(func() sidebarMarkSet {
 		var set sidebarMarkSet
-		if row.Get().actual {
+		if row.Get().Actual {
 			set |= 1 << face.Get().mark
 		}
 		for _, m := range hidden.Get() {

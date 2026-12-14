@@ -1,7 +1,6 @@
 package app
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -76,23 +75,7 @@ func (a *App) whichGrid(p panelContent, entries []keys.WhichEntry, cols int) {
 	for i := 0; i < len(entries); i += cols {
 		ui.Row().Children(func() {
 			for _, e := range entries[i:min(i+cols, len(entries))] {
-				why := ui.NewMemo(func() string {
-					if e.Group {
-						return ""
-					}
-					seq := append(append([]keys.Key(nil), p.which.Prefix...), e.Key)
-					scope := p.owner.scope.Get()
-					for _, b := range a.Keymap().ActiveBindings(scope.ctx, scope.mode) {
-						if b.Command == e.Command && slices.Equal(b.Sequence, seq) {
-							seq = b.Design
-							break
-						}
-					}
-					_, why := a.available(p.owner, Run{
-						Run: keys.Run{Command: e.Command, Keys: seq}, Route: p.page.route, Target: p.keep,
-					})
-					return why
-				})
+				why := ui.NewMemo(func() string { return a.whichReason(p, e) })
 				ui.Row().Style(style.Width(200), style.MinWidth(0), style.Height(26), style.Align(style.Center),
 					style.PaddingRight(12), style.Gap(8)).Children(func() {
 					ui.Text(keys.Display([]keys.Key{e.Key})).Style(Type("mono.small").Style(), style.Width(14),

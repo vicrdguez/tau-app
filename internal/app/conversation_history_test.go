@@ -117,7 +117,7 @@ func mountHistoryReader(t *testing.T, before int, live string) *historyReaderHar
 		ui.OnCleanup(c.Close)
 		shell := ShellOptions{Model: m.store, Keys: keymap, ReduceMotion: true,
 			Initial: Route{Kind: RouteConversation, Conversation: historyReaderRef},
-			Pages: Pages{Conversation: ConversationScreen(ConversationOptions{Client: c, Drafts: LoadConversationDrafts(paired)}),
+			Pages: Pages{Conversation: ConversationScreen(ConversationOptions{Client: c, Drafts: LoadConversationDrafts(paired.ComposerDraftsFile())}),
 				Home: Screen{Ctx: keys.List, View: func(*App, Route) { ui.Text("Home") }}},
 		}
 		InstallCommands(&shell, profile)

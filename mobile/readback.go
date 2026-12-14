@@ -33,23 +33,13 @@ type phoneAnswerReview struct {
 	basis  *decisionBasis // fresh reviews only; stored answers do not adopt drafts
 }
 
-func phoneChoices(m client.Model, ref client.DecisionRef) []client.Choice {
-	var choices []client.Choice
-	for _, choice := range m.Choices {
-		if choice.Decision == ref {
-			choices = append(choices, choice)
-		}
-	}
-	return choices
-}
-
 func (p *decisionReader) answerChoices() {
 	if p.choosing.Get() || !p.a.active.Get() || !p.canEdit() {
 		return
 	}
 	m := p.a.model.Get()
 	row, basis := p.detail.Get(), p.basis.Get()
-	choices := phoneChoices(m, p.ref)
+	choices := m.DecisionChoices(p.ref)
 	_, ok := m.Review(p.ref, "", nil)
 	if !m.WriteReady() || !ok || basis == nil || len(choices) == 0 {
 		return
@@ -64,7 +54,7 @@ func (p *decisionReader) answerChoices() {
 				return
 			}
 			m := p.a.model.Peek()
-			if decisionRowFrom(m.Decisions, p.ref) != row || !slices.Equal(phoneChoices(m, p.ref), choices) {
+			if decisionRowFrom(m.Decisions, p.ref) != row || !slices.Equal(m.DecisionChoices(p.ref), choices) {
 				return
 			}
 			frozen, ok := m.Review(p.ref, choice.ID, p.drafts.orderedNotes(basis))
@@ -106,7 +96,7 @@ func (p *decisionReader) canConfirm(r *phoneAnswerReview, m client.Model, active
 		return false
 	}
 	d := decisionRowFrom(m.Decisions, p.ref)
-	return d == r.frozen.Decision() && slices.Equal(phoneChoices(m, p.ref), r.frozen.Choices())
+	return d == r.frozen.Decision() && slices.Equal(m.DecisionChoices(p.ref), r.frozen.Choices())
 }
 
 func (p *decisionReader) openAnswerReview(r *phoneAnswerReview) {

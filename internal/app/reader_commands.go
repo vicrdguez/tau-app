@@ -1,10 +1,8 @@
 package app
 
 import (
-	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -61,9 +59,13 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 				v.reader.Activate(p)
 			}
 		}),
-		"message.next":  wrap(func(v *conversationView, r Run) { v.moveTo(pinnedCount(r), ReaderMessages, r.Target.Stop) }),
-		"toolcall.next": wrap(func(v *conversationView, r Run) { v.moveTo(pinnedCount(r), ReaderTools, r.Target.Stop) }),
-		"yank":          wrap(func(v *conversationView, r Run) { v.yankBlocks(r) }),
+		"message.next": wrap(func(v *conversationView, r Run) {
+			v.reader.Move(pinnedCount(r), ReaderMessages, r.Target.Stop)
+		}),
+		"toolcall.next": wrap(func(v *conversationView, r Run) {
+			v.reader.Move(pinnedCount(r), ReaderTools, r.Target.Stop)
+		}),
+		"yank": wrap(func(v *conversationView, r Run) { v.yankBlocks(r) }),
 		"yank.clipboard": wrap(func(v *conversationView, r Run) {
 			if v.composing.Peek() {
 				// The ModalField consumes the pending Vim operator and owns its
@@ -94,7 +96,9 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 		}),
 		"decision.next": wrap(func(v *conversationView, r Run) { v.nextDecision(r) }),
 		"link.external": wrap(func(v *conversationView, r Run) {
-			if !v.linkAt(r.Target.Stop) {
+			if dest := v.reader.FirstLink(r.Target.Stop); dest != "" {
+				v.confirmLink(r.Target.Stop, dest)
+			} else {
 				v.a.Say("no openable link in this block")
 			}
 		}),
@@ -118,7 +122,7 @@ func (s *conversationSlot) why(a *App, r Run) string {
 	case "conv.model", "conv.thinking":
 		return v.modelWhy()
 	case "goto.linked":
-		if r.Target.Stop.selectable() && !v.hasStop(r.Target.Stop) {
+		if r.Target.Stop.selectable() && !v.reader.HasStop(r.Target.Stop) {
 			return "that transcript stop is no longer shown"
 		}
 	case "recover.retry":
@@ -144,7 +148,7 @@ func (s *conversationSlot) why(a *App, r Run) string {
 		if r.Command == "fold.toggle" && (sequence(r) == "zR" || sequence(r) == "zM") {
 			return ""
 		}
-		if r.Target.Conv != v.ref || !v.hasStop(r.Target.Stop) {
+		if r.Target.Conv != v.ref || !v.reader.HasStop(r.Target.Stop) {
 			return "that transcript stop is no longer shown"
 		}
 	}
@@ -187,39 +191,6 @@ func pinnedCount(r Run) int {
 
 func (v *conversationView) pin(t Target) ReaderPin { return ReaderPin{Ref: t.Conv, Stop: t.Stop} }
 
-func (v *conversationView) rowAt(stop ReaderStop) (item, bool) {
-	if v.reader != nil && stop.selectable() {
-		rows := v.reader.visible.Peek()
-		if at := slices.IndexFunc(rows, func(row item) bool { return row.Key == stop }); at >= 0 {
-			return rows[at], true
-		}
-	}
-	return item{}, false
-}
-
-func (v *conversationView) hasStop(stop ReaderStop) bool { _, ok := v.rowAt(stop); return ok }
-
-func (v *conversationView) reveal(stop ReaderStop, align style.Alignment) bool {
-	if v.reader == nil || !v.reader.list.Valid() || !stop.selectable() {
-		return false
-	}
-	if i := v.reader.index(stop); i >= 0 {
-		first, last := v.reader.list.Visible()
-		if i < first || i >= last || align != style.End {
-			v.reader.list.ScrollTo(i, align)
-		}
-		return true
-	}
-	return false
-}
-
-func (v *conversationView) moveTo(n int, kind ReaderJump, from ReaderStop) bool {
-	if from.selectable() && from != v.reader.Cursor().Stop && !v.reader.Select(from) {
-		return false
-	}
-	return v.reader.Move(n, kind)
-}
-
 func (v *conversationView) openDetail(t Target) bool {
 	if t.Stop.selectable() {
 		return false
@@ -249,15 +220,12 @@ func (v *conversationView) goRelated(t Target) bool {
 	if v.openDetail(t) {
 		return true
 	}
-	row, ok := v.rowAt(t.Stop)
-	if !ok {
-		return false
+	decision, related := v.reader.Related(t.Stop)
+	if decision != (client.DecisionRef{}) {
+		return v.a.Show(Route{Kind: RouteDecision, Decision: decision})
 	}
-	if row.Entry.Decision != (client.DecisionRef{}) {
-		return v.a.Show(Route{Kind: RouteDecision, Decision: row.Entry.Decision})
-	}
-	if row.Entry.Related != (client.ConvRef{}) && row.Entry.Related != v.ref {
-		return v.a.Show(Route{Kind: RouteConversation, Conversation: row.Entry.Related})
+	if related != (client.ConvRef{}) && related != v.ref {
+		return v.a.Show(Route{Kind: RouteConversation, Conversation: related})
 	}
 	return false
 }
@@ -281,168 +249,34 @@ func (v *conversationView) nextDecision(r Run) {
 }
 
 func (v *conversationView) leaveVisual() {
-	if v.selection.Peek().selectable() {
-		v.selection.Set(ReaderStop{})
+	if v.reader.EndVisual() {
 		v.a.SetScope(StageRegion, keys.Conversation, keys.Normal)
 	}
 }
 
-func blockRange(rows []item, from, to ReaderStop) []item {
-	if !from.selectable() || !to.selectable() {
-		return nil
-	}
-	a := slices.IndexFunc(rows, func(row item) bool { return row.Key == from })
-	b := slices.IndexFunc(rows, func(row item) bool { return row.Key == to })
-	if a < 0 || b < 0 {
-		return nil
-	}
-	return rows[min(a, b) : max(a, b)+1]
-}
-
-func (v *conversationView) isVisualStop(s ReaderStop) bool {
-	anchor := v.selection.Get()
-	if !anchor.selectable() || v.reader == nil {
-		return false
-	}
-	return slices.ContainsFunc(blockRange(v.reader.visible.Get(), anchor, v.reader.cursor.Get()), func(row item) bool {
-		return row.Key == s
-	})
-}
-
-func (v *conversationView) rowSource(row item) string {
-	switch row.Key.Kind {
-	case ReaderTool:
-		if row.Outcome == toolRunning {
-			for _, t := range v.reader.convModel().Tools {
-				if t.Call == row.Key.Call {
-					return t.Output
-				}
-			}
-		}
-		if row.Output != "" {
-			return row.Output
-		}
-		return row.Block.Arguments
-	case ReaderToolGroup:
-		return row.Label
-	case ReaderHead:
-		if row.Entry.Kind == client.Record {
-			return row.Entry.Data
-		}
-		if row.Entry.Kind == client.Input {
-			return "input"
-		}
-		return "agent"
-	default:
-		if row.Source != "" {
-			return row.Source
-		}
-		return row.Label
-	}
-}
-
-func (r *ConversationReader) convModel() client.Conv {
-	m := r.store.Peek()
-	return r.conv(&m)
-}
-
 func (v *conversationView) yankBlocks(r Run) {
-	stop := r.Target.Stop
-	if anchor := v.selection.Peek(); anchor.selectable() {
-		v.copyBlocks(anchor, stop)
+	if source, active := v.reader.VisualSource(r.Target.Stop); active {
+		if source != "" {
+			v.a.ctx.WriteClipboard(source)
+		}
 		v.leaveVisual()
 		return
 	}
-	row, ok := v.rowAt(stop)
-	if !ok {
-		return
-	}
-	source := v.rowSource(row)
+	kind := ReaderBlockSource
 	switch sequence(r) {
-	case "yim", "yam":
-		source = v.messageSource(stop, sequence(r) == "yam")
 	case "yy":
-		if stop.Kind == ReaderHead {
-			source = v.messageSource(stop, false)
-		}
-	case "yip", "yap":
-		if stop.Kind != ReaderText {
-			return
-		}
-		if sequence(r) == "yap" {
-			// Around-paragraph takes following whitespace, never preceding whitespace.
-			document := row.Block.Text
-			rest := document[row.Start+len(source):]
-			source = document[row.Start : len(document)-len(strings.TrimLeftFunc(rest, unicode.IsSpace))]
-		}
+		kind = ReaderLineSource
+	case "yim":
+		kind = ReaderInnerMessage
+	case "yam":
+		kind = ReaderAroundMessage
+	case "yip":
+		kind = ReaderInnerParagraph
+	case "yap":
+		kind = ReaderAroundParagraph
 	}
-	if source != "" {
+	if source := v.reader.Source(r.Target.Stop, kind); source != "" {
 		v.a.ctx.WriteClipboard(source)
-	}
-}
-
-// A message is an input, a record or an agent turn. Its text comes from the
-// original parts, not the displayed rows (which can be clipped or folded).
-func (v *conversationView) messageSource(stop ReaderStop, around bool) string {
-	rows := v.reader.rows.Peek()
-	at := slices.IndexFunc(rows, func(row item) bool { return row.Key == stop })
-	if at < 0 {
-		return ""
-	}
-	for at > 0 && rows[at].Key.Kind != ReaderHead && !rows[at-1].EndMessage {
-		at--
-	}
-	if rows[at].Key.Kind != ReaderHead {
-		return ""
-	}
-	entries := map[client.EntryID]bool{}
-	for _, row := range rows[at:] {
-		if row.Entry.ID != 0 {
-			entries[row.Entry.ID] = true
-		}
-		if row.EndMessage {
-			break
-		}
-	}
-	var parts []string
-	for _, b := range v.reader.convModel().Blocks {
-		if entries[b.Entry] && b.Kind == client.TextBlock {
-			text := b.Text
-			if !around {
-				text = strings.TrimRightFunc(text, unicode.IsSpace)
-			}
-			parts = append(parts, text)
-		}
-	}
-	return strings.Join(parts, "\n\n")
-}
-
-func (v *conversationView) copyBlocks(from, to ReaderStop) {
-	var out strings.Builder
-	var prev item
-	for _, row := range blockRange(v.reader.visible.Peek(), from, to) {
-		if !row.Key.selectable() {
-			continue
-		}
-		source := v.rowSource(row)
-		if source == "" {
-			continue
-		}
-		if out.Len() != 0 {
-			// Consecutive Markdown blocks from one part retain the original
-			// separator. Independent transcript stops have no shared source.
-			if prev.Key.Kind == ReaderText && row.Key.Kind == ReaderText &&
-				prev.Key.Entry == row.Key.Entry && prev.Key.Block == row.Key.Block {
-				out.WriteString(row.Block.Text[prev.Start+len(prev.Source) : row.Start])
-			} else {
-				out.WriteByte('\n')
-			}
-		}
-		out.WriteString(source)
-		prev = row
-	}
-	if out.Len() != 0 {
-		v.a.ctx.WriteClipboard(out.String())
 	}
 }
 
@@ -451,15 +285,12 @@ func (v *conversationView) builtin(r Run) bool {
 		return false
 	}
 	key, count := sequence(r), int(max(1, r.Count))
-	stop := v.reader.Cursor().Stop
 	switch key {
 	case "<Esc>":
 		v.leaveVisual()
 		return true
 	case "v", "V":
-		if stop.selectable() && !v.selection.Peek().selectable() {
-			v.selection.Set(stop)
-			v.reader.position.cursor.Set(stop)
+		if v.reader.BeginVisual() {
 			v.a.SetScope(StageRegion, keys.Conversation, keys.Visual)
 		}
 		return true
@@ -470,23 +301,31 @@ func (v *conversationView) builtin(r Run) bool {
 		if key == "k" || key == "<Up>" || key == "{" || key == "<C-u>" {
 			count = -count
 		}
-		v.moveTo(count, ReaderAllStops, r.Target.Stop)
+		v.reader.Move(count, ReaderAllStops, r.Target.Stop)
 	case "gg":
-		v.reader.moveToTop()
+		v.reader.MoveToTop()
 	case "G":
 		v.reader.ScrollToEnd()
-	case "H", "M", "L":
-		v.viewportStop(key)
+	case "H":
+		v.reader.SelectInViewport(style.Start)
+	case "M":
+		v.reader.SelectInViewport(style.Center)
+	case "L":
+		v.reader.SelectInViewport(style.End)
 	case "zz":
-		v.reveal(stop, style.Center)
+		v.reader.AlignCursor(style.Center)
 	case "zt":
-		v.reveal(stop, style.Start)
+		v.reader.AlignCursor(style.Start)
 	case "zb":
-		if at := v.reader.index(stop); at >= 0 {
-			v.reader.list.ScrollTo(at, style.End)
-		}
-	case "<C-f>", "<C-b>", "<C-e>", "<C-y>":
-		v.scrollReader(key, count)
+		v.reader.AlignCursor(style.End)
+	case "<C-f>":
+		v.reader.ScrollPages(count)
+	case "<C-b>":
+		v.reader.ScrollPages(-count)
+	case "<C-e>":
+		v.reader.ScrollLines(count)
+	case "<C-y>":
+		v.reader.ScrollLines(-count)
 	case "/", "?":
 		v.promptSearch("Search conversation", func(q string) {
 			v.search, v.searchBack = q, key == "?"
@@ -497,44 +336,8 @@ func (v *conversationView) builtin(r Run) bool {
 	default:
 		return false
 	}
-	if v.selection.Peek().selectable() {
-		// Follow can keep the viewport at the end, but newly arrived rows
-		// must not move a Visual endpoint after a key chose it.
-		v.reader.position.cursor.Set(v.reader.Cursor().Stop)
-	}
+	v.reader.PinVisualEndpoint()
 	return true
-}
-
-func (v *conversationView) viewportStop(key string) {
-	first, last := v.reader.list.Visible()
-	rows := v.reader.visible.Peek()
-	var stops []ReaderStop
-	for i := max(0, first); i < min(last, len(rows)); i++ {
-		if s := rows[i].Key; s.selectable() {
-			stops = append(stops, s)
-		}
-	}
-	if len(stops) == 0 {
-		return
-	}
-	i := 0
-	if key == "M" {
-		i = len(stops) / 2
-	} else if key == "L" {
-		i = len(stops) - 1
-	}
-	v.reader.Select(stops[i])
-}
-
-func (v *conversationView) scrollReader(key string, count int) {
-	step := v.reader.list.LayoutBounds().H
-	if key == "<C-e>" || key == "<C-y>" {
-		step = Type("prose").Line
-	}
-	if key == "<C-b>" || key == "<C-y>" {
-		step = -step
-	}
-	v.reader.list.ScrollBy(step * float32(count))
 }
 
 func (v *conversationView) promptSearch(title string, submit func(string)) {
@@ -557,61 +360,8 @@ func (v *conversationView) promptSearch(title string, submit func(string)) {
 
 func (v *conversationView) jumpFind(query string, backward bool, count int) {
 	before := v.a.here()
-	v.find(query, backward, count)
+	if query != "" && !v.reader.Find(query, backward, count) {
+		v.a.Say("pattern not found: " + query)
+	}
 	v.a.left(before)
 }
-
-func (v *conversationView) find(query string, backward bool, count int) {
-	if query == "" {
-		return
-	}
-	var hits []int
-	for i, row := range v.reader.visible.Peek() {
-		if row.Key.selectable() && v.matchesSearch(row, query) {
-			hits = append(hits, i)
-		}
-	}
-	if len(hits) == 0 {
-		v.a.Say("pattern not found: " + query)
-		return
-	}
-	current := v.reader.index(v.reader.Cursor().Stop)
-	at := 0
-	if backward {
-		at = len(hits) - 1
-		for i := len(hits) - 1; i >= 0; i-- {
-			if hits[i] < current {
-				at = i
-				break
-			}
-		}
-		at = ((at-(count-1))%len(hits) + len(hits)) % len(hits)
-	} else {
-		for i, hit := range hits {
-			if hit > current {
-				at = i
-				break
-			}
-		}
-		at = (at + count - 1) % len(hits)
-	}
-	v.reader.Select(v.reader.visible.Peek()[hits[at]].Key)
-}
-
-func (v *conversationView) matchesSearch(row item, query string) bool {
-	source := v.rowSource(row)
-	if strings.Contains(source, query) {
-		return true
-	}
-	if row.Key.Kind == ReaderText {
-		doc := markdownDocument(source)
-		for i := range doc.Children(0) {
-			if strings.Contains(readerBlockText(doc, i), query) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func taskString(t client.TaskID) string { return fmt.Sprint(t) }

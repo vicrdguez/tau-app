@@ -27,14 +27,13 @@ type Env struct {
 type effectTransport func(request, func(event)) func()
 
 type Client struct {
-	env              Env
-	transport        effectTransport
-	active           map[uint64]func()
-	cancelWake       func()
-	wake             Stamp
-	closed           bool
-	writes           writeRuntime
-	fetchAttachments map[uint64]func(AttachmentData, error)
+	env        Env
+	transport  effectTransport
+	attempts   map[uint64]requestAttempt
+	cancelWake func()
+	wake       Stamp
+	closed     bool
+	writes     writeRuntime
 	// Ingress deduplication, not server truth.
 	declaredMetrics    map[Query]bool
 	declaredHomeModels map[ConvRef]bool
@@ -55,7 +54,7 @@ func openSession(env Env, driver effectTransport, fixtureOutbox []byte) *Client 
 	if env.Now == nil {
 		env.Now = time.Now
 	}
-	c := &Client{env: env, transport: driver, active: make(map[uint64]func())}
+	c := &Client{env: env, transport: driver, attempts: make(map[uint64]requestAttempt)}
 	c.transact(func(m *Model, at Stamp, fx *[]effect) {
 		c.loadWrites(m, at, fixtureOutbox, fx)
 		*fx = append(*fx, m.apply(fact{at: at, event: command{kind: start}})...)
@@ -64,33 +63,6 @@ func openSession(env Env, driver effectTransport, fixtureOutbox []byte) *Client 
 }
 
 func (c *Client) dispatch(e event) { c.deliver(0, e) }
-
-func (c *Client) deliver(id uint64, e event) {
-	if c.closed {
-		return
-	}
-	r := c.writes.attempts[id]
-	if f, ok := e.(attachmentFetched); ok {
-		if done := c.fetchAttachments[id]; done != nil {
-			c.cancel(id)
-			done(f.data, f.err)
-		}
-		return
-	}
-	if id != 0 {
-		if _, ok := c.active[id]; !ok {
-			return
-		}
-		switch e.(type) {
-		case streamFrame, streamHeartbeat:
-		default:
-			c.cancel(id)
-		}
-	}
-	c.transact(func(m *Model, at Stamp, fx *[]effect) {
-		c.reduceWriteEvent(m, fact{at: at, id: id, event: e}, r, fx)
-	})
-}
 
 // Publish all facts from the transaction before any resulting attempt.
 func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
@@ -107,9 +79,7 @@ func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 		}
 	})
 	if dropAttachmentReads {
-		for id := range c.fetchAttachments {
-			c.cancel(id)
-		}
+		c.cancelAttachmentReads()
 	}
 	if c.closed {
 		return
@@ -149,16 +119,6 @@ func (c *Client) arm(at Stamp) {
 			c.wake, c.cancelWake = Stamp{}, nil
 			c.dispatch(command{kind: tick})
 		})
-	}
-}
-
-func (c *Client) cancel(id uint64) {
-	cancel := c.active[id]
-	delete(c.active, id)
-	delete(c.writes.attempts, id)
-	delete(c.fetchAttachments, id)
-	if cancel != nil {
-		cancel()
 	}
 }
 

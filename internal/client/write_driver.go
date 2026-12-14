@@ -50,29 +50,3 @@ func (w *wireTransport) writeRequest(ctx context.Context, r request) event {
 		return readCallReply(name, resp.Body)
 	})
 }
-
-func (c *Client) runAttempt(r request) {
-	emit := func(e event) { c.deliver(r.id, e) }
-	cancel := c.transport(r, emit)
-	if r.op == writeOp || r.op == answerCheckOp || r.op == getAttachmentOp {
-		if c.writes.attempts == nil {
-			c.writes.attempts = make(map[uint64]request)
-		}
-		c.writes.attempts[r.id] = r
-		timer := c.env.After(wireCallTimeout, func() {
-			switch {
-			case r.op == getAttachmentOp:
-				emit(attachmentFetched{err: errAttachmentRead})
-			case r.transfer != nil:
-				emit(attachmentStep{})
-			case r.op == writeOp:
-				emit(writeCompleted{})
-			default:
-				emit(answerChecked{})
-			}
-		})
-		c.active[r.id] = func() { timer(); cancel() }
-	} else {
-		c.active[r.id] = cancel
-	}
-}

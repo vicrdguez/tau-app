@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -44,6 +46,7 @@ type phoneAnswerServer struct {
 	calls         chan phoneAnswerCall
 	open          func() (local.Profile, error)
 	local         local.Server
+	root          string
 }
 
 func servePhoneAnswers(t *testing.T) *phoneAnswerServer {
@@ -124,7 +127,7 @@ func servePhoneAnswers(t *testing.T) *phoneAnswerServer {
 		}
 	}))
 	t.Cleanup(server.Close)
-	s.open, _, _ = privatePhone(t)
+	s.open, _, s.root = privatePhone(t)
 	profile, err := s.open()
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +297,19 @@ func TestPhoneAnswerReviewAndWire(t *testing.T) {
 			s.noAnswerYet(t, 1)
 		})
 	}
+}
+
+func TestPhoneAnswerChoiceOrder(t *testing.T) {
+	s := servePhoneAnswers(t)
+	p := s.mount(t, newPhoneActivity(), 390)
+	answerReader(t, p)
+	approve := target(t, p, "Choose approve")
+	revise := target(t, p, "Choose revise")
+	decline := target(t, p, "Choose decline")
+	if approve.Y >= revise.Y || revise.Y >= decline.Y {
+		t.Fatalf("offered choices not drawn in server order: approve=%v, revise=%v, decline=%v", approve, revise, decline)
+	}
+	s.noAnswerYet(t, 0)
 }
 
 func TestPhoneAnswerReviewInvalidation(t *testing.T) {
@@ -494,6 +510,54 @@ func TestPhoneAnswerRecoveryFromHome(t *testing.T) {
 			s.noAnswerYet(t, 2)
 		})
 	}
+}
+
+func TestPhoneAnswerReceiptSaveFailureKeepsDraft(t *testing.T) {
+	s := servePhoneAnswers(t)
+	p := s.mount(t, newPhoneActivity(), 390)
+	answerReader(t, p)
+	answerText(t, p, "Whole document", "Keep this note")
+	answerChoose(t, p, 390, answerChoice)
+	p.Advance(420 * time.Millisecond)
+	tap(t, p, "Send answer")
+	call := s.call(t, p)
+	p.Key(0, ui.KeyBack)
+	paths, err := filepath.Glob(filepath.Join(s.root, "phone-profile", "servers", "*", string(local.Notes)))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("find phone notes: %v (%v)", paths, err)
+	}
+	path := paths[0]
+	before, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(before, []byte(`"SentBy"`)) {
+		t.Fatalf("missing durable submitted draft: %s (%v)", before, err)
+	}
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	result := answerDetail("answered", "answer-phone", `[{"text":"Keep this note"}]`)
+	s.detail.Store(result)
+	call.reply <- result
+	awaitPhone(t, p, func() bool { return p.HasText("Couldn't update which drafts were sent") })
+	visible(t, p, "Answer sent")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := s.local.Read(local.Notes); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("failed cleanup lost durable draft: %s (%v)", after, err)
+	}
+	// A direct reply is not recovered evidence on a fresh launch.
+	p.Close()
+	p = s.mount(t, newPhoneActivity(), 390)
+	if got := s.savedTexts(t); !slices.Equal(got, []string{"Keep this note"}) {
+		t.Fatalf("reopened drafts = %v", got)
+	}
+	s.noAnswerYet(t, 1)
 }
 
 func TestPhoneAnswerStillOpenNeedsNewReview(t *testing.T) {

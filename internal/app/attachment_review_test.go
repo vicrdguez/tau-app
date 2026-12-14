@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"tau/internal/attachfiles"
 )
 
 func TestAttachmentChooserReview(t *testing.T) {
@@ -19,17 +21,17 @@ func TestAttachmentChooserReview(t *testing.T) {
 	}
 	for i, variant := range []Variant{Ember, EmberLight, EmberSoft} {
 		t.Run(fmt.Sprint(variant), func(t *testing.T) {
-			var captured []attachSnapshot
-			which := make(chan attachFileKind, 1)
+			var captured []attachfiles.Snapshot
+			which := make(chan attachfiles.Kind, 1)
 			reject := true
 			w := ui.NewTester(func() {
 				ui.Current().SetTheme(variant.UITheme())
-				picker := mountAttachmentReview(func(kind attachFileKind) (string, error) {
+				picker := mountAttachmentReview(func(kind attachfiles.Kind) (string, error) {
 					which <- kind
 					return root, nil
 				})
 				ui.Button("Attach folder").OnClick(func() {
-					picker(attachFolder, func(files []attachSnapshot) error {
+					picker(attachfiles.Folder, func(files []attachfiles.Snapshot) error {
 						if reject {
 							reject = false
 							return errors.New("The draft already uses 16 MiB")
@@ -42,7 +44,7 @@ func TestAttachmentChooserReview(t *testing.T) {
 			defer w.Close()
 			clickAttach(t, w, "Attach folder")
 			waitAttachmentText(t, w, "Selected 30 of 30 files · 50 B")
-			if <-which != attachFolder || len(captured) != 0 {
+			if <-which != attachfiles.Folder || len(captured) != 0 {
 				t.Fatal("opening review copied files or chose the wrong native dialog mode")
 			}
 			if !w.Focused("Close attachment review") {
@@ -65,7 +67,7 @@ func TestAttachmentChooserReview(t *testing.T) {
 			wantAttachText(t, w, "Selected 2 of 30 files · 4 B")
 			clickAttach(t, w, "Attach selected")
 			waitAttachmentText(t, w, "Copied to this draft.")
-			want := []attachSnapshot{{Name: "nested/file-11.txt", Bytes: "11"}, {Name: "nested/file-13.txt", Bytes: "13"}}
+			want := []attachfiles.Snapshot{{Name: "nested/file-11.txt", Bytes: "11"}, {Name: "nested/file-13.txt", Bytes: "13"}}
 			attachTestWrite(t, filepath.Join(root, want[0].Name), "changed")
 			if err := os.Remove(filepath.Join(root, want[1].Name)); err != nil {
 				t.Fatal(err)
@@ -84,19 +86,62 @@ func TestAttachmentChooserReview(t *testing.T) {
 	}
 }
 
+func TestAttachmentChooserReopensSelectionAfterCaptureFailure(t *testing.T) {
+	root := attachTestDir(t)
+	attachTestWrite(t, filepath.Join(root, "first.txt"), "a")
+	path := filepath.Join(root, "nested", "second.txt")
+	attachTestWrite(t, path, "b")
+
+	var accepted [][]attachfiles.Snapshot
+	w := ui.NewTester(func() {
+		review := mountAttachmentReview(func(attachfiles.Kind) (string, error) { return root, nil })
+		ui.Button("Attach folder").OnClick(func() {
+			review(attachfiles.Folder, func(files []attachfiles.Snapshot) error {
+				accepted = append(accepted, files)
+				return nil
+			})
+		})
+	}, 700, 620)
+	defer w.Close()
+	clickAttach(t, w, "Attach folder")
+	waitAttachmentText(t, w, "Selected 2 of 2 files · 2 B")
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	clickAttach(t, w, "Attach selected")
+	waitAttachmentText(t, w, `"nested/second.txt": no such file or directory`)
+	if len(accepted) != 0 {
+		t.Fatalf("capture failure reached the draft: %+v", accepted)
+	}
+	wantAttachText(t, w, "Selected 2 of 2 files · 2 B")
+
+	// Review is a metadata preview, not a claim on the original file.
+	attachTestWrite(t, path, "replacement")
+	clickAttach(t, w, "Attach selected")
+	waitAttachmentText(t, w, "Copied to this draft.")
+	want := []attachfiles.Snapshot{
+		{Name: "first.txt", Bytes: "a"},
+		{Name: "nested/second.txt", Bytes: "replacement"},
+	}
+	if len(accepted) != 1 || !slices.Equal(accepted[0], want) {
+		t.Fatalf("retry accepted %+v, want exactly one batch %+v", accepted, want)
+	}
+}
+
 func TestAttachmentChooserCancelBeforeScanReturns(t *testing.T) {
 	pick := make(chan string)
 	path := filepath.Join(attachTestDir(t), "one.txt")
 	attachTestWrite(t, path, "x")
 	w := ui.NewTester(func() {
-		review := mountAttachmentReview(func(kind attachFileKind) (string, error) {
-			if kind != attachFile {
+		review := mountAttachmentReview(func(kind attachfiles.Kind) (string, error) {
+			if kind != attachfiles.File {
 				return "", errors.New("expected the file chooser")
 			}
 			return <-pick, nil
 		})
 		ui.Button("Attach file").OnClick(func() {
-			review(attachFile, func([]attachSnapshot) error {
+			review(attachfiles.File, func([]attachfiles.Snapshot) error {
 				t.Error("copied bytes after cancellation")
 				return nil
 			})

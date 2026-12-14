@@ -72,10 +72,10 @@ func TestReaderCompletedTurn(t *testing.T) {
 		t.Fatal("missing first input stop")
 	}
 	for range 8 {
-		r.Move(1, ReaderAllStops)
+		r.Move(1, ReaderAllStops, ReaderStop{})
 	}
 	for range 3 {
-		r.Move(-1, ReaderAllStops)
+		r.Move(-1, ReaderAllStops, ReaderStop{})
 	}
 	want := []ReaderStop{stop(ReaderHead, 8), stop(ReaderText, 8), stop(ReaderHead, 9), stop(ReaderText, 9),
 		stop(ReaderHead, 10), stop(ReaderText, 10), stop(ReaderHead, 11), stop(ReaderText, 11),

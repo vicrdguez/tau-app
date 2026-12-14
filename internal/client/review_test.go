@@ -46,6 +46,21 @@ func TestFA3_ReviewPinsTheDrawnBasisAndRejectsInboxReplacement(t *testing.T) {
 	}
 }
 
+func TestReviewKeepsChoiceRowsInSnapshotOrder(t *testing.T) {
+	ref := DecisionRef{"render-core", "w1:3:design#2"}
+	m := fixtureReviewModel(t, ref)
+	want := []Choice{{Decision: ref, ID: "revise", Index: 1}, {Decision: ref, ID: "approve", Index: 0}}
+	otherProject := DecisionRef{"notes-cli", ref.ID}
+	m.Choices = []Choice{want[0], {Decision: otherProject, ID: "unrelated", Index: 0}, want[1]}
+	r, ok := m.Review(ref, "revise", nil)
+	if !ok || !slices.Equal(r.Choices(), want) {
+		t.Fatalf("review choices = %+v, want %+v", r.Choices(), want)
+	}
+	if _, ok := m.Review(ref, "unrelated", nil); ok {
+		t.Fatal("another project's choice was accepted")
+	}
+}
+
 func TestReviewAfterEmojiUsesUTF16OnlyInAnswer(t *testing.T) {
 	s, _ := writeTestServer(t)
 	ref := DecisionRef{"render-core", "w1:3:design#2"}

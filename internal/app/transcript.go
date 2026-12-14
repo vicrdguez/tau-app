@@ -3,11 +3,11 @@ package app
 import (
 	"math"
 	"strings"
-	"unicode"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"tau/internal/client"
+	"tau/internal/content"
 )
 
 // ReaderStop names a transcript location independently of its row index.
@@ -293,64 +293,21 @@ func appendToolGroups(rows, parts []item, f folds) []item {
 }
 
 func appendMarkdownParts(dst []item, e client.Entry, b client.Block) []item {
-	if strings.TrimSpace(b.Text) == "" {
-		return dst
-	}
-	d := parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtAlerts)
-	d.Set(b.Text)
-	part, previousList := 0, 0
+	first := len(dst)
 	previous := parser.Root
-	if n := len(dst); n > 0 && dst[n-1].Key.Kind == ReaderText && !dst[n-1].EndMessage {
-		previous = dst[n-1].markdownKind
+	if first > 0 && dst[first-1].Key.Kind == ReaderText && !dst[first-1].EndMessage {
+		previous = dst[first-1].markdownKind
 	}
-	add := func(i, list int) {
-		node := d.Block(i)
-		source := b.Text[node.Start:node.End]
-		if endsInTable(d, i) {
-			// The table's last cell can set the end of the whole stop, before the end of the source row.
-			end := len(b.Text)
-			if n := strings.IndexAny(b.Text[node.End:], "\r\n"); n >= 0 {
-				end = node.End + n
-			}
-			source = b.Text[node.Start:end]
-		} else {
-			source = strings.TrimRightFunc(source, unicode.IsSpace)
-		}
-		if source == "" {
-			return
-		}
+	for p := range content.TranscriptParts(b.Text) {
 		dst = append(dst, item{
-			Key: ReaderStop{Kind: ReaderText, Entry: e.ID, Block: b.Index, Part: part}, Entry: e, Block: b,
-			Source: source, Start: node.Start, InputLane: e.Kind == client.Input,
-			MarkdownGap:  markdownGap(previous, node.Kind, list != 0 && list == previousList && d.Block(list).Tight),
-			markdownKind: node.Kind,
+			Key: ReaderStop{Kind: ReaderText, Entry: e.ID, Block: b.Index, Part: len(dst) - first}, Entry: e, Block: b,
+			Source: b.Text[p.Start:p.End], Start: p.Start, InputLane: e.Kind == client.Input,
+			MarkdownGap:  markdownGap(previous, p.Kind, p.TightBefore),
+			markdownKind: p.Kind,
 		})
-		previous, previousList = node.Kind, list
-		part++
-	}
-	for i := range d.Children(0) {
-		if d.Block(i).Kind == parser.List {
-			for j := range d.Children(i) {
-				add(j, i)
-			}
-		} else {
-			add(i, 0)
-		}
+		previous = p.Kind
 	}
 	return dst
-}
-
-func endsInTable(d *parser.Document, i int) bool {
-	// Blocks are in preorder. Walk from the stop's last descendant back up
-	// to the stop, skipping tables that have another block after them.
-	for j := d.Block(i).Next - 1; j >= i; {
-		node := d.Block(j)
-		if node.Kind == parser.Table {
-			return true
-		}
-		j = node.Parent
-	}
-	return false
 }
 
 func turnTime(start client.Stamp, last client.Entry) took {

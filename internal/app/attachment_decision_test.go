@@ -30,7 +30,7 @@ func TestAttachmentDecisionCapturePinsPassageBeforeReadback(t *testing.T) {
 	var review ReadbackOptions
 	var attachments *AttachmentUI
 	tt, a, route := mountDecisionTest(t, fixture, decisionDemoRef, 900, func(o *DecisionOptions) {
-		attachments = InstallAttachments(PairedSession{Client: o.Client, Model: o.Model, Server: o.Local})
+		attachments = InstallAttachments(o.Client, o.Model)
 		attachments.InstallDecision(o)
 		o.openReadback = func(a *App, r Run, opt ReadbackOptions) {
 			review = opt

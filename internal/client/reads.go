@@ -357,6 +357,47 @@ func (m *Model) queue(key readKey, at Stamp) {
 	}
 }
 
+// Renew a result that may have changed while a read was in flight.
+func (m *Model) renewRead(key readKey, at Stamp, fx *[]effect) {
+	m.invalidateRead(key, fx)
+	m.queue(key, at)
+}
+
+func (m *Model) invalidateRead(key readKey, fx *[]effect) (wasOnce bool) {
+	i := indexBy(m.reads, key, func(r readTask) readKey { return r.key })
+	if i < 0 {
+		return false
+	}
+	r := m.reads[i]
+	if r.id != 0 {
+		discardAttempt(fx, r.id)
+	}
+	m.reads = without(m.reads, i)
+	return r.once
+}
+
+func (m *Model) renewWatchedDecision(ref DecisionRef, at Stamp, fx *[]effect) {
+	if ref == m.session.decision {
+		m.renewRead(readKey{kind: decisionCall, decision: ref}, at, fx)
+	}
+}
+
+// Reconciled evidence supersedes pending detail. If it lacks text,
+// replace the read only for an existing demand, including a one-shot.
+func (m *Model) settleDecisionRead(ref DecisionRef, hasText bool, at Stamp, fx *[]effect) {
+	key := readKey{kind: decisionCall, decision: ref}
+	wasOnce := m.invalidateRead(key, fx)
+	if hasText {
+		return
+	}
+	if wasOnce {
+		m.queueDecisionOnce(ref, at)
+	} else if ref == m.session.decision {
+		m.queue(key, at)
+	}
+	m.startReads(at, fx)
+}
+
 func (m *Model) queueDecisionOnce(ref DecisionRef, at Stamp) {
 	key := readKey{kind: decisionCall, decision: ref}
 	m.queue(key, at)
@@ -592,6 +633,9 @@ func (m *Model) readEnabled(r readTask) bool {
 const maxBackgroundProbes = 3
 
 func (m *Model) startReads(at Stamp, fx *[]effect) {
+	if !m.session.ready || m.Link.State == Offline || m.Link.State == Revoked {
+		return
+	}
 	free := maxBackgroundProbes
 	for _, r := range m.reads {
 		if r.id != 0 && r.key.kind.isProbe() {

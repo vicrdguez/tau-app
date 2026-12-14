@@ -15,6 +15,7 @@ import (
 	"tau/internal/content"
 	"tau/internal/keys"
 	"tau/internal/local"
+	"tau/internal/metrics"
 )
 
 // Failures at the shell seam: wrong key context, handler or caption;
@@ -37,12 +38,12 @@ func mountMetricDemo(t *testing.T, server local.Server, epoch time.Time, w int, 
 		start := ctx.Now()
 		r.session = client.Demo(design.Fixture, client.Env{Local: server, Post: ctx.Post, After: ctx.After, Commit: r.model.Update, Now: func() time.Time { return epoch.Add(ctx.Now().Sub(start)) }})
 		ui.OnCleanup(r.session.Close)
-		pages := NewListPlaces(PlaceOptions{Server: server, Client: r.session})
+		pages := newTestListPlaces(server, PlaceOptions{Client: r.session})
 		o := ShellOptions{Model: r.model, Pages: pages.Screens(), Initial: Route{Kind: RouteHome}, Variant: variant, ReduceMotion: true}
-		w := InstallWorkspace(&o, PairedSession{Model: r.model, Client: r.session, Server: server}, WorkspaceOptions{Counts: pages.Counts})
-		InstallMetrics(&o, server, r.session, MetricsOptions{Places: pages, Offset: func() int { return 0 }, LastProject: func() client.ProjectID { return "render-core" }, DetailsVisible: w.DetailsVisible})
+		w := installTestWorkspace(&o, PairedSession{Model: r.model, Client: r.session, Server: server}, WorkspaceOptions{Counts: pages.Counts})
+		InstallMetrics(&o, server.MetricsFile(), r.session, MetricsOptions{Places: pages, Offset: func() int { return 0 }, LastProject: func() client.ProjectID { return "render-core" }, DetailsVisible: w.DetailsVisible})
 		InstallCommands(&o, local.Memory())
-		project := NewProjectDetail(ProjectDetailOptions{Session: PairedSession{Model: r.model, Client: r.session, Server: server},
+		project := NewProjectDetail(ProjectDetailOptions{Model: r.model, Client: r.session, Drafts: server.ProjectOptionsFile(),
 			FilterPlace: func(a *App, kind RouteKind, project client.ProjectID) {
 				pages.SetPlaceFilter(a, kind, PlaceFilter{Project: project})
 			}})
@@ -156,6 +157,64 @@ func TestFT15MetricsNativeKeysAndHistory(t *testing.T) {
 	}
 }
 
+func TestChartBackAndForwardSavePoints(t *testing.T) {
+	server, epoch := metricDemoProfile(t)
+	writeIdentityDoc(t, server, local.Jumps, `{"entries":null,"next":0}`)
+	r := mountMetricDemo(t, server, epoch, 900, Ember)
+	r.press(ui.KeySpace, ui.KeyO, ui.KeyM)
+	r.Advance(40 * time.Millisecond)
+	r.press(ui.KeyJ, ui.KeyEnter)
+	r.Advance(40 * time.Millisecond)
+	if r.app.Route().Kind != RouteChart {
+		t.Fatal("expected the chart opened from a board pin")
+	}
+	before, err := server.Read(local.Jumps)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("opening a chart should save the board stop: %v", err)
+	}
+	r.press(ui.KeySpace, ui.KeyM, ui.KeyR)
+	r.pick("last hour")
+	r.press(ui.KeySpace, ui.KeyM, ui.KeyP)
+	assertMetricText(t, r.Tester, "Pin updated")
+	chart, target := r.app.Route(), r.app.Target(StageRegion)
+	requireIdentityDoc(t, server, local.Jumps, string(before))
+	r.ctrl(ui.KeyO)
+	if r.app.Route().Kind != RouteMetrics || target.Pin == "" || r.app.Target(StageRegion) != metricPinTarget(target.Pin) {
+		t.Fatal("Chart Back did not land on the updated board pin")
+	}
+	requireIdentityDoc(t, server, local.Jumps, string(before))
+	r.ctrl(ui.KeyI)
+	if r.app.Route() != chart || r.app.Target(StageRegion) != target {
+		t.Fatal("Forward lost the live chart or its cursor")
+	}
+	after, err := server.Read(local.Jumps)
+	if err != nil || string(after) == string(before) {
+		t.Fatalf("Forward did not save the new history: %v", err)
+	}
+	w := readIdentityWorkspace(server)
+	got := w.readJumps().List()
+	if got.Next != len(got.Entries)-1 || len(got.Entries) < 2 ||
+		got.Entries[got.Next] != (spot{Route: chart, Target: target}) ||
+		got.Entries[got.Next-1] != (spot{Route: Route{Kind: RouteMetrics}, Target: metricPinTarget(target.Pin)}) {
+		t.Fatalf("Forward did not persist both updated stops and the visited index: %+v", got)
+	}
+
+	// Without a prior board, Chart Back uses normal Navigate and saves.
+	writeIdentityDoc(t, server, local.Jumps, `{"entries":null,"next":0}`)
+	r = mountMetricDemo(t, server, epoch, 900, Ember)
+	r.app.Show(chart)
+	r.Frame()
+	from := r.app.Target(StageRegion)
+	r.ctrl(ui.KeyO)
+	if r.app.Route().Kind != RouteMetrics {
+		t.Fatal("Chart Back without a board stop did not open Metrics")
+	}
+	got = readIdentityWorkspace(server).readJumps().List()
+	if got.Next != 1 || len(got.Entries) != 1 || got.Entries[0] != (spot{Route: chart, Target: from}) {
+		t.Fatalf("Chart Back fallback did not save the departed chart at the live end: %+v", got)
+	}
+}
+
 func TestFT15MetricsFreezesOpenerAndClickSelectsItsOwnPin(t *testing.T) {
 	server, epoch := metricDemoProfile(t)
 	r := mountMetricDemo(t, server, epoch, 900, Ember)
@@ -164,14 +223,14 @@ func TestFT15MetricsFreezesOpenerAndClickSelectsItsOwnPin(t *testing.T) {
 	r.press(ui.KeySpace, ui.KeyM)
 	// A new painted stage stop after the first key must not retarget the
 	// pending command. Take that stop from the actual saved chart value.
-	pins, err := readMetricPins(server)
+	pins, err := readMetricPins(server.MetricsFile())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var forecasts string
-	for _, c := range pins.Pins {
+	var forecasts metrics.Key
+	for _, c := range pins.Visible("") {
 		if c.Project == "forecasts" {
-			forecasts = c.key()
+			forecasts = c.Key()
 		}
 	}
 	if forecasts == "" {
@@ -187,14 +246,14 @@ func TestFT15MetricsFreezesOpenerAndClickSelectsItsOwnPin(t *testing.T) {
 	// The command line also carries its first-key target even if the board
 	// cursor gets a different selection while the float holds the keys.
 	r.Key(ui.Shift, ui.KeySemicolon)
-	r.app.SetTarget(StageRegion, metricPinTarget(pins.Pins[0].key()))
+	r.app.SetTarget(StageRegion, metricPinTarget(pins.Visible("")[0].Key()))
 	r.Frame()
 	r.pick("open")
 	if r.app.Route().Project != "forecasts" {
 		t.Fatal("command line opened a different pin")
 	}
 	r.ctrl(ui.KeyO)
-	if got := r.app.Target(StageRegion).Pin; got != metricChartKey(forecasts) {
+	if got := r.app.Target(StageRegion).Pin; got != forecasts {
 		t.Fatalf("Back restored %q instead of its initiating pin", got)
 	}
 	clickMetric(t, r.Tester, "pi.ai.cost")
@@ -206,6 +265,21 @@ func TestFT15MetricsFreezesOpenerAndClickSelectsItsOwnPin(t *testing.T) {
 	r.press(ui.KeyEnter)
 	if r.app.Route().Metric != "pi.ai.cost" {
 		t.Fatal("Back did not restore the clicked pin")
+	}
+}
+
+func TestMetricsPeekEnterUsesLiveBoardPin(t *testing.T) {
+	server, epoch := metricDemoProfile(t)
+	r := mountMetricDemo(t, server, epoch, 900, Ember)
+	r.press(ui.KeySpace, ui.KeyO, ui.KeyM, ui.KeyG, ui.KeyG)
+	r.press(ui.KeyJ) // cost pin
+	r.Key(ui.Shift, ui.KeyK)
+	if r.app.Focus() != FloatRegion || !r.HasExactText("Peek") {
+		t.Fatal("board did not open narrow Peek")
+	}
+	r.press(ui.KeyK, ui.KeyEnter) // move to tokens from inside Peek, then open
+	if route := r.app.Route(); route.Kind != RouteChart || route.Metric != "pi.ai.tokens" || r.app.Focus() != StageRegion {
+		t.Fatalf("Peek opened its old pin instead of the current selection: %+v", route)
 	}
 }
 
@@ -472,8 +546,9 @@ func TestMetricsDisplayEscapesWithoutChangingChartKey(t *testing.T) {
 	}
 	r.ctrl(ui.KeyO)
 	r.press(ui.KeyX, ui.KeyU)
-	pins, err := readMetricPins(server)
-	if err != nil || len(pins.Pins) != 1 || pins.Pins[0].Filters["kind"].Text != "kept\u200bvalue" || pins.Pins[0].By != "attr\u202e" {
+	pins, err := readMetricPins(server.MetricsFile())
+	shown := pins.Visible("")
+	if err != nil || len(shown) != 1 || shown[0].Filter("kind").Text != "kept\u200bvalue" || shown[0].By != "attr\u202e" {
 		t.Fatalf("unpin/undo changed the cut: %+v (%v)", pins, err)
 	}
 }

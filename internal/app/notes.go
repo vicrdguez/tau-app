@@ -70,7 +70,7 @@ type decisionNotesFile struct {
 }
 
 type decisionDrafts struct {
-	server      local.Server
+	file        local.NotesFile
 	attachments *AttachmentUI
 	state       *ui.Signal[decisionNotesFile]
 	// Undo stacks belong to this session, not the persisted drafts.
@@ -80,11 +80,11 @@ type decisionDrafts struct {
 	bad  bool
 }
 
-func newDecisionDrafts(server local.Server) *decisionDrafts {
-	d := &decisionDrafts{server: server, undo: make(map[string][][]noteDraft), redo: make(map[string][][]noteDraft), err: ui.NewSignal("")}
+func newDecisionDrafts(file local.NotesFile) *decisionDrafts {
+	d := &decisionDrafts{file: file, undo: make(map[string][][]noteDraft), redo: make(map[string][][]noteDraft), err: ui.NewSignal("")}
 	var saved decisionNotesFile
-	if server.URL() != "" {
-		b, err := server.Read(local.Notes)
+	if file.Bound() {
+		b, err := file.Read()
 		if err == nil && len(b) > 0 {
 			err = json.Unmarshal(b, &saved)
 			if err == nil && saved.Drafts == nil {
@@ -136,10 +136,10 @@ func (d *decisionDrafts) save(key string, notes []noteDraft, wrote bool) {
 		s.Written++
 	}
 	d.state.Set(s)
-	if !d.bad && d.server.URL() != "" {
+	if !d.bad && d.file.Bound() {
 		raw, err := json.Marshal(s)
 		if err == nil {
-			err = d.server.Write(local.Notes, raw)
+			err = d.file.Write(raw)
 		}
 		if err != nil {
 			d.err.Set("Notes couldn’t be saved to this device. They’re still here in this session.")
@@ -165,6 +165,16 @@ func (d *decisionDrafts) step(ref client.DecisionRef, back bool) bool {
 	return true
 }
 
+// freezeReview binds cleanup to the drafts supplied at review open, not to
+// the mounted reader or to the notes present when a reply finally arrives.
+func (d *decisionDrafts) freezeReview(ref client.DecisionRef) ([]client.Note, [][]client.SnapshotRef, func(client.Review)) {
+	frozen := orderedDecisionNotes(d.notes(ref))
+	notes, images := decisionReadbackNotes(ref, frozen)
+	return notes, images, func(review client.Review) {
+		d.clearSent(ref, sentDecisionDrafts(review, frozen))
+	}
+}
+
 func decisionReadbackNotes(ref client.DecisionRef, drafts []noteDraft) ([]client.Note, [][]client.SnapshotRef) {
 	var notes []client.Note
 	var attachments [][]client.SnapshotRef
@@ -175,11 +185,21 @@ func decisionReadbackNotes(ref client.DecisionRef, drafts []noteDraft) ([]client
 	return notes, attachments
 }
 
-func (s *decisionScreenState) clearRecovered(m client.Model, ref client.DecisionRef, id client.WriteID) {
-	drafts := orderedDecisionNotes(s.drafts.notes(ref))
+// A tracked recovery must match the review as sent, including its pick.
+// An untracked recovery instead checks the current persisted draft below.
+func reviewMatchesRecoveredReceipt(m *client.Model, p client.Pending, rv client.Review) bool {
+	if p.AnswerPick != rv.Pick() {
+		return false
+	}
+	notes, refs := reviewDrafts(rv)
+	return m.AnswerReceiptMatches(p.ID, p.Decision, notes, refs)
+}
+
+func (d *decisionDrafts) clearRecovered(m client.Model, ref client.DecisionRef, id client.WriteID) {
+	drafts := orderedDecisionNotes(d.notes(ref))
 	notes, images := decisionReadbackNotes(ref, drafts)
 	if len(drafts) > 0 && m.AnswerReceiptMatches(id, ref, notes, images) {
-		s.drafts.clearSent(ref, drafts)
+		d.clearSent(ref, drafts)
 	}
 }
 

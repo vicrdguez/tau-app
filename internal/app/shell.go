@@ -9,6 +9,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/keys"
+	"tau/internal/workspace"
 )
 
 // Screen is a native view plus its command table. Why must be a reactive
@@ -87,7 +88,7 @@ type App struct {
 	stageWidth   func() float32
 	root         ui.Element
 	saveSidebar  func(bool)
-	jumps        jumpHistory
+	jumps        workspace.History[Target]
 	hints        *ui.Signal[*hintSession]
 	hintStops    map[ui.Element]*hintStop
 	workspace    *WorkspaceState
@@ -122,7 +123,7 @@ type regionState struct {
 	drawn          Target
 	host           ui.Element
 	inputs         []regionInput
-	last           ui.Element
+	lastFocus      ui.Element
 	readerLinewise func() bool // reads the mounted reader's selection, if any
 }
 
@@ -158,9 +159,9 @@ func Mount(o ShellOptions) *App {
 	}
 	ctx := ui.Current()
 	if o.Target == (Target{}) {
-		o.Target = o.Initial.target()
+		o.Target = defaultTarget(o.Initial)
 		if o.Workspace != nil {
-			o.Target = o.Workspace.cursor(o.Initial, o.Target)
+			o.Target = o.Workspace.items.Cursor(o.Initial, o.Target)
 		}
 	}
 	o.Sidebar.Ctx, o.Sidebar.Mode = keys.Sidebar, keys.Normal
@@ -251,7 +252,7 @@ func (a *App) FocusSidebar() {
 		if a.workspace != nil {
 			a.sidebar.target.Set(a.workspace.sidebarPage.Get())
 		} else {
-			a.sidebar.target.Set(a.Route().target())
+			a.sidebar.target.Set(defaultTarget(a.Route()))
 		}
 	}
 }
@@ -323,12 +324,52 @@ func (s *regionState) focus() {
 	// The old region can still be disabled in this reactive update. Restore
 	// native focus once the focus-dependent styles have caught up to it.
 	target := s.host
-	if s.last.Valid() {
-		target = s.last
+	if s.lastFocus.Valid() {
+		target = s.lastFocus
 	} else if len(s.inputs) != 0 {
 		target = s.inputs[0].Element
 	}
 	target.AutoFocus(ui.FocusOptions{PreventScroll: true})
+}
+
+// preferFocus records an explicit landing, including the region host for
+// readers and checklists that should not fall back to the first input.
+func (s *regionState) preferFocus(el ui.Element) { s.lastFocus = el }
+
+func (s *regionState) preferHostAfterBlur(el ui.Element) {
+	if s.lastFocus == el {
+		s.preferFocus(s.host)
+	}
+}
+
+func (s *regionState) trackInput(input regionInput) {
+	s.inputs = append(s.inputs, input)
+	el := input.Element
+	ui.Watch(el.Focused, func(focused, _ bool) {
+		if focused {
+			s.preferFocus(el)
+		}
+	})
+	ui.OnCleanup(func() {
+		s.inputs = slices.DeleteFunc(s.inputs, func(x regionInput) bool { return x.Element == el })
+		if s.lastFocus == el {
+			s.preferFocus(ui.Element{})
+		}
+	})
+}
+
+func (a *App) restoreFieldFocus(s *regionState, el ui.Element) {
+	ui.Watch(a.active, func(active, previous *regionState) {
+		if active == s && previous != nil && previous != s && s.lastFocus == el {
+			// The region can still be inert in the shell's focus watcher.
+			// Retry after the Disabled binding settles, if it still owns focus.
+			a.ctx.Post(func() {
+				if el.Valid() && s.lastFocus == el && a.active() == s && !el.Focused() {
+					el.Focus(ui.FocusOptions{PreventScroll: true})
+				}
+			})
+		}
+	})
 }
 
 // FocusInput gives the shell first refusal on an editable native element's
@@ -339,24 +380,13 @@ func (a *App) FocusInput(r Region, el ui.Element) {
 	if s == nil {
 		return
 	}
-	s.inputs = append(s.inputs, regionInput{Element: el})
 	el.OnKey(func(e ui.KeyEvent) bool {
 		if a.active() != s {
 			return true
 		}
 		return a.onKey(e)
 	})
-	ui.Watch(el.Focused, func(focused, _ bool) {
-		if focused {
-			s.last = el
-		}
-	})
-	ui.OnCleanup(func() {
-		s.inputs = slices.DeleteFunc(s.inputs, func(x regionInput) bool { return x.Element == el })
-		if s.last == el {
-			s.last = ui.Element{}
-		}
-	})
+	s.trackInput(regionInput{Element: el})
 	if ui.Untrack(a.active) == s && len(s.inputs) == 1 {
 		el.AutoFocus(ui.FocusOptions{PreventScroll: true})
 	}

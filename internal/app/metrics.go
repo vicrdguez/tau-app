@@ -1,19 +1,17 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
-	"fmt"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/content"
 	"tau/internal/keys"
 	"tau/internal/local"
+	"tau/internal/metrics"
 )
 
 // metricsOptions is the shell seam. The shell owns key resolution, float and
@@ -33,32 +31,32 @@ type metricsOptions struct {
 	PeekFloat   func(title string, body func())
 	Echo        func(string)
 	Hint        func(ui.Element, Target)
-	Action      func(keys.CommandID, string) // native clicks, with the painted pin if any
+	Action      func(keys.CommandID, metrics.Key) // native clicks, with the painted pin if any
 	Details     func() bool
 	Binding     func(keys.CommandID) keys.Binding
-	Reveal      func(string, ui.Element) // register a painted pin for the shared float
-	OpenChart   func(metricChart, string)
-	Pinned      func(string)
+	Reveal      func(metrics.Key, ui.Element) // register a painted pin for the shared float
+	OpenChart   func(metrics.Chart, metrics.Key)
+	Pinned      func(metrics.Key)
 	KeepWatch   func() bool        // transfer the watch straight to another Metrics route
 	RouteView   func() *metricView // assembled shell supplies a view owned by its route
 	BoardFilter func() client.ProjectID
 	WriteFilter func(client.ProjectID)
-	ReadPin     func() string
-	WritePin    func(string)
+	ReadPin     func() metrics.Key
+	WritePin    func(metrics.Key)
 	Fact        func() chartFact
 }
 
 type metricsPage struct {
 	metricsOptions
-	server   local.Server
-	saved    *ui.Signal[*metricPins]
+	file     local.MetricsFile
+	saved    *ui.Signal[*metrics.Pins]
 	readErr  error
 	writeErr *ui.Signal[string]
-	undo     *metricUndo
+	undo     *metrics.Undo
 	filter   *ui.Signal[client.ProjectID]
-	selected *ui.Signal[string]
+	selected *ui.Signal[metrics.Key]
 	current  *ui.Signal[*metricView]
-	cubes    map[client.Query]metricCachedCube // only while displayed
+	cache    *metrics.Cache // only while displayed
 	announce func(string)
 }
 
@@ -68,23 +66,18 @@ type metricStripCursor struct {
 }
 
 type metricView struct {
-	chart  metricChart
-	from   *ui.Signal[string] // identity of the pin to update, if opened from a pin
+	chart  metrics.Chart
+	from   *ui.Signal[metrics.Key] // identity of the pin to update, if opened from a pin
 	bucket *ui.Signal[int]
 	strip  *ui.Signal[metricStripCursor]
 	rows   map[client.Scalar]ui.Element
-	shown  func() metricDrawing
+	shown  func() metrics.Drawing
 }
 
-type metricUndo struct {
-	index int
-	chart metricChart
-}
-
-func newMetricsPage(server local.Server, opt metricsOptions) *metricsPage {
-	saved, err := readMetricPins(server)
-	return &metricsPage{metricsOptions: opt, server: server, saved: ui.NewSignal(&saved), readErr: err,
-		writeErr: ui.NewSignal(""), filter: ui.NewSignal(client.ProjectID("")), selected: ui.NewSignal(""),
+func newMetricsPage(file local.MetricsFile, opt metricsOptions) *metricsPage {
+	saved, err := readMetricPins(file)
+	return &metricsPage{metricsOptions: opt, file: file, saved: ui.NewSignal(&saved), readErr: err,
+		writeErr: ui.NewSignal(""), filter: ui.NewSignal(client.ProjectID("")), selected: ui.NewSignal(metrics.Key("")),
 		current: ui.NewSignal[*metricView](nil)}
 }
 
@@ -110,58 +103,41 @@ func (m *metricsPage) SetFilter(project client.ProjectID) {
 	m.filter.Set(project)
 }
 
-func (m *metricsPage) selectedID() string {
+func (m *metricsPage) selectedID() metrics.Key {
 	if m.ReadPin != nil {
 		return m.ReadPin()
 	}
 	return m.selected.Get()
 }
 
-func (m *metricsPage) SelectPin(id string) {
+func (m *metricsPage) SelectPin(id metrics.Key) {
 	if m.WritePin != nil {
 		m.WritePin(id)
 		return
 	}
 	m.selected.Set(id)
 }
-func (m *metricsPage) SelectedPin() string {
+func (m *metricsPage) SelectedPin() metrics.Key {
 	p := m.visiblePins()
 	i := m.selectedIndex(p)
 	if i < 0 {
 		return ""
 	}
-	return p[i].key()
+	return p[i].Key()
 }
 
-func (m *metricsPage) selectedIndex(pins []metricChart) int {
+func (m *metricsPage) selectedIndex(pins []metrics.Chart) int {
 	if len(pins) == 0 {
 		return -1
 	}
 	id := m.selectedID()
-	i := slices.IndexFunc(pins, func(c metricChart) bool { return c.key() == id })
+	i := slices.IndexFunc(pins, func(c metrics.Chart) bool { return c.Key() == id })
 	return max(0, i)
 }
 
-// visiblePins groups by first appearance without changing persisted pin order.
-func (m *metricsPage) visiblePins() []metricChart {
+func (m *metricsPage) visiblePins() []metrics.Chart {
 	filter := m.Filter()
-	pins := m.saved.Get().Pins
-	var projects []client.ProjectID
-	groups := map[client.ProjectID][]metricChart{}
-	for _, c := range pins {
-		if filter != "" && c.Project != filter {
-			continue
-		}
-		if groups[c.Project] == nil {
-			projects = append(projects, c.Project)
-		}
-		groups[c.Project] = append(groups[c.Project], c)
-	}
-	var shown []metricChart
-	for _, p := range projects {
-		shown = append(shown, groups[p]...)
-	}
-	return shown
+	return m.saved.Get().Visible(filter)
 }
 
 func (m *metricsPage) offset() int {
@@ -178,18 +154,18 @@ func (m *metricsPage) latestQueries() []client.Query {
 	}
 	offset := m.offset()
 	if v := m.view(); v != nil {
-		return []client.Query{v.chart.query(offset)}
+		return []client.Query{v.chart.Query(offset)}
 	}
 	var qs []client.Query
 	for _, p := range m.visiblePins() {
-		if q := p.query(offset); !slices.Contains(qs, q) {
+		if q := p.Query(offset); !slices.Contains(qs, q) {
 			qs = append(qs, q)
 		}
 	}
 	return qs
 }
 
-func (m *metricsPage) open(c metricChart, from string) {
+func (m *metricsPage) open(c metrics.Chart, from metrics.Key) {
 	if m.OpenChart != nil {
 		m.OpenChart(c, from)
 		return
@@ -197,23 +173,23 @@ func (m *metricsPage) open(c metricChart, from string) {
 	m.setChart(c, from)
 }
 
-func (m *metricsPage) setChart(c metricChart, from string) {
-	if v := m.current.Peek(); v != nil && v.chart.key() == c.key() && v.from.Peek() == from {
+func (m *metricsPage) setChart(c metrics.Chart, from metrics.Key) {
+	if v := m.current.Peek(); v != nil && v.chart.Key() == c.Key() && v.from.Peek() == from {
 		return
 	}
 	m.current.Set(newMetricView(c, from))
 }
 
-func newMetricView(c metricChart, from string) *metricView {
-	return &metricView{chart: c, from: ui.NewSignal(from), bucket: ui.NewSignal(metricRanges[c.Range].n - 1), strip: ui.NewSignal(metricStripCursor{})}
+func newMetricView(c metrics.Chart, from metrics.Key) *metricView {
+	return &metricView{chart: c, from: ui.NewSignal(from), bucket: ui.NewSignal(metrics.Range(c.Range).Buckets - 1), strip: ui.NewSignal(metricStripCursor{})}
 }
 
-func (m *metricsPage) edit(c metricChart) { m.open(c, m.view().from.Peek()) }
+func (m *metricsPage) edit(c metrics.Chart) { m.open(c, m.view().from.Peek()) }
 
 // Run takes a resolved command and a signed direction for motions. Pass the
 // pin identity captured at the first key for row commands, never a row index.
 // Global/inherited keys not specific to Metrics remain owned by the shell.
-func (m *metricsPage) Run(id keys.CommandID, direction, count int, target string) bool {
+func (m *metricsPage) Run(id keys.CommandID, direction, count int, target metrics.Key) bool {
 	v := m.view()
 	if v != nil {
 		switch id {
@@ -223,7 +199,7 @@ func (m *metricsPage) Run(id keys.CommandID, direction, count int, target string
 			m.pin(v)
 		case "chart.limits":
 			d := m.drawn(m.Model.Peek(), v.chart, m.offset())
-			m.say(d.limits())
+			m.say(d.Limits())
 		case "chart.new", "chart.metric", "chart.project", "chart.range", "chart.split", "chart.keep", "chart.plot":
 			m.showPicker(m.chartPicker(id, v.chart))
 		default:
@@ -236,12 +212,12 @@ func (m *metricsPage) Run(id keys.CommandID, direction, count int, target string
 	switch id {
 	case "list.open":
 		if at >= 0 {
-			m.SelectPin(pins[at].key())
-			m.open(pins[at], pins[at].key())
+			m.SelectPin(pins[at].Key())
+			m.open(pins[at], pins[at].Key())
 		}
 	case "metrics.unpin":
 		if at >= 0 {
-			m.unpin(pins[at].key(), at)
+			m.unpin(pins[at].Key(), at)
 		}
 	case "metrics.restore":
 		m.restore()
@@ -264,8 +240,8 @@ func (m *metricsPage) Run(id keys.CommandID, direction, count int, target string
 	case "peek":
 		if at >= 0 && m.PeekFloat != nil && (m.Width == nil || m.Width() < 1000) {
 			c := pins[at]
-			m.SelectPin(c.key())
-			m.PeekFloat(metricPlain(string(c.Metric)), m.Peek)
+			m.SelectPin(c.Key())
+			m.PeekFloat(content.Plain(string(c.Metric)), m.Peek)
 		}
 	default:
 		return false
@@ -273,11 +249,11 @@ func (m *metricsPage) Run(id keys.CommandID, direction, count int, target string
 	return true
 }
 
-func (m *metricsPage) targetIndex(pins []metricChart, id string) int {
+func (m *metricsPage) targetIndex(pins []metrics.Chart, id metrics.Key) int {
 	if id == "" && m.ReadPin == nil {
 		return m.selectedIndex(pins)
 	}
-	return slices.IndexFunc(pins, func(c metricChart) bool { return c.key() == id })
+	return slices.IndexFunc(pins, func(c metrics.Chart) bool { return c.Key() == id })
 }
 
 func metricMove(at, n, direction, count int) int {
@@ -296,7 +272,7 @@ func (m *metricsPage) MoveBoard(direction, count int) {
 	m.moveBoard(pins, ui.Untrack(func() int { return m.selectedIndex(pins) }), direction, count, false)
 }
 
-func (m *metricsPage) moveBoard(pins []metricChart, i, direction, count int, groups bool) {
+func (m *metricsPage) moveBoard(pins []metrics.Chart, i, direction, count int, groups bool) {
 	if i < 0 {
 		return
 	}
@@ -315,7 +291,7 @@ func (m *metricsPage) moveBoard(pins []metricChart, i, direction, count int, gro
 	} else {
 		i = metricMove(i, len(pins), direction, count)
 	}
-	m.SelectPin(pins[i].key())
+	m.SelectPin(pins[i].Key())
 }
 
 func (m *metricsPage) say(message string) {
@@ -326,117 +302,22 @@ func (m *metricsPage) say(message string) {
 
 const metricsReadError = "Pinned charts on this device couldn't be read."
 
-type metricPins struct {
-	Pins     []metricChart `json:"pins"`
-	Unpinned *metricChart  `json:"unpinned"`
+func readMetricPins(file local.MetricsFile) (metrics.Pins, error) {
+	b, err := file.Read()
+	if err != nil {
+		return metrics.Pins{}, err
+	}
+	return metrics.DecodePins(b)
 }
 
-// This is the private metrics.json document shape, not a server response.
-// Marshal scalars as their original JSON types instead of the client structs.
-type metricDiskChart struct {
-	Project client.ProjectID  `json:"project"`
-	Metric  client.MetricName `json:"metric"`
-	Range   string            `json:"range,omitempty"`
-	By      string            `json:"by,omitempty"`
-	Filters map[string]any    `json:"filters,omitempty"`
-	Plot    *metricPlot       `json:"plot,omitempty"`
-}
-
-func (c metricChart) MarshalJSON() ([]byte, error) {
-	var d metricDiskChart
-	d.Project, d.Metric, d.Range, d.By = c.Project, c.Metric, metricRanges[c.Range].id, c.By
-	if c.Plot != (metricPlot{}) {
-		d.Plot = &c.Plot
-	}
-	if len(c.Filters) != 0 {
-		d.Filters = make(map[string]any, len(c.Filters))
-	}
-	for key, v := range c.Filters {
-		v = metricAttr(v)
-		switch v.Kind {
-		case client.StringScalar:
-			d.Filters[key] = v.Text
-		case client.BoolScalar:
-			d.Filters[key] = v.Bool
-		case client.NumberScalar:
-			d.Filters[key] = json.Number(v.Number)
-		default:
-			return nil, fmt.Errorf("invalid Metrics filter %q", key)
-		}
-	}
-	return json.Marshal(d)
-}
-
-func (c *metricChart) UnmarshalJSON(b []byte) error {
-	var d metricDiskChart
-	r := json.NewDecoder(bytes.NewReader(b))
-	r.UseNumber()
-	if err := r.Decode(&d); err != nil {
-		return err
-	}
-	*c = metricChart{Project: d.Project, Metric: d.Metric, Range: client.Days7, By: d.By}
-	for i, s := range metricRanges {
-		if d.Range != "" && d.Range == s.id {
-			c.Range = client.MetricRange(i)
-			break
-		}
-	}
-	if d.Plot != nil {
-		c.Plot = *d.Plot
-	}
-	if len(d.Filters) > 0 {
-		c.Filters = make(map[string]client.Scalar, len(d.Filters))
-	}
-	for key, value := range d.Filters {
-		var v client.Scalar
-		switch value := value.(type) {
-		case string:
-			v = client.Scalar{Kind: client.StringScalar, Text: value}
-		case bool:
-			v = client.Scalar{Kind: client.BoolScalar, Bool: value}
-		case json.Number:
-			v = client.Scalar{Kind: client.NumberScalar, Number: string(value)}
-		default:
-			return fmt.Errorf("unsupported Metrics filter %q", key)
-		}
-		c.Filters[key] = metricAttr(v)
-	}
-	return nil
-}
-
-// A chart is its own identity; canonical local bytes keep the key comparable
-// and detached from mutable map storage. There is no separate pin ID on disk.
-func (c metricChart) key() string {
-	b, _ := c.MarshalJSON() // constructed or read charts have only valid scalars
-	return string(b)
-}
-
-func readMetricPins(s local.Server) (p metricPins, err error) {
-	b, err := s.Read(local.Metrics)
-	if err != nil || b == nil {
-		return metricPins{Pins: []metricChart{}}, err
-	}
-	if err = json.Unmarshal(b, &p); err != nil {
-		return metricPins{Pins: []metricChart{}}, err
-	}
-	seen := make(map[string]bool, len(p.Pins))
-	p.Pins = slices.DeleteFunc(p.Pins, func(c metricChart) bool {
-		id := c.key()
-		duplicate := seen[id]
-		seen[id] = true
-		return duplicate
-	})
-	return p, nil
-}
-
-func (m *metricsPage) persist(p metricPins) bool {
+func (m *metricsPage) persist(p metrics.Pins) bool {
 	if m.readErr != nil {
 		m.say(metricsReadError)
 		return false
 	}
 	b, err := json.Marshal(p)
 	if err == nil {
-		err = m.server.Write(local.Metrics, b)
+		err = m.file.Write(b)
 	}
 	if err != nil {
 		s := "Pinned charts on this device couldn't be saved."
@@ -450,119 +331,58 @@ func (m *metricsPage) persist(p metricPins) bool {
 }
 
 func (m *metricsPage) pin(v *metricView) {
-	p := *m.saved.Peek()
-	id := v.chart.key()
-	if p.index(id) >= 0 {
-		return
-	}
 	from := v.from.Peek()
-	index := p.index(from)
-	p.Pins = slices.Clone(p.Pins)
-	if index >= 0 {
-		p.Pins[index] = v.chart
-	} else {
-		p.Pins = append(p.Pins, v.chart)
-	}
-	if p.Unpinned != nil && p.Unpinned.key() == id {
-		p.Unpinned = nil
-	}
-	if m.persist(p) {
-		v.from.Set(id)
-		if m.Pinned != nil {
-			m.Pinned(id)
-		} else if index >= 0 && m.selected.Peek() == from {
-			m.SelectPin(id)
-		}
-		if index >= 0 {
-			m.say("Pin updated")
-		} else {
-			m.say("Pinned to the board")
-		}
-	}
-}
-
-func (p metricPins) index(id string) int {
-	return slices.IndexFunc(p.Pins, func(c metricChart) bool { return c.key() == id })
-}
-
-func (m *metricsPage) unpin(id string, boardIndex int) {
-	p := *m.saved.Peek()
-	i := p.index(id)
-	if i < 0 {
+	p, updated, changed := m.saved.Peek().Pin(v.chart, from)
+	if !changed || !m.persist(p) {
 		return
 	}
-	c := p.Pins[i]
+	id := v.chart.Key()
+	v.from.Set(id)
+	if m.Pinned != nil {
+		m.Pinned(id)
+	} else if updated && m.selected.Peek() == from {
+		m.SelectPin(id)
+	}
+	if updated {
+		m.say("Pin updated")
+	} else {
+		m.say("Pinned to the board")
+	}
+}
+
+func (m *metricsPage) unpin(id metrics.Key, boardIndex int) {
+	p, undo := m.saved.Peek().Unpin(id)
+	if undo == nil {
+		return
+	}
 	wasSelected := ui.Untrack(m.SelectedPin) == id
-	p.Pins = slices.Delete(slices.Clone(p.Pins), i, i+1)
 	if m.persist(p) {
-		m.undo = &metricUndo{i, c}
+		m.undo = undo
 		if wasSelected {
 			pins := ui.Untrack(m.visiblePins)
 			m.SelectPin("")
 			if len(pins) > 0 {
-				m.SelectPin(pins[min(boardIndex, len(pins)-1)].key())
+				m.SelectPin(pins[min(boardIndex, len(pins)-1)].Key())
 			}
 		}
-		m.say("Unpinned " + c.caption())
+		m.say("Unpinned " + undo.Caption())
 	}
 }
 
 func (m *metricsPage) restore() {
-	u := m.undo
-	if u == nil {
-		return
-	}
-	p := *m.saved.Peek()
-	if p.index(u.chart.key()) >= 0 {
+	p, id := m.saved.Peek().Restore(m.undo)
+	if id == "" {
 		m.undo = nil
 		return
-	}
-	p.Pins = slices.Insert(slices.Clone(p.Pins), min(u.index, len(p.Pins)), u.chart)
-	if p.Unpinned != nil && p.Unpinned.key() == u.chart.key() {
-		p.Unpinned = nil
 	}
 	if m.persist(p) {
 		m.undo = nil
-		m.SelectPin(u.chart.key())
+		m.SelectPin(id)
 	}
 }
 
-func (m *metricsPage) remember(c metricChart) {
-	p := *m.saved.Peek()
-	id := c.key()
-	if p.index(id) < 0 && (p.Unpinned == nil || p.Unpinned.key() != id) {
-		p.Unpinned = &c
+func (m *metricsPage) remember(c metrics.Chart) {
+	if p, changed := m.saved.Peek().Remember(c); changed {
 		m.persist(p)
 	}
-}
-
-func (c metricChart) cutLabel() string {
-	var parts []string
-	if c.By != "" {
-		parts = append(parts, "by "+metricPlain(c.By))
-	}
-	if keep := metricKept(c, " "); keep != "" {
-		parts = append(parts, keep)
-	}
-	return strings.Join(parts, " · ")
-}
-
-func (c metricChart) caption() string {
-	if cut := c.cutLabel(); cut != "" {
-		return metricPlain(string(c.Metric)) + " · " + cut
-	}
-	return metricPlain(string(c.Metric))
-}
-
-func (c metricChart) withFilter(name string, value client.Scalar) metricChart {
-	c.Filters = maps.Clone(c.Filters)
-	if value.Kind == client.MissingScalar {
-		delete(c.Filters, name)
-	} else {
-		if c.Filters == nil {
-			c.Filters = make(map[string]client.Scalar)
-		}
-		c.Filters[name] = metricAttr(value)
-	}
-	return c
 }

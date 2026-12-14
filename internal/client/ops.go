@@ -14,7 +14,43 @@ import (
 
 // A wireDocument belongs to one stream reader. The JSON tree is immutable
 // between frames: each op copies only its ancestors and any array it edits.
-type wireDocument struct{ root any }
+type wireDocument struct {
+	root    any
+	started bool // a null replacement can still be a valid first frame
+}
+
+var errFirstWireSnapshot = errors.New("Tau stream did not begin with a replacement")
+
+// applyFrame handles the document protocol shared by HTTP and Demo.
+// End envelopes do not touch the document; an invalid batch never lands.
+func (d *wireDocument) applyFrame(raw []byte) (update wireUpdate, end string, err error) {
+	f, err := parseWireFrame(raw)
+	if err != nil || f.end != "" {
+		return wireUpdate{}, f.end, err
+	}
+	if !d.started && !isWireSnapshot(f.ops) {
+		return wireUpdate{}, "", errFirstWireSnapshot
+	}
+	u, err := d.apply(f.ops)
+	if err != nil {
+		return wireUpdate{}, "", err
+	}
+	u.first = !d.started
+	d.started = true
+	return u, "", nil
+}
+
+func isWireSnapshot(ops []any) bool {
+	if len(ops) != 1 {
+		return false
+	}
+	op, ok := ops[0].([]any)
+	if !ok || len(op) != 2 {
+		return false
+	}
+	verb, ok := op[0].(string)
+	return ok && verb == "r"
+}
 
 // Only the stream goroutine sees an update. The session's decoder uses first
 // for a snapshot and affects/decode to project just the invalidated parts.

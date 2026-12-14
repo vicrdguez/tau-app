@@ -64,7 +64,7 @@ func mountConversationFixture(t *testing.T, fixture []byte, scenario client.Demo
 			}, Local: server,
 		}, scenario)
 		ui.OnCleanup(c.Close)
-		m.drafts = LoadConversationDrafts(server)
+		m.drafts = LoadConversationDrafts(server.ComposerDraftsFile())
 		opts := ConversationOptions{Client: c, Drafts: m.drafts, Now: now}
 		for _, apply := range configure {
 			apply(&opts)
@@ -138,7 +138,7 @@ func TestFM11ConversationDraftIMEAndEnter(t *testing.T) {
 	m.app.Show(Route{Kind: RouteHome})
 	m.Frame()
 	m.open(convFixtureIdle)
-	d := LoadConversationDrafts(m.server).forRef(convFixtureIdle).Peek()
+	d := LoadConversationDrafts(m.server.ComposerDraftsFile()).forRef(convFixtureIdle).Peek()
 	if d.Text != "draft\n日本語" || !slices.Equal(d.Attachments, []client.SnapshotRef{attachment}) {
 		t.Fatalf("reloaded draft = %+v", d)
 	}

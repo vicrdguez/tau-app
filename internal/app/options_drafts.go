@@ -1,136 +1,64 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
 	"tau/internal/content"
-	"tau/internal/local"
+	"tau/internal/projectopts"
 )
-
-type projectField struct {
-	project client.ProjectID
-	key     client.OptionKey
-}
 
 type projectExtension struct {
 	project client.ProjectID
 	ext     client.ExtensionID
 }
 
-type optionDraft struct {
-	value  client.Scalar
-	rev    uint64 // distinguish a new edit made while the earlier patch was in flight
-	secret bool
-}
-
-type projectDraftDocument struct {
-	Drafts []keptOptionDraft `json:"drafts"`
-}
-
-// Store only values known to be non-secret (a secret reset is also kept in
-// memory). The client separately owns the private exact-body write outbox.
-// Use an explicit record rather than serializing the in-memory draft map.
-type keptOptionDraft struct {
-	Project client.ProjectID   `json:"project"`
-	Ext     client.ExtensionID `json:"extension"`
-	Name    string             `json:"key"`
-	Value   client.Scalar      `json:"value"`
-}
-
 func (p *ProjectDetail) restoreDrafts() {
-	s := p.opts.Session.Server
-	if s.URL() == "" {
+	file := p.opts.Drafts
+	if !file.Bound() {
 		return
 	}
-	raw, err := s.Read(local.ProjectOptions)
-	if err != nil {
-		p.draftErr = "Option drafts on this device couldn't be read."
-		return
-	}
-	if raw == nil {
-		return
-	}
-	var saved projectDraftDocument
-	if json.Unmarshal(raw, &saved) != nil {
-		p.draftErr = "Option drafts on this device couldn't be read."
-		return
-	}
-	drafts := make(map[projectField]optionDraft, len(saved.Drafts))
-	for _, ds := range saved.Drafts {
-		if ds.Project == "" || ds.Ext == "" || ds.Name == "" || ds.Value.Kind < client.NullScalar || ds.Value.Kind > client.NumberScalar {
-			continue
+	raw, err := file.Read()
+	if err == nil {
+		if raw == nil {
+			return
 		}
-		p.serial++
-		drafts[projectField{ds.Project, client.OptionKey{Extension: ds.Ext, Name: ds.Name}}] = optionDraft{ds.Value, p.serial, false}
+		if drafts, err := projectopts.Decode(raw); err == nil {
+			p.drafts.Set(drafts)
+			return
+		}
 	}
-	p.drafts.Set(drafts)
+	p.draftErr = "Option drafts on this device couldn't be read."
 }
 
 func (p *ProjectDetail) persistDrafts(a *App) {
-	s := p.opts.Session.Server
-	if s.URL() == "" || p.draftErr != "" {
+	file := p.opts.Drafts
+	if !file.Bound() || p.draftErr != "" {
 		return
 	}
-	var keep []keptOptionDraft
-	for id, d := range p.drafts.Peek() {
-		if d.secret {
-			continue
-		}
-		// A refreshed schema may newly identify a previously non-secret field.
-		if pr, ok := projectByID(a.Model.Peek(), id.project); ok {
-			if field, ok := projectOption(pr, id.key); ok && field.Format == "secret" {
-				continue
-			}
-		}
-		keep = append(keep, keptOptionDraft{id.project, id.key.Extension, id.key.Name, d.value})
-	}
-	slices.SortFunc(keep, func(a, b keptOptionDraft) int {
-		if a.Project != b.Project {
-			return strings.Compare(string(a.Project), string(b.Project))
-		}
-		if a.Ext != b.Ext {
-			return strings.Compare(string(a.Ext), string(b.Ext))
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
-	raw, _ := json.Marshal(projectDraftDocument{Drafts: keep})
-	if err := s.Write(local.ProjectOptions, raw); err != nil {
+	raw := p.drafts.Peek().Encode(a.Model.Peek().Projects)
+	if err := file.Write(raw); err != nil {
 		a.Say("Could not keep option drafts on this device.")
 	}
 }
 
-func (p *ProjectDetail) draft(a *App, t Target, op client.Option, v client.Scalar) {
-	p.serial++
-	drafts := maps.Clone(p.drafts.Peek())
-	drafts[projectField{t.Project, t.Option}] = optionDraft{v, p.serial, op.Format == "secret"}
+func (p *ProjectDetail) draft(a *App, id client.ProjectID, op client.Option, v client.Scalar) {
+	drafts, persist := p.drafts.Peek().WithEdit(id, op, v)
 	p.drafts.Set(drafts)
-	if op.Format != "secret" {
+	if persist {
 		p.persistDrafts(a)
 	}
-}
-
-func (p *ProjectDetail) count(id client.ProjectID, ext client.ExtensionID) int {
-	n := 0
-	for key := range p.drafts.Get() {
-		if key.project == id && (ext == "" || key.key.Extension == ext) {
-			n++
-		}
-	}
-	return n
 }
 
 // DraftCount is the reactive count for the displayed Project route; other
 // routes don't borrow that project's save command or status.
 func (p *ProjectDetail) DraftCount(a *App) int {
 	if r := a.Route(); r.Kind == RouteProject {
-		return p.count(r.Project, "")
+		return p.drafts.Get().Count(r.Project, "")
 	}
 	return 0
 }
@@ -145,16 +73,16 @@ type projectAttempt struct {
 	project client.ProjectID
 	ext     client.ExtensionID
 	kind    string
-	fields  map[string]uint64 // versions, not another copy of the patch
+	receipt projectopts.Receipt
 	state   string
 }
 
 func (p *ProjectDetail) sendProject(a *App, w client.Write, attempt projectAttempt) bool {
-	if p.opts.Session.Client == nil {
+	if p.opts.Client == nil {
 		a.Say("offline · write when connected")
 		return false
 	}
-	id, err := p.opts.Session.Client.Send(w)
+	id, err := p.opts.Client.Send(w)
 	if err != nil || id == "" {
 		if err != nil {
 			a.Say(content.Plain(err.Error()))
@@ -163,6 +91,7 @@ func (p *ProjectDetail) sendProject(a *App, w client.Write, attempt projectAttem
 	}
 	attempts := maps.Clone(p.attempts.Peek())
 	attempt.state = client.WriteSending
+	attempt.receipt = attempt.receipt.Sent(id)
 	attempts[id] = attempt
 	p.attempts.Set(attempts)
 	a.Say("sending…")
@@ -176,36 +105,14 @@ func (p *ProjectDetail) saveOptions(a *App, run Run) {
 		a.Say("gone from the server")
 		return
 	}
-	patches := make(map[client.ExtensionID]map[string]client.Scalar)
-	versions := make(map[client.ExtensionID]map[string]uint64)
-	unavailable := false
-	for field, draft := range p.drafts.Peek() {
-		if field.project != id {
-			continue
-		}
-		ext := field.key.Extension
-		if p.extensionWriteState(id, ext) != "" {
-			continue
-		}
-		option, found := projectOption(pr, field.key)
-		if !found || slices.ContainsFunc(pr.Extensions, func(x client.ProjectExtension) bool { return x.ID == ext && x.Missing }) ||
-			(option.Format == "secret") != draft.secret {
-			unavailable = true
-			continue
-		}
-		if patches[ext] == nil {
-			patches[ext] = make(map[string]client.Scalar)
-			versions[ext] = make(map[string]uint64)
-		}
-		patches[ext][field.key.Name] = draft.value
-		versions[ext][field.key.Name] = draft.rev
-	}
+	patches, unavailable := p.drafts.Peek().Patches(pr, func(ext client.ExtensionID) bool {
+		return p.extensionWriteState(id, ext) != ""
+	})
 	if unavailable {
 		a.Say("Some drafted options are no longer available. Their drafts are kept.")
 	}
-	for _, ext := range slices.Sorted(maps.Keys(patches)) {
-		p.sendProject(a, client.SetOptions{Project: id, Extension: ext, Patch: patches[ext]},
-			projectAttempt{project: id, ext: ext, kind: "setOptions", fields: versions[ext]})
+	for _, patch := range patches {
+		p.sendProject(a, patch.Write, projectAttempt{project: id, ext: patch.Write.Extension, kind: "setOptions", receipt: patch.Receipt})
 	}
 }
 
@@ -250,14 +157,7 @@ func (p *ProjectDetail) receiveProjectWrites(a *App, rows []client.Pending) {
 			delete(attempts, id)
 			scope := projectExtension{attempt.project, attempt.ext}
 			if r.State == client.WriteDone {
-				if len(attempt.fields) != 0 {
-					drafts := maps.Clone(p.drafts.Peek())
-					for name, savedRev := range attempt.fields {
-						key := projectField{attempt.project, client.OptionKey{Extension: attempt.ext, Name: name}}
-						if drafts[key].rev == savedRev {
-							delete(drafts, key)
-						}
-					}
+				if drafts, ok := p.drafts.Peek().Acknowledge(attempt.receipt, r); ok {
 					p.drafts.Set(drafts)
 					problems := maps.Clone(p.problems.Peek())
 					delete(problems, scope)
@@ -301,10 +201,10 @@ func (p *ProjectDetail) receiveProjectWrites(a *App, rows []client.Pending) {
 
 func (p *ProjectDetail) retryProject(a *App, r Run) {
 	id := p.retryID(a.Model.Peek(), r)
-	if id == "" || p.opts.Session.Client == nil {
+	if id == "" || p.opts.Client == nil {
 		return
 	}
-	if err := p.opts.Session.Client.Retry(id); err != nil {
+	if err := p.opts.Client.Retry(id); err != nil {
 		a.Say(content.Plain(err.Error()))
 	}
 }

@@ -48,16 +48,16 @@ func peekTester(t *testing.T, fixture []byte, scenario client.DemoScenario, widt
 			start(c)
 		}
 		s := PairedSession{Client: c, Model: m, Server: server, Profile: profile}
-		peek := NewPeek(s)
-		p := NewListPlaces(PlaceOptions{Server: server, Client: c, Now: clock, Peek: peek})
+		peek := NewPeek(s.Client)
+		p := newTestListPlaces(server, PlaceOptions{Client: c, Now: clock, Peek: peek})
 		pages := p.Screens()
 		if initial.Kind == RouteStart {
-			pages.Start = newStartPage(s).screen()
+			pages.Start = newStartPage(s.Client, s.Model, s.Server.StartFile()).screen()
 		}
 		pages.Decision = Screen{Ctx: keys.Decision, View: func(*App, Route) { ui.Text("Opened decision") }}
 		pages.Conversation = Screen{Ctx: keys.Conversation, View: func(*App, Route) { ui.Text("Opened conversation") }}
 		o := ShellOptions{Initial: initial, Pages: pages, ReduceMotion: true, Keys: defaultEditorKeys()}
-		w = InstallWorkspace(&o, s, WorkspaceOptions{Peek: peek, Counts: p.Counts, ShowFailed: p.ShowFailed, FailureHidden: p.FailureHidden})
+		w = installTestWorkspace(&o, s, WorkspaceOptions{Peek: peek, Counts: p.Counts, ShowFailed: p.ShowFailed, FailureHidden: p.FailureHidden})
 		a = Mount(o)
 		p.Observe(a)
 	}, width, 800)

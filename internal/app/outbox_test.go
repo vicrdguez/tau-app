@@ -269,6 +269,9 @@ func TestOutboxRefusedInputRestoresBeforeRemovingAndNavigating(t *testing.T) {
 			}
 			if unblock != nil {
 				h.echo("draft saved")
+				if f := h.model.Peek().WriteFailure; f.ID != id || !f.Persistence || f.Message != "could not save the outbox" {
+					t.Fatalf("wrong removal failure: %+v", f)
+				}
 				if load() != want {
 					t.Fatal("draft was not saved before the failing removal")
 				}
@@ -297,6 +300,50 @@ func TestOutboxRefusedInputRestoresBeforeRemovingAndNavigating(t *testing.T) {
 			}
 			t.Logf("server refused the exact follow-up with %s (%d bytes); reopened with the preserved draft and no outbox row", h.pngRef.ID, len(h.pngBytes))
 		})
+	}
+}
+
+func TestConversationRestoreButtonKeepsStartReceipt(t *testing.T) {
+	conv := client.ConvRef{Project: "render-core", ID: 3}
+	h := newAuthorityHarness(t, Route{Kind: RouteConversation, Conversation: conv}, 999, nil)
+	const first = "  original café  \nsecond line\n"
+	parent, err := h.c.Send(client.Start{Project: conv.Project, Model: authorityImageModel, Text: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.take("create").reply <- `{"result":{"conversation":3}}`
+	h.take("input").reply <- `{"refused":{"code":"bad_request","message":"The input was not accepted."}}`
+	h.wait(func() bool { return hasRecoveryState(h, "input", client.WriteRefused) })
+	before := slices.Clone(h.model.Peek().Outbox)
+	if len(before) != 2 || before[0].ID != parent || before[1].State != client.WriteRefused {
+		t.Fatalf("expected creation receipt and refused first input: %+v", before)
+	}
+	h.press(ui.KeyI)
+	h.tt.Type("newer native edit")
+	if err := h.tt.Click("restore draft"); err != nil {
+		t.Fatal(err)
+	}
+	h.echo("keep or clear the current draft")
+	if got := LoadConversationDrafts(h.server.ComposerDraftsFile()).forRef(conv).Peek().Text; got != "newer native edit" || !slices.Equal(h.model.Peek().Outbox, before) {
+		t.Fatalf("button replaced the newer edit or consumed its source: %q", got)
+	}
+
+	h.press(ui.KeyI)
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Key(0, ui.KeyBackspace)
+	if err := h.tt.Click("restore draft"); err != nil {
+		t.Fatal(err)
+	}
+	h.noWrite()
+	if got := LoadConversationDrafts(h.server.ComposerDraftsFile()).forRef(conv).Peek(); got.Text != first || got.Selection.Anchor != len(first) || got.Selection.Head != len(first) {
+		t.Fatalf("restored draft changed the text or end selection: %+v", got)
+	}
+	rows := h.model.Peek().Outbox
+	if !slices.Equal(rows, before[:1]) || h.a.Route().Conversation != conv {
+		t.Fatalf("restore changed route or consumed the creation receipt: %+v", rows)
+	}
+	if label, ok := rows[0].StartedDraft(); !ok || label.Conv != conv || label.Text != first {
+		t.Fatalf("creation receipt can no longer supply the Start label: %+v", label)
 	}
 }
 

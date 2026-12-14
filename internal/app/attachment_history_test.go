@@ -69,14 +69,14 @@ func TestAttachmentDecisionOpensRecordedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var server local.Server
+	var notes local.NotesFile
 	tt, a, currentRoute := mountDecisionTest(t, fixture, decisionDemoRef, 990, func(o *DecisionOptions) {
-		server = o.Local
-		InstallAttachments(PairedSession{Client: o.Client, Model: o.Model, Server: server}).InstallDecision(o)
+		notes = o.Notes
+		InstallAttachments(o.Client, o.Model).InstallDecision(o)
 	})
 	readDrafts := func() []byte {
 		t.Helper()
-		b, err := server.Read(local.Notes)
+		b, err := notes.Read()
 		if err != nil {
 			t.Fatal(err)
 		}

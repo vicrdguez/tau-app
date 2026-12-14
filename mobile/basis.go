@@ -46,11 +46,8 @@ func newDecisionBasis(row client.Decision) *decisionBasis {
 	}
 	doc := parser.New(content.MarkdownExtensions)
 	doc.Set(basis.source)
-	for i := range doc.Children(0) {
-		start, end := content.BlockBytes(doc, i)
-		if start < end {
-			basis.passages = append(basis.passages, decisionPassage{noteTarget{start, end}, passageFigures(doc, i)})
-		}
+	for p := range content.Passages(doc) {
+		basis.passages = append(basis.passages, decisionPassage{noteTarget(p.ByteSpan), passageFigures(doc, p.Block)})
 	}
 	return basis
 }

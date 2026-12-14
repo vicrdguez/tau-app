@@ -130,7 +130,7 @@ func TestMountedComposerAppearanceKeepsWrappedDraft(t *testing.T) {
 	if err != nil || !paired {
 		t.Fatalf("reload paired profile: paired=%t, err=%v", paired, err)
 	}
-	saved := LoadConversationDrafts(server).forRef(convFixtureRunning).Peek()
+	saved := LoadConversationDrafts(server.ComposerDraftsFile()).forRef(convFixtureRunning).Peek()
 	if want := (edit.Selection{Anchor: clickAt, Head: clickAt - 4}); saved.Text != draft || saved.Selection != want {
 		t.Fatalf("saved draft or selection changed: %+v, want original draft with selection %+v", saved, want)
 	}

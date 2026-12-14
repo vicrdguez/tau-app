@@ -117,13 +117,12 @@ func (r *Recovery) openOutboxRow(a *App, id client.WriteID) {
 		return
 	}
 	if p.CanOpenDraft {
-		draft, ok := p.InputDraft()
-		if !ok || r.RestoreInput == nil || r.RestoreInput(draft) != nil {
-			a.Say("could not restore the input · the current draft and outbox entry were kept")
-			return
-		}
-		if _, err := r.client.OpenDraft(id); err != nil {
-			a.Say("draft saved · could not remove the outbox entry")
+		if saved, err := r.client.Restore(client.RefusedOnly(p), r.RestoreInput); err != nil {
+			if saved {
+				a.Say("draft saved · could not remove the outbox entry")
+			} else {
+				a.Say("could not restore the input · the current draft and outbox entry were kept")
+			}
 			return
 		}
 	}

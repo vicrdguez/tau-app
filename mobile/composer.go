@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
-	"tau/internal/local"
 )
 
 type composerView struct {
@@ -46,7 +45,7 @@ func readComposer(m *client.Model, ref client.ConvRef, selected client.WriteID) 
 	// the same commit. A retained StartedDraft without an input row is the
 	// partial-success case (also restored by the client on next launch).
 	if v.row.ID == "" {
-		v.first = startParent(m, ref)
+		v.first = m.StartReceipt(ref)
 		v.blocking = v.first.ID != ""
 	}
 	v.more = count > 1
@@ -62,19 +61,10 @@ func readComposer(m *client.Model, ref client.ConvRef, selected client.WriteID) 
 	return v
 }
 
-func startParent(m *client.Model, ref client.ConvRef) client.Pending {
-	for _, p := range m.Outbox {
-		if p.Kind == "create" && p.Started == ref && p.State == client.WriteDone {
-			return p
-		}
-	}
-	return client.Pending{}
-}
-
 func (a *app) composer(ref client.ConvRef, selected client.WriteID) {
 	owner := a.page.Peek()
 	view := a.model.Select(func(m *client.Model) composerView { return readComposer(m, ref, selected) })
-	drafts, err := loadDrafts[composerDrafts](a.server, local.ComposerDrafts)
+	drafts, err := decodeDrafts[composerDrafts](a.composerFile.Read())
 	_, initial := drafts.get(ref)
 	text := ui.NewSignal(initial)
 	failure := ui.NewSignal("")

@@ -38,6 +38,11 @@ type ModalFieldOptions struct {
 	OnFocusMove        func(backward bool)
 	// OnPaste may take a non-text representation and leave text to the editor.
 	OnPaste func(ui.Clipboard) bool
+
+	// pinDrawn brackets a native event with the Start line sampled at its
+	// first key. Synchronous commands and attachment paste share that line.
+	pinDrawn  func(first bool) (release func())
+	maskColor func() style.Color
 }
 
 // ModalField owns one native buffer, selection and grammar. Keep it for the
@@ -77,6 +82,9 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 		opts.Text = singleLine(opts.Text)
 	}
 	font := Type("prose")
+	if opts.Context == keys.Connect {
+		font = Type("float.input")
+	}
 	f := &ModalField{opts: opts, lines: lines, grammar: edit.New(lines)}
 	f.state = editor.State{
 		Buffer: editor.NewBuffer(opts.Text), Label: opts.Label, Placeholder: opts.Placeholder,
@@ -86,7 +94,19 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 		NoInputMethod: true, CursorShape: editor.CursorBlock,
 		Bindings: []editor.Binding{{Key: ui.KeyTab}, {Key: ui.KeyTab, Mods: ui.Shift}}, // unused Tab goes to the window
 		Theme:    fieldTheme(opts.Variant, opts.Context),
-		OnInput:  f.input,
+		OnInput:  f.nativeInput,
+	}
+	switch opts.Context {
+	case keys.Start, keys.Note, keys.Composer:
+		f.state.LineNumbers = editor.LineNumbersOff
+	}
+	if opts.Context == keys.Composer {
+		f.state.Whitespace = editor.WhitespaceNone
+		f.state.NoScrollbars = true
+		f.state.CursorShape = editor.CursorNone
+	}
+	if opts.maskColor != nil {
+		f.state.Theme.Text = style.Transparent // includes uncommitted native text
 	}
 	f.state.Select(opts.Selection.Anchor, opts.Selection.Head)
 	f.opts.Text = "" // the buffer owns the initial value now
@@ -96,8 +116,11 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 
 func fieldTheme(v Variant, context keys.Context) *editor.Theme {
 	background := "surface.read"
-	if context == keys.Start || context == keys.Composer {
+	switch context {
+	case keys.Start, keys.Composer:
 		background = "surface.raised"
+	case keys.Connect:
+		background = "surface.sunken"
 	}
 	return &editor.Theme{
 		Background: v.Color(background), Text: v.Color("fg.default"),
@@ -107,8 +130,24 @@ func fieldTheme(v Variant, context keys.Context) *editor.Theme {
 
 // View mounts the native field and returns its root for host layout and focus.
 func (f *ModalField) View() ui.Element {
-	return f.mountEditor().Style(style.MinHeight(Type("prose").Line))
+	return f.view(nil)
 }
+
+func (f *ModalField) view(binding *fieldBinding) ui.Element {
+	return f.mountEditor(binding).Style(style.MinHeight(Type("prose").Line))
+}
+
+func (f *ModalField) setVariant(v Variant) {
+	f.state.Theme = fieldTheme(v, f.opts.Context)
+	f.state.Refresh()
+}
+
+func (f *ModalField) mounted() bool { return f.mount != nil }
+
+func (f *ModalField) focused() bool { return f.mount != nil && f.mount.root.Focused() }
+
+// Version identifies the native text a field diagnostic refers to.
+func (f *ModalField) Version() uint64 { return f.state.Version() }
 
 // Snapshot is a reactive read for draft persistence, hints, or host commands.
 func (f *ModalField) Snapshot() FieldSnapshot { return f.snapshot.Get() }
@@ -161,7 +200,7 @@ func (f *ModalField) route(key keys.Key, repeat bool) bool {
 			return f.step(key, repeat)
 		}
 	}
-	r := f.resolver.Press(f.opts.Keys, f.opts.Context, mode, key, repeat, f.mount.ctx.Now())
+	r := f.resolver.Press(f.keymap(), f.opts.Context, mode, key, repeat, f.mount.ctx.Now())
 	switch r.Kind {
 	case keys.Command:
 		switch r.Run.Command {
@@ -172,7 +211,9 @@ func (f *ModalField) route(key keys.Key, repeat bool) bool {
 			}
 			return f.step(r.Run.Keys[0], repeat)
 		default:
-			if f.opts.OnCommand != nil {
+			if binding := f.mount.binding; binding != nil {
+				binding.dispatch(r.Run)
+			} else if f.opts.OnCommand != nil {
 				f.opts.OnCommand(r.Run)
 			}
 			return true
@@ -235,7 +276,26 @@ func (f *ModalField) step(key keys.Key, repeat bool) bool {
 }
 
 func (f *ModalField) commit(repeat bool) {
-	if !repeat && f.opts.OnCommit != nil {
-		f.opts.OnCommit(f.snapshot.Peek())
+	if repeat {
+		return
 	}
+	if f.opts.OnCommit != nil {
+		f.opts.OnCommit(f.snapshot.Peek())
+		return
+	}
+	if binding := f.mount.binding; binding != nil {
+		switch f.opts.Context {
+		case keys.Connect:
+			binding.commit("connect.submit")
+		case keys.Field:
+			binding.commit("field.commit")
+		}
+	}
+}
+
+func (f *ModalField) keymap() *keys.Map {
+	if m := f.mount; m != nil && m.binding != nil {
+		return m.binding.keymap
+	}
+	return f.opts.Keys
 }

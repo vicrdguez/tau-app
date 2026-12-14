@@ -219,7 +219,7 @@ func TestFindFixturePrefixesAndNavigation(t *testing.T) {
 		ctx := ui.Current()
 		c := client.Demo(design.Fixture, client.Env{Post: ctx.Post, After: ctx.After, Now: ctx.Now, Local: server, Commit: o.Model.Update})
 		ui.OnCleanup(c.Close)
-		InstallWorkspace(o, PairedSession{Client: c, Model: o.Model, Server: server, Profile: profile}, WorkspaceOptions{})
+		installTestWorkspace(o, PairedSession{Client: c, Model: o.Model, Server: server, Profile: profile}, WorkspaceOptions{})
 	})
 	tt.Advance(2 * time.Second)
 	for _, c := range []struct {
@@ -355,7 +355,7 @@ func TestMessagesAndJumpsUseShellHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	mount := func(o *ShellOptions) {
-		InstallWorkspace(o, PairedSession{Model: ui.NewStore(client.Model{}), Server: server, Profile: profile}, WorkspaceOptions{})
+		installTestWorkspace(o, PairedSession{Model: ui.NewStore(client.Model{}), Server: server, Profile: profile}, WorkspaceOptions{})
 	}
 	tt, a := commandWindow(profile, mount)
 	for i := 0; i < 240; i++ {

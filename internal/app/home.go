@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 	"tau/internal/local"
 )
@@ -118,7 +120,14 @@ func homeRows(m *client.Model, h homeLocal, opts PlaceOptions, counts PlaceCount
 	if !counts.FailedKnown || !counts.RunningKnown {
 		rows = append(rows, placeNote("poll-wait", nothingReceived))
 	}
-	if counts.FailedKnown && counts.Failed > 0 {
+	showFailed := counts.FailedKnown && counts.Failed > 0
+	showRunning := counts.RunningKnown && counts.Running > 0
+	var poll *conversations.Poll
+	var hidden map[client.ConvRef]bool
+	if showFailed || showRunning {
+		poll, hidden = conversations.NewPoll(m), hiddenRuns(h)
+	}
+	if showFailed {
 		rows = append(rows, placeHead(failedSection, fmt.Sprintf("Failed %d", counts.Failed)))
 		var failed []placeRow
 		faults := faultRows(m, h, "", false, failedSection)
@@ -127,13 +136,9 @@ func homeRows(m *client.Model, h homeLocal, opts PlaceOptions, counts PlaceCount
 				failed = append(failed, r)
 			}
 		}
-		runs := orderedConversations(m)
-		for _, r := range runs {
-			if r.State != client.Failed || slices.Contains(h.Runs, r.Ref) {
-				continue
-			}
-			l := labelOf(m, r.Ref, placeLabelFacts(m, opts, r.Ref))
-			failed = append(failed, placeRow{key: rowKey{group: failedSection, target: Target{Conv: r.Ref}}, kind: placeFailure, title: l.Text, needsLabel: l.NeedsFirstInput, muted: l.Muted, project: r.Ref.Project, conv: r.Ref, state: client.Failed, detail: "run failed", extension: convExtension(m, r)})
+		for _, r := range poll.FailedRuns(hidden, opts.StartLabel) {
+			l := r.Label
+			failed = append(failed, placeRow{key: rowKey{group: failedSection, target: Target{Conv: r.Ref}}, kind: placeFailure, title: l.Text, needsLabel: l.NeedsFirstInput, muted: l.Muted, project: r.Ref.Project, conv: r.Ref, state: client.Failed, detail: "run failed", extension: convExtension(m, r.Ref)})
 		}
 		for _, r := range faults {
 			if r.decision.ID == "" {
@@ -156,10 +161,12 @@ func homeRows(m *client.Model, h homeLocal, opts PlaceOptions, counts PlaceCount
 			rows = append(rows, overflowRow(failedSection, RouteFaults, counted(tasks, "more faulted task")+" · in Faults"))
 		}
 	}
-	if counts.RunningKnown && counts.Running > 0 {
-		list := groupedConversations(m, opts, placePreference{}, h, homeRunning)
-		rows = append(rows, placeHead(runningSection, listCount(list, homeRunning)))
-		rows = append(rows, changeRows(m, list, placePreference{}, h, runningSection)...)
+	if showRunning {
+		list := poll.List(conversations.ListOptions{
+			Mode: conversations.HomeRunning, Hidden: hidden, ConversationsReady: counts.RunningKnown, StartLabel: opts.StartLabel,
+		})
+		rows = append(rows, placeHead(runningSection, listCount(list, conversations.HomeRunning)))
+		rows = append(rows, changeRows(m, list, "", runningSection)...)
 	}
 	events := eventRows(m, "", activitySection)
 	if len(events) > 0 || placeReceived(m, RouteTimeline, "") {
@@ -188,9 +195,21 @@ func homeTitle(c PlaceCounts) string {
 }
 
 func (p *ListPlaces) updateHome(a *App, h homeLocal) {
-	if p.save(a, local.Home, h, p.homeErr) {
-		p.home.Set(h)
+	if p.HomeFile.Bound() {
+		err := p.homeErr
+		if err == nil {
+			var raw []byte
+			raw, err = json.Marshal(h)
+			if err == nil {
+				err = p.HomeFile.Write(raw)
+			}
+		}
+		if err != nil {
+			a.Say(fmt.Sprintf("Could not save %s on this device: %v", local.Home, err))
+			return
+		}
 	}
+	p.home.Set(h)
 }
 
 // FaultRestarted hides the old continuation after a done receipt for a

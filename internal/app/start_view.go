@@ -1,12 +1,10 @@
 package app
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"tau/internal/client"
 	"tau/internal/edit"
@@ -84,34 +82,21 @@ func (s *startPage) editor(a *App, owner *regionState, frozen func() bool) {
 	if d := s.doc.StartDraft; d != nil {
 		text = d.Text
 	}
-	f := NewModalField(ModalFieldOptions{Context: keys.Start, Variant: a.theme.Peek(),
-		Text: text, Selection: edit.Selection{Anchor: len(text), Head: len(text)}, Label: startPlaceholder, Placeholder: startPlaceholder,
-	})
-	if s.attachmentUI != nil {
-		f.opts.OnPaste = func(clip ui.Clipboard) bool { return s.pasteAttachment(a, clip) }
-	}
-	f.state.LineNumbers = editor.LineNumbersOff
-	input := f.state.OnInput
 	var pin startLine
-	f.state.OnInput = func(ev editor.InputEvent) bool {
-		// In Insert Tab still indents. In Normal let an unbound Tab travel
-		// to the native tab order instead of being swallowed by the editor.
-		if ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyTab && ev.Mods&^ui.Shift == 0 &&
-			f.grammar.Mode() == edit.Normal && !f.grammar.Pending() && f.resolver.Shown() == "" {
-			key, _ := editorKey(ev.Key, ev.Mods)
-			if !slices.ContainsFunc(f.opts.Keys.ActiveBindings(keys.Start, keys.Normal), func(b keys.Binding) bool {
-				return b.Sequence[0] == key
-			}) {
-				return false
+	opts := ModalFieldOptions{Context: keys.Start, Variant: a.theme.Peek(),
+		Text: text, Selection: edit.Selection{Anchor: len(text), Head: len(text)}, Label: startPlaceholder, Placeholder: startPlaceholder,
+		pinDrawn: func(first bool) func() {
+			if first {
+				pin = s.drawn
 			}
-		}
-		if f.resolver.Shown() == "" {
-			pin = s.drawn
-		}
-		s.keyLine = &pin
-		defer func() { s.keyLine = nil }()
-		return input(ev)
+			s.keyLine = &pin
+			return func() { s.keyLine = nil }
+		},
 	}
+	if s.attachmentUI != nil {
+		opts.OnPaste = func(clip ui.Clipboard) bool { return s.pasteAttachment(a, clip) }
+	}
+	f := NewModalField(opts)
 	s.field = f
 	const minHeight = 60
 	lineHeight := Type("prose").Line
@@ -126,16 +111,7 @@ func (s *startPage) editor(a *App, owner *regionState, frozen func() bool) {
 		el = a.FieldView(StageRegion, f, true).Style(style.MinHeight(minHeight), style.Width(style.Percent(100)), style.Shrink(0)).
 			Disabled(frozen).DimDisabled(false).ReadOnly(frozen)
 	})
-	reveal := func() {
-		if r, ok := f.state.Rect(f.state.Cursor()); ok {
-			el.Reveal(r)
-		}
-	}
-	// A caret move, reflow or resize can hide the caret. Scrolling alone
-	// must not undo the user's scroll.
-	ui.Watch(f.state.Selection, func(_, _ editor.Selection) { reveal() })
-	ui.Watch(el.Size().Get, func(_, _ ui.Size) { reveal() })
-	ui.Watch(viewport.Size().Get, func(_, _ ui.Size) { reveal() })
+	f.trackCaret(viewport)
 	ui.OnCleanup(func() { s.field = nil })
 	if ui.Untrack(a.active) == owner && !ui.Untrack(frozen) {
 		el.AutoFocus(ui.FocusOptions{PreventScroll: true})
@@ -143,7 +119,7 @@ func (s *startPage) editor(a *App, owner *regionState, frozen func() bool) {
 	ui.Watch(func() string { return f.Snapshot().Text }, func(next, _ string) {
 		if next != text && s.field == f && !frozen() {
 			text = next
-			reveal() // An edit can leave the caret at the same offset.
+			f.revealCaret() // An edit can leave the caret at the same offset.
 			s.keep(s.line.Peek().startSelection, next)
 		}
 	})
@@ -165,14 +141,7 @@ func (s *startPage) resumeField(a *App, before FieldSnapshot) {
 				return
 			}
 			s.pickerCaret = nil
-			if before.Mode == edit.Insert {
-				field.state.Select(before.Selection.Anchor, before.Selection.Head)
-				field.BeginInsert()
-			} else {
-				field.Cancel()
-				field.state.Select(before.Selection.Anchor, before.Selection.Head)
-				field.observeNative()
-			}
+			field.restoreCaret(before)
 		})
 	})
 }
@@ -276,32 +245,11 @@ func startChoice(a *App, id keys.CommandID, label string, content func()) {
 // Start's unfilled controls consult the same command and effective binding as
 // a shell Chip. The project/workflow keys follow their contents; Send's leads.
 func startControl(a *App, id keys.CommandID, label string) (ui.Element, func(string)) {
-	owner := a.page.Peek()
-	resolve := func() (Run, keys.Binding, bool) {
-		scope, c := owner.scope.Get(), a.catalog
-		b, live := chipBinding(c.entries[id], c.keymap.ActiveBindings(scope.ctx, scope.mode), scope, nil)
-		return Run{Run: keys.Run{Command: id, Keys: b.Design}, Route: owner.route, Target: owner.drawn, Click: true}, b, live
-	}
-	off := func() bool {
-		r, _, live := resolve()
-		h, why := a.available(owner, r)
-		return !live || h == nil || why != "" || a.active() != owner || a.pending.Get() != ""
-	}
-	button := startButton(label, off, func() {
-		r, _, _ := resolve()
-		a.dispatch(owner, r)
-	}).Description(func() string {
-		r, b, _ := resolve()
-		if _, why := a.available(owner, r); why != "" {
-			return why
-		}
-		return keys.Spoken(b.Sequence)
-	})
+	read, click := a.startCommand(id)
+	off := func() bool { return read().disabled }
+	button := startButton(label, off, click).Description(func() string { return read().description })
 	return button, func(lit string) {
-		ui.Text(func() string {
-			_, b, _ := resolve()
-			return keys.Display(b.Sequence)
-		}).Style(Type("hint").Style(), style.TextColor(func() style.Color {
+		ui.Text(func() string { return read().key }).Style(Type("hint").Style(), style.TextColor(func() style.Color {
 			if off() {
 				return a.Color("fg.muted")
 			}

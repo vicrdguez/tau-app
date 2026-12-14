@@ -1,8 +1,6 @@
 package app
 
 import (
-	"slices"
-
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -35,59 +33,8 @@ func (a *App) Chip(id keys.CommandID, options ...ChipOptions) ui.Element {
 
 // The sidebar uses the same command button with icon, caption, then key.
 func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.Element {
-	var design []keys.Key
-	if o.Design != "" {
-		var err error
-		design, err = keys.Parse(o.Design)
-		if err != nil {
-			panic(err)
-		}
-	}
-	owner := ui.Untrack(func() *regionState {
-		if o.Region == FloatRegion {
-			// A leaving panel still paints, but will no longer own the keys.
-			if m := a.panel.Peek().modal; m != nil {
-				return m.region
-			}
-		}
-		return a.region(o.Region)
-	})
-	resolve := func(drawn bool) (*regionState, Run, chipState) {
-		catalog := a.catalog
-		e := catalog.entries[id]
-		c := chipState{label: e.Desc}
-		if o.Label != "" {
-			c.label = o.Label
-		}
-		if owner == nil {
-			return nil, Run{}, c
-		}
-		s, active := owner, a.active()
-		// Sidebar's + New and Find advertise global keys even while the
-		// stage owns them. They never advertise another region's local keys.
-		if s.region == SidebarRegion && active.region == StageRegion && slices.Contains(e.Contexts, keys.Global) {
-			s = active
-		}
-		scope := s.scope.Get()
-		activeBindings := catalog.keymap.ActiveBindings(scope.ctx, scope.mode)
-		binding, live := chipBinding(e, activeBindings, scope, design)
-		target := s.target.Get()
-		if drawn {
-			target = s.drawn
-		}
-		r := Run{Run: keys.Run{Command: id, Keys: binding.Design}, Route: a.page.Get().route, Target: target}
-		h, why := a.available(s, r)
-		c.key, c.spoken, c.why = keys.Display(binding.Sequence), keys.Spoken(binding.Sequence), why
-		c.off = h != nil && why != ""
-		c.onlyKey = keyboardOnly(r)
-		c.lit = s == active && live && a.pending.Get() == "" && h != nil && why == ""
-		c.solid = id == "auth.answer" && c.lit && scope.mode == keys.Normal
-		return s, r, c
-	}
-	state := ui.NewMemo(func() chipState {
-		_, _, c := resolve(false)
-		return c
-	})
+	read, click := a.chipCommand(id, o)
+	state := ui.NewMemo(read)
 	block := ui.Row().Style(style.Align(style.Center), style.Gap(7), style.Shrink(0), style.Height(26),
 		style.Radius(themeTokens.pillRadius),
 		style.Dynamic(func() style.Attr {
@@ -112,14 +59,7 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 					return c.why
 				}
 				return c.spoken
-			}).OnClick(func() {
-			s, r, c := resolve(true)
-			if !c.lit || c.onlyKey {
-				return
-			}
-			r.Click = true
-			a.dispatch(s, r)
-		})
+			}).OnClick(click)
 	}
 	fg := func() style.Color {
 		switch c := state.Get(); {
@@ -193,28 +133,6 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 			caption()
 		}
 	})
-}
-
-func chipBinding(e keys.Entry, active []keys.Binding, scope keyScope, design []keys.Key) (keys.Binding, bool) {
-	matches := func(b keys.Binding) bool {
-		return b.Command == e.ID && (len(design) == 0 || slices.Equal(b.Design, design))
-	}
-	for _, b := range active {
-		if matches(b) {
-			return b, true
-		}
-	}
-	for _, b := range e.Bindings {
-		if b.Mode == scope.mode && matches(b) {
-			return b, false
-		}
-	}
-	for _, b := range e.Bindings {
-		if matches(b) {
-			return b, false
-		}
-	}
-	return keys.Binding{}, false
 }
 
 func keyCapsule(label func() string, fg, bg func() style.Color) ui.Element {

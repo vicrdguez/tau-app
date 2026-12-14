@@ -1,48 +1,34 @@
 package app
 
 import (
-	"slices"
-
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
 	"tau/internal/keys"
+	"tau/internal/metrics"
+	"tau/internal/workspace"
 )
 
-// Route identifies the page, independent of its cursor, focus or current row order.
-type Route struct {
-	Kind         RouteKind
-	Project      client.ProjectID
-	Conversation client.ConvRef
-	Decision     client.DecisionRef
-	Metric       client.MetricName
-	Source       client.MetricSource
-	Chart        metricChartKey // a RouteChart's complete cut, not just the metric name
-}
-
-type RouteKind uint8
+type Route = workspace.Route
+type RouteKind = workspace.RouteKind
+type SidebarTarget = workspace.SidebarTarget
 
 const (
-	RouteConnect RouteKind = iota
-	RouteStart
-	RouteHome
-	RouteConversations
-	RouteTimeline
-	RouteFaults
-	RouteProjects
-	RouteMetrics
-	RouteConversation
-	RouteDecision
-	RouteProject
-	RouteChart
-)
-
-type SidebarTarget uint8
-
-const (
-	SidebarFind SidebarTarget = iota + 1
-	SidebarServer
-	SidebarGroup // Project scopes the Open heading, also the stop for a real project item
+	RouteConnect       = workspace.RouteConnect
+	RouteStart         = workspace.RouteStart
+	RouteHome          = workspace.RouteHome
+	RouteConversations = workspace.RouteConversations
+	RouteTimeline      = workspace.RouteTimeline
+	RouteFaults        = workspace.RouteFaults
+	RouteProjects      = workspace.RouteProjects
+	RouteMetrics       = workspace.RouteMetrics
+	RouteConversation  = workspace.RouteConversation
+	RouteDecision      = workspace.RouteDecision
+	RouteProject       = workspace.RouteProject
+	RouteChart         = workspace.RouteChart
+	SidebarFind        = workspace.SidebarFind
+	SidebarServer      = workspace.SidebarServer
+	SidebarGroup       = workspace.SidebarGroup
 )
 
 // Target is the stable identity of a cursor stop. Entry, Call and Choice can
@@ -63,11 +49,11 @@ type Target struct {
 	Write    client.WriteID
 	Metric   client.MetricName
 	Source   client.MetricSource
-	Pin      metricChartKey // board row, or the chart's original pin
-	Fact     chartFact      // a stop on the chart's facts line
+	Pin      metrics.Key // board row, or the chart's original pin
+	Fact     chartFact   // a stop on the chart's facts line
 }
 
-func (r Route) target() Target {
+func defaultTarget(r Route) Target {
 	switch r.Kind {
 	case RouteStart, RouteHome, RouteConversations, RouteTimeline, RouteFaults, RouteProjects, RouteMetrics:
 		return Target{Place: r.Kind}
@@ -118,7 +104,7 @@ func (a *App) Route() Route { return a.page.Get().route }
 // Show changes the stage and restores stage focus. Marked commands record
 // the jump automatically; native row clicks outside a Chip use Navigate.
 func (a *App) Show(to Route) bool {
-	return a.land(spot{route: to, target: to.target()}, false)
+	return a.land(spot{Route: to, Target: defaultTarget(to)}, false)
 }
 
 func (a *App) Navigate(to Route) bool {
@@ -130,38 +116,34 @@ func (a *App) Navigate(to Route) bool {
 	return ok
 }
 
-type spot struct {
-	route  Route
-	target Target
-	region Region // Stage unless this is a sidebar cursor jump
-}
+type spot = workspace.Spot[Target]
 
 func (a *App) here() spot {
 	p := a.page.Peek()
-	return spot{route: p.route, target: p.target.Peek()}
+	return spot{Route: p.route, Target: p.target.Peek()}
 }
 
 func (a *App) jumpHere(region Region) spot {
 	if region == SidebarRegion {
-		return spot{route: a.Route(), target: a.sidebar.target.Peek(), region: SidebarRegion}
+		return spot{Route: a.Route(), Target: a.sidebar.target.Peek(), Region: workspace.SidebarRegion}
 	}
 	return a.here()
 }
 
 func (a *App) land(to spot, restore bool) bool {
-	if to.region == SidebarRegion {
-		if a.sidebar.screen.View == nil || !a.land(spot{route: to.route, target: to.route.target()}, false) {
+	if to.Region == workspace.SidebarRegion {
+		if a.sidebar.screen.View == nil || !a.land(spot{Route: to.Route, Target: defaultTarget(to.Route)}, false) {
 			return false
 		}
 		a.FocusSidebar()
 		if a.workspace != nil {
-			a.workspace.restoreSidebarTarget(a, to.target)
+			a.workspace.restoreSidebarTarget(a, to.Target)
 		} else {
-			a.SetTarget(SidebarRegion, to.target)
+			a.SetTarget(SidebarRegion, to.Target)
 		}
 		return true
 	}
-	s := a.pages.screen(to.route.Kind)
+	s := a.pages.screen(to.Route.Kind)
 	if s.View == nil {
 		return false
 	}
@@ -169,71 +151,38 @@ func (a *App) land(to spot, restore bool) bool {
 	a.focusSidebar.Set(false)
 	a.resetKeys()
 	if a.workspace != nil {
-		a.workspace.shown(to.route)
+		a.workspace.shown(to.Route)
 		if !restore {
-			to.target = a.workspace.cursor(to.route, to.target)
+			to.Target = a.workspace.items.Cursor(to.Route, to.Target)
 		} else {
-			a.workspace.rememberCursor(to.route, to.target)
+			a.workspace.rememberCursor(to.Route, to.Target)
 		}
 	}
-	if cur := a.page.Peek(); cur.route != to.route {
-		a.page.Set(newRegion(StageRegion, to.route, s, to.target))
+	if cur := a.page.Peek(); cur.route != to.Route {
+		a.page.Set(newRegion(StageRegion, to.Route, s, to.Target))
 	} else if restore {
-		cur.target.Set(to.target)
+		cur.target.Set(to.Target)
 	}
 	return true
 }
 
-const jumpLimit = 100 // keymap.toml [meta].jumplist_size
-
-type jumpHistory struct {
-	spots []spot
-	next  int // len(spots) is the live end, otherwise the entry being visited
-}
-
-func (j *jumpHistory) append(at spot) {
-	j.spots = slices.DeleteFunc(j.spots, func(old spot) bool { return old == at })
-	j.spots = append(j.spots, at)
-	if len(j.spots) > jumpLimit {
-		j.spots = j.spots[1:]
-	}
-	j.next = len(j.spots)
-}
+// landJump restores a saved stop. History owns the list and visit position;
+// the shell decides whether a saved route and region can land natively.
+func (a *App) landJump(to spot) bool { return a.land(to, true) }
 
 func (a *App) left(from spot) {
-	if from.route.Kind != RouteConnect && a.jumpHere(from.region) != from {
-		a.jumps.append(from)
-		if a.workspace != nil {
-			a.workspace.saveJumps(a.jumps)
-		}
+	region := StageRegion
+	if from.Region == workspace.SidebarRegion {
+		region = SidebarRegion
+	}
+	if a.jumps.Record(from, a.jumpHere(region)) && a.workspace != nil {
+		a.workspace.saveJumps(a.jumps)
 	}
 }
 
 func (a *App) jump(r Run, backward bool) {
-	j := &a.jumps
-	n := int(max(1, r.Count))
-	if backward && j.next == len(j.spots) {
-		here := a.jumpHere(a.Focus())
-		// Keep the live end so forward can return to it. A failed step does
-		// not start a walk or rearrange the list.
-		room := len(j.spots)
-		if slices.Contains(j.spots, here) || room == jumpLimit {
-			room--
-		}
-		if n > room {
-			return
-		}
-		j.append(here)
-		j.next--
-	}
-	if backward {
-		n = -n
-	}
-	if i := j.next + n; i >= 0 && i < len(j.spots) && a.land(j.spots[i], true) {
-		j.next = i
-		if a.workspace != nil {
-			a.workspace.saveJumps(*j)
-		}
+	if a.jumps.Step(a.jumpHere(a.Focus()), int(r.Count), backward, a.landJump) && a.workspace != nil {
+		a.workspace.saveJumps(a.jumps)
 	}
 }
 

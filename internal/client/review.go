@@ -145,7 +145,7 @@ func (m *Model) ReviewWithAttachments(ref DecisionRef, pick ChoiceID, notes []No
 	for i, list := range refs {
 		attachments[i] = slices.Clone(list)
 	}
-	return (Review{decision: d, notes: slices.Clone(notes), choices: m.choicesFor(ref), attachments: attachments}).WithPick(pick)
+	return (Review{decision: d, notes: slices.Clone(notes), choices: m.DecisionChoices(ref), attachments: attachments}).WithPick(pick)
 }
 
 // Stored rebuilds the display from the exact recorded request, not the local
@@ -162,7 +162,7 @@ func (m *Model) Stored(id WriteID) (Review, bool) {
 	if !ok || !valid || !m.compatibleInbox(d) || !m.storedAnswerCompatible(d, f.Choice, p.body) {
 		return Review{}, false
 	}
-	r, ok := reviewFromBody(d, m.choicesFor(d.Ref), f, p.body)
+	r, ok := reviewFromBody(d, m.DecisionChoices(d.Ref), f, p.body)
 	r.stored, r.storedAt = p.ID, p.At
 	return r, ok
 }
@@ -240,7 +240,7 @@ func (m *Model) recordedReview(e answerEvidence) (Review, bool) {
 	if err != nil {
 		return Review{}, false
 	}
-	r, ok := reviewFromBody(d, m.choicesFor(d.Ref), f, p.body)
+	r, ok := reviewFromBody(d, m.DecisionChoices(d.Ref), f, p.body)
 	r.recorded = true
 	return r, ok
 }
@@ -265,7 +265,7 @@ func (m *Model) authorizeReview(r Review) bool {
 	if r.recorded {
 		return faultedDecision(d) && d.Continuation == r.decision.Continuation && d.Choice == r.pick
 	}
-	return m.openBasis(d) && offers(m.choicesFor(d.Ref), r.pick)
+	return m.openBasis(d) && offers(m.DecisionChoices(d.Ref), r.pick)
 }
 
 func sameBasis(a, b Decision) bool {
@@ -298,16 +298,6 @@ func (m *Model) compatibleInbox(d Decision) bool {
 func (m *Model) openBasis(d Decision) bool {
 	_, present := decisionByRef(m.Inbox, d.Ref)
 	return present && d.Status == "open" && d.Basis != 0 && d.HasText && m.compatibleInbox(d)
-}
-
-func (m *Model) choicesFor(ref DecisionRef) []Choice {
-	var out []Choice
-	for _, c := range m.Choices {
-		if c.Decision == ref {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 func offers(list []Choice, pick ChoiceID) bool {

@@ -91,7 +91,7 @@ func (r *Recovery) answerOutcome(a *App, p client.Pending) {
 	case client.WriteDone:
 		if p.AnswerCleared && (!p.AnswerRecovered || d.Status == "answered" && d.Choice == p.AnswerPick) {
 			if tracked && sent.view.kind != readbackFaulted && sent.view.options.ClearDrafts != nil {
-				if !p.AnswerRecovered || recoveredReadbackMatches(&m, p, sent.review) {
+				if !p.AnswerRecovered || reviewMatchesRecoveredReceipt(&m, p, sent.review) {
 					sent.view.options.ClearDrafts(sent.review)
 				}
 			} else if !tracked && p.AnswerRecovered && r.RecoveredDraft != nil {
@@ -126,14 +126,6 @@ func (r *Recovery) answerOutcome(a *App, p client.Pending) {
 		}
 	}
 	delete(r.sent, p.ID)
-}
-
-func recoveredReadbackMatches(m *client.Model, p client.Pending, rv client.Review) bool {
-	if p.AnswerPick != rv.Pick() {
-		return false
-	}
-	notes, refs := reviewDrafts(rv)
-	return m.AnswerReceiptMatches(p.ID, p.Decision, notes, refs)
 }
 
 func (r *Recovery) answerReceipt(p client.Pending, d client.Decision, faulted bool) string {

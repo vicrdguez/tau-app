@@ -87,7 +87,7 @@ func (p *ProjectDetail) openChecklist(a *App, action projectAction, id client.Pr
 		f.text = [2]*ui.Signal[string]{ui.NewSignal("").OwnedWrite(), ui.NewSignal("").OwnedWrite()}
 	}
 	f.updateRows(rows.Get())
-	if c := p.opts.Session.Client; c != nil {
+	if c := p.opts.Client; c != nil {
 		c.RefreshCatalogue()
 	}
 	a.Float(Float{Ctx: keys.Bind, Mode: mode, Title: title, Keep: a.Target(StageRegion),
@@ -227,11 +227,12 @@ func (f *projectChecklist) view(a *App) {
 	if active() && f.mode == projectBind {
 		// A nested confirmation remounts the body. Keep the actual part as
 		// the shell's opener focus, not the first native text input.
-		region.last = region.host
+		target := region.host
 		if selected != bindExtensions {
-			region.last = f.inputs[selected].Element
+			target = f.inputs[selected].Element
 		}
-		region.last.AutoFocus(ui.FocusOptions{PreventScroll: true})
+		region.preferFocus(target)
+		target.AutoFocus(ui.FocusOptions{PreventScroll: true})
 	}
 }
 
@@ -280,7 +281,7 @@ func (f *projectChecklist) focus(a *App, part bindPart) {
 	if part == bindExtensions {
 		a.SetScope(FloatRegion, keys.Bind, keys.CommandMode)
 		region := a.region(FloatRegion)
-		region.last = region.host
+		region.preferFocus(region.host)
 		region.host.Focus(ui.FocusOptions{PreventScroll: true})
 	} else {
 		a.SetScope(FloatRegion, keys.Bind, keys.Insert)

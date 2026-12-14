@@ -142,9 +142,7 @@ func (m *Model) apply(f fact) []effect {
 		return append(fx, effect{})
 	}
 	m.maintainLink(f.at, &fx)
-	if m.session.ready && m.Link.State != Offline {
-		m.startReads(f.at, &fx)
-	}
+	m.startReads(f.at, &fx)
 	return append(fx, effect{wake: m.nextWake()})
 }
 

@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -415,6 +416,104 @@ func TestWriteRuntimeStartUnknownThenSeparateDraftAndNoRoute(t *testing.T) {
 	got, err := l.c.OpenDraft(l.m.Outbox[i].ID)
 	if err != nil || got.Text != start.Text || got.Conv != p.Started {
 		t.Fatalf("wrong transferred draft: %+v, %v", got, err)
+	}
+}
+
+func TestWriteRuntimeRestoreAfterDeviceSave(t *testing.T) {
+	for _, action := range []string{"save rejected", "revoked", "closed", "child gone", "parent gone", "parent arrives"} {
+		t.Run(action, func(t *testing.T) {
+			l := liveWrites(t, false, "input", "create")
+			inbox := l.inbox(emptyInbox)
+			const text = " preserve café  \nnew line "
+			id := sendWrite(t, l.c, client.InputWrite{Conv: writeConv, Text: text, Mode: client.FollowUp})
+			l.take("input").reply <- `{"refused":{"code":"bad_request","message":"bad draft"}}`
+			l.posted()()
+			var parent, extra client.WriteID
+			var create writeHTTP
+			if action == "parent gone" || action == "parent arrives" {
+				parent = sendWrite(t, l.c, client.Start{Project: writeConv.Project, Model: "fast", Text: "separate first message"})
+				create = l.take("create")
+			}
+			finishCreate := func() {
+				create.reply <- `{"result":{"conversation":7}}`
+				l.posted()()
+				l.take("input").reply <- inputDone
+				l.posted()()
+				for _, p := range l.m.Outbox {
+					if p.Kind == "input" && p.State == client.WriteDone {
+						extra = p.ID
+					}
+				}
+				if extra == "" {
+					t.Fatal("missing the separate first input")
+				}
+			}
+			if action == "parent gone" {
+				finishCreate()
+			}
+			if action == "revoked" {
+				inbox.reply <- `{"end":{"reason":"revoked"}}`
+				l.posted()()
+				if l.m.Link.State != client.Revoked {
+					t.Fatal("stream did not revoke the device")
+				}
+			}
+			_ = l.c.Retry(id) // a failure to preserve until a local removal is attempted
+			before := l.m.WriteFailure
+			row := writeRow(t, &l.m, id, client.WriteRefused)
+			tap := l.m
+			rejected := errors.New("device draft save rejected")
+			calls := 0
+			save := func(in client.InputWrite) error {
+				calls++
+				if in.Conv != writeConv || in.Text != text || in.Mode != client.FollowUp || len(in.Attachments) != 0 || len(in.Snapshots) != 0 {
+					t.Fatalf("wrong draft at the saver: %+v", in)
+				}
+				switch action {
+				case "save rejected":
+					return rejected
+				case "closed":
+					l.c.Close()
+				case "child gone":
+					return l.c.Forget(id)
+				case "parent gone":
+					return l.c.Forget(parent)
+				case "parent arrives":
+					finishCreate()
+				}
+				return nil
+			}
+			saved, err := l.c.Restore(tap.RefusedWithStart(row), save)
+			failure, wantRows := client.WriteFailure{}, []client.WriteID{}
+			var message string
+			switch action {
+			case "save rejected":
+				if err != rejected {
+					t.Fatalf("save error was hidden: %v", err)
+				}
+				failure, wantRows, message = before, []client.WriteID{id}, rejected.Error()
+			case "closed":
+				failure, wantRows, message = before, []client.WriteID{id}, "the client is closed"
+			case "child gone":
+				message = "this write has no refused input draft"
+				failure = client.WriteFailure{ID: id, At: client.Stamp{Millis: l.now.UnixMilli(), Present: true}, Message: message}
+			case "parent gone":
+				wantRows = []client.WriteID{extra}
+			case "parent arrives":
+				wantRows = []client.WriteID{parent, extra}
+			}
+			if saved != (action != "save rejected") || calls != 1 || message == "" && err != nil || message != "" && (err == nil || err.Error() != message) || l.m.WriteFailure != failure {
+				t.Fatalf("saved %t, saver calls %d, error %v, WriteFailure %+v; want error %q and failure %+v", saved, calls, err, l.m.WriteFailure, message, failure)
+			}
+			var ids []client.WriteID
+			for _, p := range l.m.Outbox {
+				ids = append(ids, p.ID)
+			}
+			if !slices.Equal(ids, wantRows) || len(l.m.Open) != 0 {
+				t.Fatalf("restore changed the wrong rows or opened a destination: %v, want %v", ids, wantRows)
+			}
+			l.noWire()
+		})
 	}
 }
 

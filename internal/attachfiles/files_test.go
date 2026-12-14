@@ -1,6 +1,7 @@
-package app
+package attachfiles
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,20 +27,21 @@ func TestAttachFilesFolderAndExplicitHiddenPaths(t *testing.T) {
 	attachTestSymlink(t, path, filepath.Join(folder, "alias"))
 	attachTestFIFO(t, filepath.Join(folder, "pipe"))
 
-	rows, err := scanAttachFiles(folder, attachFolder)
+	rows, err := Scan(folder, Folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].name != "skip.txt" || rows[1].name != "sub/keep.txt" || rows[1].size != 10 {
+	if len(rows) != 2 || rows[0].Name() != "skip.txt" || rows[1].Name() != "sub/keep.txt" || rows[1].Size() != 10 {
 		t.Fatalf("unexpected listing: %#v", rows)
 	}
 	if err := os.Remove(filepath.Join(folder, "skip.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if files, err := captureAttachFiles(rows); err == nil || len(files) != 0 {
-		t.Fatalf("partial capture: %#v, %v", files, err)
+	// The second reopen fails after the first candidate has been accepted.
+	if files, err := Capture([]Candidate{rows[1], rows[0]}); !errors.Is(err, os.ErrNotExist) || files != nil {
+		t.Fatalf("partial capture or lost reopen error: %#v, %v", files, err)
 	}
-	files, err := captureAttachFiles(rows[1:])
+	files, err := Capture(rows[1:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,17 +49,17 @@ func TestAttachFilesFolderAndExplicitHiddenPaths(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	want := []attachSnapshot{{Name: "sub/keep.txt", Bytes: "original\x00\xff"}}
+	want := []Snapshot{{Name: "sub/keep.txt", Bytes: "original\x00\xff"}}
 	if !slices.Equal(files, want) {
 		t.Fatalf("got %#v, want %#v", files, want)
 	}
 
-	explicit, err := scanAttachFiles(dotFile, attachFile)
+	explicit, err := Scan(dotFile, File)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := captureAttachFiles(explicit)
-	if !slices.Equal(got, []attachSnapshot{{Name: ".dot", Bytes: "explicit"}}) || err != nil {
+	got, err := Capture(explicit)
+	if !slices.Equal(got, []Snapshot{{Name: ".dot", Bytes: "explicit"}}) || err != nil {
 		t.Fatalf("explicit file under hidden ancestor: %#v, %v", got, err)
 	}
 }
@@ -73,12 +75,12 @@ func TestAttachFilesMacDialogAlias(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	path := filepath.Join(root, "file")
 	attachTestWrite(t, path, "data")
-	rows, err := scanAttachFiles(path, attachFile)
+	rows, err := Scan(path, File)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := captureAttachFiles(rows)
-	if err != nil || !slices.Equal(got, []attachSnapshot{{Name: "file", Bytes: "data"}}) {
+	got, err := Capture(rows)
+	if err != nil || !slices.Equal(got, []Snapshot{{Name: "file", Bytes: "data"}}) {
 		t.Fatalf("explicit /tmp path: %#v, %v", got, err)
 	}
 }
@@ -92,25 +94,27 @@ func TestAttachFilesRejectsWrongPaths(t *testing.T) {
 	attachTestFIFO(t, filepath.Join(root, "pipe"))
 	for _, tc := range []struct {
 		path string
-		kind attachFileKind
+		kind Kind
 	}{
-		{"relative", attachFile},
-		{root + "/../" + filepath.Base(root) + "/file", attachFile},
-		{path, attachFolder},
-		{root, attachFile},
-		{filepath.Join(root, "missing"), attachFile},
-		{filepath.Join(root, "file-link"), attachFile},
-		{filepath.Join(root, "dir-link"), attachFolder},
-		{filepath.Join(root, "dir-link", "file"), attachFile},
-		{filepath.Join(root, "pipe"), attachFile},
+		{"relative", File},
+		{"/", File},
+		{path, Kind(255)},
+		{root + "/../" + filepath.Base(root) + "/file", File},
+		{path, Folder},
+		{root, File},
+		{filepath.Join(root, "missing"), File},
+		{filepath.Join(root, "file-link"), File},
+		{filepath.Join(root, "dir-link"), Folder},
+		{filepath.Join(root, "dir-link", "file"), File},
+		{filepath.Join(root, "pipe"), File},
 	} {
-		if rows, err := scanAttachFiles(tc.path, tc.kind); err == nil || len(rows) != 0 {
+		if rows, err := Scan(tc.path, tc.kind); err == nil || len(rows) != 0 {
 			t.Errorf("wrong path %q: %#v, %v", tc.path, rows, err)
 		}
 	}
 	hiddenOnly := filepath.Join(root, "hidden-only")
 	attachTestWrite(t, filepath.Join(hiddenOnly, ".file"), "hidden")
-	if _, err := scanAttachFiles(hiddenOnly, attachFolder); err == nil {
+	if _, err := Scan(hiddenOnly, Folder); err == nil {
 		t.Fatal("a folder with no visible regular files was accepted")
 	}
 }
@@ -122,7 +126,7 @@ func TestAttachFilesRevalidatesAtCapture(t *testing.T) {
 			ancestor := filepath.Join(root, "visible")
 			path := filepath.Join(ancestor, "data")
 			attachTestWrite(t, path, "original")
-			rows, err := scanAttachFiles(path, attachFile)
+			rows, err := Scan(path, File)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +150,7 @@ func TestAttachFilesRevalidatesAtCapture(t *testing.T) {
 					attachTestFIFO(t, path)
 				}
 			}
-			if files, err := captureAttachFiles(rows); err == nil || len(files) != 0 {
+			if files, err := Capture(rows); err == nil || len(files) != 0 {
 				t.Fatalf("captured after %s: %#v, %v", change, files, err)
 			}
 		})
@@ -160,7 +164,7 @@ func TestAttachFilesChecksOpenedFileStability(t *testing.T) {
 		t.Run(contents, func(t *testing.T) {
 			path := filepath.Join(attachTestDir(t), "file")
 			attachTestWrite(t, path, "orig")
-			file, before, err := openAttachFile(path)
+			file, before, err := openFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,7 +174,7 @@ func TestAttachFilesChecksOpenedFileStability(t *testing.T) {
 			if err := os.Chtimes(path, later, later); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := readAttachFile(file, before); err == nil {
+			if _, err := readFile(file, before); err == nil {
 				t.Fatalf("captured %q with stale metadata", contents)
 			}
 		})
@@ -182,28 +186,28 @@ func TestAttachFilesCaptureLimits(t *testing.T) {
 	for i := range 129 {
 		attachTestWrite(t, filepath.Join(root, fmt.Sprintf("%03d", i)), "x")
 	}
-	rows, err := scanAttachFiles(root, attachFolder)
+	rows, err := Scan(root, Folder)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 129 {
 		t.Fatalf("large folder was truncated: %d rows", len(rows))
 	}
-	for _, invalid := range [][]attachCandidate{nil, rows} {
-		if files, err := captureAttachFiles(invalid); err == nil || len(files) != 0 {
+	for _, invalid := range [][]Candidate{nil, rows, {{}}} {
+		if files, err := Capture(invalid); err == nil || len(files) != 0 {
 			t.Fatalf("accepted %d files: %#v, %v", len(invalid), files, err)
 		}
 	}
-	if files, err := captureAttachFiles(rows[:128]); err != nil || len(files) != 128 {
+	if files, err := Capture(rows[:128]); err != nil || len(files) != 128 {
 		t.Fatalf("128 files: got %d, %v", len(files), err)
 	}
 
 	// Review sizes are only hints. Bytes are measured again from opened files.
 	attachTestSized(t, filepath.Join(root, "000"), 16<<20)
-	if files, err := captureAttachFiles(rows[:1]); err != nil || len(files) != 1 || len(files[0].Bytes) != 16<<20 {
+	if files, err := Capture(rows[:1]); err != nil || len(files) != 1 || len(files[0].Bytes) != 16<<20 {
 		t.Fatalf("exact byte limit: got %d snapshots, %v", len(files), err)
 	}
-	if files, err := captureAttachFiles(rows[:2]); err == nil || len(files) != 0 {
+	if files, err := Capture(rows[:2]); err == nil || len(files) != 0 {
 		t.Fatalf("accepted more than 16 MiB total: got %d snapshots, %v", len(files), err)
 	}
 }
@@ -216,13 +220,13 @@ func TestAttachFilesBoundsFolderTraversal(t *testing.T) {
 			dir = filepath.Join(dir, "d")
 		}
 		attachTestWrite(t, filepath.Join(dir, "file"), "x")
-		if rows, err := scanAttachFiles(root, attachFolder); err != nil || len(rows) != 1 {
+		if rows, err := Scan(root, Folder); err != nil || len(rows) != 1 {
 			t.Fatalf("32 directory levels: got %d rows, %v", len(rows), err)
 		}
 		if err := os.Mkdir(filepath.Join(dir, "too-deep"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		if rows, err := scanAttachFiles(root, attachFolder); err == nil || len(rows) != 0 {
+		if rows, err := Scan(root, Folder); err == nil || len(rows) != 0 {
 			t.Fatalf("incomplete deep scan: got %d rows, %v", len(rows), err)
 		}
 	})
@@ -232,11 +236,11 @@ func TestAttachFilesBoundsFolderTraversal(t *testing.T) {
 		for i := range 4094 { // The subfolder, its file, and these entries.
 			attachTestWrite(t, filepath.Join(root, fmt.Sprintf(".hidden-%04d", i)), "")
 		}
-		if rows, err := scanAttachFiles(root, attachFolder); err != nil || len(rows) != 1 {
+		if rows, err := Scan(root, Folder); err != nil || len(rows) != 1 {
 			t.Fatalf("4096 entries: got %d rows, %v", len(rows), err)
 		}
 		attachTestWrite(t, filepath.Join(root, ".one-more"), "")
-		if rows, err := scanAttachFiles(root, attachFolder); err == nil || len(rows) != 0 {
+		if rows, err := Scan(root, Folder); err == nil || len(rows) != 0 {
 			t.Fatalf("incomplete broad scan: got %d rows, %v", len(rows), err)
 		}
 	})
@@ -247,11 +251,11 @@ func TestAttachFilesUnsafeSnapshotNames(t *testing.T) {
 	for _, name := range []string{"C:drive.txt", "back\\slash.txt", "control\x1f.txt"} {
 		path := filepath.Join(root, name)
 		attachTestWrite(t, path, "data")
-		rows, err := scanAttachFiles(path, attachFile)
+		rows, err := Scan(path, File)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if files, err := captureAttachFiles(rows); err == nil || len(files) != 0 {
+		if files, err := Capture(rows); err == nil || len(files) != 0 {
 			t.Errorf("accepted %q: %#v, %v", name, files, err)
 		}
 	}
@@ -262,7 +266,7 @@ func TestAttachFilesFS4ErrorsEscapeNames(t *testing.T) {
 	dir := filepath.Join(root, "`dir`\u200b")
 	path := filepath.Join(dir, "`file`\u202e")
 	attachTestWrite(t, path, "data")
-	rows, err := scanAttachFiles(path, attachFile)
+	rows, err := Scan(path, File)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,15 +274,15 @@ func TestAttachFilesFS4ErrorsEscapeNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, scanErr := scanAttachFiles(dir, attachFolder)
-	_, captureErr := captureAttachFiles(rows)
+	_, scanErr := Scan(dir, Folder)
+	_, captureErr := Capture(rows)
 	invalid := filepath.Join(root, "control\x1f.txt")
 	attachTestWrite(t, invalid, "data")
-	rejected, err := scanAttachFiles(invalid, attachFile)
+	rejected, err := Scan(invalid, File)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, nameErr := captureAttachFiles(rejected)
+	_, nameErr := Capture(rejected)
 
 	for _, tc := range []struct {
 		stage, label string
@@ -289,7 +293,7 @@ func TestAttachFilesFS4ErrorsEscapeNames(t *testing.T) {
 		{"invalid name", "controlU+001F.txt", nameErr},
 	} {
 		if tc.err == nil || !strings.Contains(tc.err.Error(), tc.label) ||
-			strings.ContainsAny(tc.err.Error(), "\u200b\u202e\x1f") {
+			strings.ContainsAny(tc.err.Error(), "\u200b\u202e\x1f") || strings.Contains(tc.err.Error(), root) {
 			t.Errorf("%s: want a visible %q in the error, got %q", tc.stage, tc.label, tc.err)
 		}
 	}

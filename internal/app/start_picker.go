@@ -52,7 +52,7 @@ func (s *startPage) workflowPicker(a *App) {
 			if p.ID != project {
 				continue
 			}
-			for _, id := range eligibleWorkflows(p, m.Extensions) {
+			for _, id := range m.EligibleWorkflows(p) {
 				detail, _ := startOptionErrors(p, id)
 				if detail != "" {
 					detail = " · " + detail

@@ -73,7 +73,7 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 			}
 			tt.Key(0, ui.KeyEscape)
 			tt.Key(ui.Ctrl, ui.KeyH)
-			from, before := a.jumpHere(SidebarRegion), len(a.jumps.spots)
+			from, before := a.jumpHere(SidebarRegion), len(a.jumps.List().Entries)
 			unlabeled := tt.Image()
 			gs(tt)
 			if !tt.HasExactText("HINT") {
@@ -91,8 +91,8 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 				t.Fatal("hints stole the region")
 			}
 			typeHint(tt, label)
-			if a.Route().Kind != RouteStart || a.Target(SidebarRegion).Sidebar != SidebarFind || a.top.Peek() != nil || len(a.jumps.spots) != before+1 {
-				t.Fatalf("hint must move once without opening: route=%v stop=%v float=%v jumps=%d", a.Route(), a.Target(SidebarRegion), a.top.Peek() != nil, len(a.jumps.spots)-before)
+			if a.Route().Kind != RouteStart || a.Target(SidebarRegion).Sidebar != SidebarFind || a.top.Peek() != nil || len(a.jumps.List().Entries) != before+1 {
+				t.Fatalf("hint must move once without opening: route=%v stop=%v float=%v jumps=%d", a.Route(), a.Target(SidebarRegion), a.top.Peek() != nil, len(a.jumps.List().Entries)-before)
 			}
 			if tt.HasExactText("HINT") || !tt.HasExactText("NORMAL") {
 				t.Fatal("a complete label did not leave hint mode")
@@ -102,7 +102,7 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 				t.Fatal("C-o did not return to the Sidebar departure")
 			}
 			tt.Key(ui.Ctrl, ui.KeyI)
-			if a.Target(SidebarRegion).Sidebar != SidebarFind || a.Route() != from.route || a.top.Peek() != nil {
+			if a.Target(SidebarRegion).Sidebar != SidebarFind || a.Route() != from.Route || a.top.Peek() != nil {
 				t.Fatal("C-i did not return to Find without opening it")
 			}
 			t.Logf("physical gs %s landed on Find; one jump, back/forward, no picker until Enter", label)
@@ -269,7 +269,7 @@ func TestWorkspaceHintsDensePrefixAndStaleFrame(t *testing.T) {
 	tt, app, _ := hintWorkspace(t, 1024, 2860, EmberSoft, denseHintFixture(t))
 	a := *app
 	workspaceClick(t, tt, "Projects")
-	from, jumps := a.Target(StageRegion), len(a.jumps.spots)
+	from, jumps := a.Target(StageRegion), len(a.jumps.List().Entries)
 	// Tester.Key normally paints after every event. Deliver this burst to the
 	// same shell event entry point inside one window callback, before paint.
 	a.ctx.Post(func() {
@@ -278,7 +278,7 @@ func TestWorkspaceHintsDensePrefixAndStaleFrame(t *testing.T) {
 		}
 	})
 	tt.Frame()
-	if a.Target(StageRegion) != from || len(a.jumps.spots) != jumps || !tt.HasExactText("HINT") {
+	if a.Target(StageRegion) != from || len(a.jumps.List().Entries) != jumps || !tt.HasExactText("HINT") {
 		t.Fatal("unpainted labels resolved, or swallowed the pending overlay")
 	}
 	late := hintAt(t, tt, a, "dense-090")
@@ -309,8 +309,8 @@ func TestWorkspaceHintsDensePrefixAndStaleFrame(t *testing.T) {
 		t.Fatal("Backspace did not restore the unfiltered frozen labels")
 	}
 	typeHint(tt, late)
-	if a.Target(StageRegion).Project != "dense-090" || len(a.jumps.spots) != jumps+1 || a.Route().Kind != RouteProjects {
-		t.Fatalf("dense label did not move exactly once: target=%v jumps=%d route=%v", a.Target(StageRegion), len(a.jumps.spots)-jumps, a.Route())
+	if a.Target(StageRegion).Project != "dense-090" || len(a.jumps.List().Entries) != jumps+1 || a.Route().Kind != RouteProjects {
+		t.Fatalf("dense label did not move exactly once: target=%v jumps=%d route=%v", a.Target(StageRegion), len(a.jumps.List().Entries)-jumps, a.Route())
 	}
 	tt.Key(ui.Ctrl, ui.KeyO)
 	if a.Target(StageRegion) != from {
@@ -324,10 +324,10 @@ func TestWorkspaceHintsDensePrefixAndStaleFrame(t *testing.T) {
 	tt.Key(0, ui.KeyG)
 	gs(tt)
 	late = hintAt(t, tt, a, "dense-090")
-	from, jumps = a.Target(StageRegion), len(a.jumps.spots)
+	from, jumps = a.Target(StageRegion), len(a.jumps.List().Entries)
 	tt.Resize(1024, 500)
 	typeHint(tt, late)
-	if a.Target(StageRegion) != from || len(a.jumps.spots) != jumps || a.Route().Kind != RouteProjects {
+	if a.Target(StageRegion) != from || len(a.jumps.List().Entries) != jumps || a.Route().Kind != RouteProjects {
 		t.Fatal("a label for a now clipped/unmounted row acted")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -366,7 +366,7 @@ func TestWorkspaceHintsDecisionChoiceRequiresAnotherCommand(t *testing.T) {
 	workspacePress(tt, ui.KeyEnter)
 	tt.Advance(120 * time.Millisecond)
 	tt.Key(ui.Shift, ui.KeyG)
-	cursor, jumps := a.Target(StageRegion), len(a.jumps.spots)
+	cursor, jumps := a.Target(StageRegion), len(a.jumps.List().Entries)
 	outbox, _ := server.Read(local.Outbox)
 	gs(tt)
 	label := hintAt(t, tt, a, "revise")
@@ -376,7 +376,7 @@ func TestWorkspaceHintsDecisionChoiceRequiresAnotherCommand(t *testing.T) {
 		t.Fatal("unbound hint keys leaked to Decision")
 	}
 	typeHint(tt, label)
-	if a.Target(StageRegion).Choice != "revise" || len(a.jumps.spots) != jumps+1 || a.top.Peek() != nil {
+	if a.Target(StageRegion).Choice != "revise" || len(a.jumps.List().Entries) != jumps+1 || a.top.Peek() != nil {
 		t.Fatal("choice hint didn't move exactly once, or opened readback")
 	}
 	workspacePress(tt, ui.KeyY)
@@ -401,14 +401,14 @@ func TestWorkspaceHintsProjectAndChart(t *testing.T) {
 	tt.Advance(100 * time.Millisecond)
 	workspaceText(t, tt, "a path on the server")
 	tt.Resize(990, 800) // remove the docked Metrics label from the observation
-	projectFrom, jumps := a.here(), len(a.jumps.spots)
+	projectFrom, jumps := a.here(), len(a.jumps.List().Entries)
 	gs(tt)
 	if !tt.HasExactText("HINT") {
 		t.Fatal("physical gs did not show hints in the native Project reader")
 	}
 	captureHints(t, tt, "project-reader")
 	typeHint(tt, hintAt(t, tt, a, "Metrics"))
-	if a.Target(StageRegion).Place != RouteMetrics || a.Route() != projectFrom.route || a.top.Peek() != nil || len(a.jumps.spots) != jumps+1 {
+	if a.Target(StageRegion).Place != RouteMetrics || a.Route() != projectFrom.Route || a.top.Peek() != nil || len(a.jumps.List().Entries) != jumps+1 {
 		t.Fatal("Project hint did not land in place and record one jump")
 	}
 	tt.Key(ui.Ctrl, ui.KeyO)
@@ -446,7 +446,7 @@ func TestWorkspaceHintsProjectAndChart(t *testing.T) {
 	if a.Route().Kind != RouteChart {
 		t.Fatal("separate Enter did not open the selected chart")
 	}
-	from, jumps := a.Route(), len(a.jumps.spots)
+	from, jumps := a.Route(), len(a.jumps.List().Entries)
 	gs(tt)
 	texts := tt.Texts()
 	i := slices.IndexFunc(texts, func(s string) bool { return strings.HasPrefix(s, "split ") })
@@ -460,7 +460,7 @@ func TestWorkspaceHintsProjectAndChart(t *testing.T) {
 		// Use the command identity, not a particular integer enum or chip order.
 		t.Errorf("hint landed on the wrong chart fact: %+v", target)
 	}
-	if a.Route() != from || len(a.jumps.spots) != jumps+1 || a.top.Peek() != nil {
+	if a.Route() != from || len(a.jumps.List().Entries) != jumps+1 || a.top.Peek() != nil {
 		t.Fatal("chart hint opened a cut or failed to record the departure")
 	}
 	workspacePress(tt, ui.KeyEnter)
@@ -519,7 +519,7 @@ func TestWorkspaceHintsDecisionRemountedLinkIsInert(t *testing.T) {
 		return ""
 	}
 	label := live()
-	from, jumps := a.here(), len(a.jumps.spots)
+	from, jumps := a.here(), len(a.jumps.List().Entries)
 	tt.ClickAt(ui.Point{X: link.Bounds.X + 3, Y: link.Bounds.Y + 7})
 	if a.here() != from || a.top.Peek() != nil {
 		t.Fatal("click reached the link under the hint overlay")
@@ -534,13 +534,13 @@ func TestWorkspaceHintsDecisionRemountedLinkIsInert(t *testing.T) {
 		t.Fatal("an old chip now labels a different mount")
 	}
 	typeHint(tt, label)
-	if a.here() != from || len(a.jumps.spots) != jumps || a.top.Peek() != nil {
+	if a.here() != from || len(a.jumps.List().Entries) != jumps || a.top.Peek() != nil {
 		t.Fatal("a stale link label acquired authority")
 	}
 	tt.Key(0, ui.KeyEscape)
 	gs(tt)
 	typeHint(tt, live())
-	if a.Route() != from.route || len(a.jumps.spots) != jumps+1 || a.top.Peek() != nil {
+	if a.Route() != from.Route || len(a.jumps.List().Entries) != jumps+1 || a.top.Peek() != nil {
 		t.Fatal("a fresh link hint did not move exactly once")
 	}
 	workspacePress(tt, ui.KeyG, ui.KeyD)
@@ -560,7 +560,7 @@ func TestWorkspaceHintsConversationNativeReader(t *testing.T) {
 	if !ok {
 		t.Fatal("no native transcript")
 	}
-	before, jumps := a.here(), len(a.jumps.spots)
+	before, jumps := a.here(), len(a.jumps.List().Entries)
 	outbox, _ := server.Read(local.Outbox)
 	gs(tt)
 	var label string
@@ -576,12 +576,12 @@ func TestWorkspaceHintsConversationNativeReader(t *testing.T) {
 	typeHint(tt, label)
 	after := a.here()
 	now, _ := server.Read(local.Outbox)
-	if after.route != before.route || !after.target.Stop.selectable() || after.target.Stop == before.target.Stop ||
-		len(a.jumps.spots) != jumps+1 || a.top.Peek() != nil || string(now) != string(outbox) {
+	if after.Route != before.Route || !after.Target.Stop.selectable() || after.Target.Stop == before.Target.Stop ||
+		len(a.jumps.List().Entries) != jumps+1 || a.top.Peek() != nil || string(now) != string(outbox) {
 		t.Fatal("transcript hint failed to move without action, or moved outside the reader")
 	}
 	tt.Key(ui.Ctrl, ui.KeyO)
-	if a.Target(StageRegion).Stop != before.target.Stop {
+	if a.Target(StageRegion).Stop != before.Target.Stop {
 		t.Fatal("C-o did not restore the earlier typed transcript stop")
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
-	"tau/internal/local"
 )
 
 type startDraft struct {
@@ -40,25 +39,16 @@ type composerDrafts struct {
 	Drafts []composerDraft `json:"drafts"`
 }
 
-func loadDrafts[T any](server local.Server, doc local.Document) (T, error) {
+func decodeDrafts[T any](raw []byte, err error) (T, error) {
 	var value T
-	raw, err := server.Read(doc)
 	if err == nil && raw != nil {
 		err = json.Unmarshal(raw, &value)
 	}
 	return value, err
 }
 
-func saveDrafts[T any](server local.Server, doc local.Document, value T) error {
-	b, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return server.Write(doc, b)
-}
-
 func (a *app) keepStart(project client.ProjectID, draft startDraft) error {
-	drafts, err := loadDrafts[startDrafts](a.server, local.Start)
+	drafts, err := decodeDrafts[startDrafts](a.startFile.Read())
 	if err != nil {
 		return err
 	}
@@ -66,7 +56,11 @@ func (a *app) keepStart(project client.ProjectID, draft startDraft) error {
 		drafts.Drafts = make(map[client.ProjectID]startDraft)
 	}
 	drafts.Drafts[project] = draft
-	return saveDrafts(a.server, local.Start, drafts)
+	b, err := json.Marshal(drafts)
+	if err != nil {
+		return err
+	}
+	return a.startFile.Write(b)
 }
 
 func (d *composerDrafts) get(ref client.ConvRef) (int, string) {
@@ -79,7 +73,7 @@ func (d *composerDrafts) get(ref client.ConvRef) (int, string) {
 }
 
 func (a *app) keepComposer(ref client.ConvRef, text string) error {
-	doc, err := loadDrafts[composerDrafts](a.server, local.ComposerDrafts)
+	doc, err := decodeDrafts[composerDrafts](a.composerFile.Read())
 	if err != nil {
 		return err
 	}
@@ -95,7 +89,11 @@ func (a *app) keepComposer(ref client.ConvRef, text string) error {
 	default:
 		doc.Drafts[i].Text = text
 	}
-	return saveDrafts(a.server, local.ComposerDrafts, doc)
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return a.composerFile.Write(b)
 }
 
 // Consume success for the matching saved prompt even if its form went away.
@@ -114,7 +112,7 @@ func (a *app) observeWork() {
 		if len(done) == 0 {
 			return
 		}
-		drafts, err := loadDrafts[startDrafts](a.server, local.Start)
+		drafts, err := decodeDrafts[startDrafts](a.startFile.Read())
 		if err != nil {
 			return // shown on the next Start form, don't replace an unreadable file
 		}

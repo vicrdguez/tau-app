@@ -11,6 +11,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
@@ -48,7 +49,6 @@ type conversationView struct {
 	composer   *ui.Signal[*ModalField]
 	draft      *ui.Signal[ConversationDraft]
 	composing  *ui.Signal[bool]
-	selection  *ui.Signal[ReaderStop] // Visual's fixed endpoint; the reader cursor is the other
 	write      *ui.Memo[client.Pending]
 	search     string
 	searchBack bool
@@ -88,8 +88,8 @@ func ConversationScreen(o ConversationOptions) Screen {
 			return false
 		},
 		Reveal: func(a *App, t Target, _ float32) {
-			if v := s.view(a, a.Route()); v != nil && v.ref == t.Conv {
-				v.reveal(t.Stop, style.End)
+			if v := s.view(a, a.Route()); v != nil && v.reader != nil && v.ref == t.Conv {
+				v.reader.Reveal(t.Stop)
 			}
 		},
 	}
@@ -113,12 +113,11 @@ func (s *conversationSlot) view(a *App, route Route) *conversationView {
 
 func (s *conversationSlot) mount(a *App, route Route) {
 	v := &conversationView{a: a, slot: s, stage: a.page.Peek(), ref: route.Conversation,
-		variant:   a.theme.Get,
-		selection: ui.NewSignal(ReaderStop{}), composing: ui.NewSignal(false), stopped: ui.NewSignal(client.TaskID(0)),
+		variant: a.theme.Get, composing: ui.NewSignal(false), stopped: ui.NewSignal(client.TaskID(0)),
 	}
 	s.current = v
 	// The stage opens in the reader, not its registered native input.
-	v.stage.last = v.stage.host
+	v.stage.preferFocus(v.stage.host)
 	v.facts = a.Model.Select(func(m *client.Model) conversationFacts {
 		c := conversationIn(m.Open, v.ref)
 		run := c.Live
@@ -130,15 +129,10 @@ func (s *conversationSlot) mount(a *App, route Route) {
 		}
 		return f
 	})
-	name := a.Model.Select(func(m *client.Model) label {
-		f := labelFacts{StreamLive: conversationIn(m.Open, v.ref).StreamLive}
-		for _, l := range m.Labels {
-			if l.Ref == v.ref {
-				f.FirstInputKnown, f.FirstInput = true, l.Text
-				break
-			}
-		}
-		return labelOf(m, v.ref, f)
+	name := a.Model.Select(func(m *client.Model) conversations.Label {
+		text, known := m.FirstInput(v.ref)
+		f := conversations.LabelFacts{StreamLive: conversationIn(m.Open, v.ref).StreamLive, FirstInput: text, FirstInputKnown: known}
+		return conversations.LabelOf(m, v.ref, f)
 	})
 	// Show/WantLabel can publish the store; run them as event-loop actions,
 	// not during a reactive mount. Cleanup cancels unopened stages too.
@@ -216,53 +210,53 @@ func (s *conversationSlot) mount(a *App, route Route) {
 		ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0),
 			style.Left(func() float32 { return layout.Get()[0] }), style.Width(func() float32 { return layout.Get()[1] })).Children(func() {
 			v.title(name.Get)
-			restore := ui.Untrack(func() ReaderStop { return a.Target(StageRegion).Stop })
-			// Publishing the reader cursor is not a request to reveal it.
-			var published Target
-			publish := func(t Target) {
-				published = t
-				a.SetTarget(StageRegion, t)
-			}
-			var anchor func(ReaderPin, ui.Element)
-			if s.opts.RegisterHint != nil {
-				anchor = v.readerAnchor
-			}
-			markdown := func(row ReaderMarkdown) { v.markdown(row) }
-			v.reader = MountConversationReader(a.Model, v.ref, &s.nav, ReaderOptions{
-				Variant: v.variant, Measure: v.measure, MotionEnabled: a.motion, Now: s.opts.Now, InColumn: true,
-				Markdown: markdown, StreamMarkdown: markdown,
-				CursorActive: v.transcriptCursorActive,
-				Selected:     v.isVisualStop, OnPress: v.focusReader, OnAnchor: anchor,
-				OnSelect: func(p ReaderPin) {
-					publish(ui.Untrack(func() Target { return v.targetFor(p.Stop) }))
-				},
-				ContinueWhy: func(task client.TaskID) string { return v.whyRun("conv.continue", task) },
-				OnAction:    v.readerAction,
-			})
-			if restore.selectable() {
-				v.reveal(restore, style.Start)
-				v.reader.position.cursor.Set(restore)
-			}
-			ui.Watch(func() Target { return a.Target(StageRegion) }, func(t, _ Target) {
-				if t == published {
-					return
-				}
-				// External selections (hints and jump returns) still reveal their stop.
-				if t.Conv == v.ref && t.Stop.selectable() && v.reveal(t.Stop, style.End) {
-					if t.Stop != v.reader.Cursor().Stop {
-						v.reader.position.cursor.Set(t.Stop)
-					}
-					publish(ui.Untrack(func() Target { return v.targetFor(t.Stop) }))
-				}
-			})
-			ui.Watch(func() Target {
-				return v.targetFor(v.reader.cursor.Get())
-			}, func(t, _ Target) { publish(t) })
+			v.mountReader()
 			v.inputRows()
 			v.composerView()
 		})
 		ui.Show(func() bool { return s.opts.Details.Get() || panelWidth() > 0 }, func() { v.details(panelWidth) })
 	})
+}
+
+// mountReader binds the mounted reader and the stage target. Ignore our own
+// publications: refreshing the cursor or its task/write facts must not reveal
+// a stop the user has scrolled away from.
+func (v *conversationView) mountReader() {
+	a, s := v.a, v.slot
+	restore := ui.Untrack(func() ReaderStop { return a.Target(StageRegion).Stop })
+	var published Target
+	publish := func(t Target) {
+		published = t
+		a.SetTarget(StageRegion, t)
+	}
+	var anchor func(ReaderPin, ui.Element)
+	if s.opts.RegisterHint != nil {
+		anchor = v.readerAnchor
+	}
+	markdown := func(row ReaderMarkdown) { v.markdown(row) }
+	r := MountConversationReader(a.Model, v.ref, &s.nav, ReaderOptions{
+		Variant: v.variant, Measure: v.measure, MotionEnabled: a.motion, Now: s.opts.Now, InColumn: true,
+		Markdown: markdown, StreamMarkdown: markdown,
+		CursorActive: v.transcriptCursorActive,
+		OnPress:      v.focusReader, OnAnchor: anchor,
+		OnSelect: func(p ReaderPin) {
+			publish(ui.Untrack(func() Target { return v.targetFor(p.Stop) }))
+		},
+		ContinueWhy: func(task client.TaskID) string { return v.whyRun("conv.continue", task) },
+		OnAction:    v.readerAction,
+	})
+	v.reader = r
+	r.Restore(restore)
+	// OnSelect publishes during the input action for jump capture. The cursor
+	// watch also publishes implicit follow and task/write changes without input.
+	ui.Watch(func() Target { return a.Target(StageRegion) }, func(t, _ Target) {
+		if t != published && t.Conv == v.ref && r.Land(t.Stop) {
+			publish(ui.Untrack(func() Target { return v.targetFor(t.Stop) }))
+		}
+	})
+	ui.Watch(func() Target {
+		return v.targetFor(r.Cursor().Stop)
+	}, func(t, _ Target) { publish(t) })
 }
 
 func (s *conversationSlot) header(a *App, route Route) {
@@ -307,7 +301,7 @@ func (v *conversationView) registerHint(t Target, el ui.Element) {
 	}
 }
 
-func (v *conversationView) title(name func() label) {
+func (v *conversationView) title(name func() conversations.Label) {
 	a := v.a
 	ui.Column().Style(style.PaddingLeft(40), style.PaddingRight(16), style.PaddingTop(28), style.PaddingBottom(24), style.Gap(4), style.Shrink(0)).Children(func() {
 		ui.Text(func() string {

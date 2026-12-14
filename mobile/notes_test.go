@@ -19,7 +19,7 @@ func TestDecisionDraftsExactByteOrderAndScope(t *testing.T) {
 	if len(basis.passages) != 4 {
 		t.Fatalf("got %d selectable blocks, want 4", len(basis.passages))
 	}
-	store := newDecisionDrafts(o.Server)
+	store := newDecisionDrafts(o.Server.NotesFile())
 	if err := store.save(basis, noteTarget{1, 2}, "not a whole block"); err == nil {
 		t.Fatal("accepted a partial range")
 	}
@@ -44,7 +44,7 @@ func TestDecisionDraftsExactByteOrderAndScope(t *testing.T) {
 		{Decision: row.Ref, Index: 3, Scope: client.PassageNote, Start: fenceStart, End: fenceStart + len(fence), Text: "code"},
 		{Decision: row.Ref, Index: 4, Scope: client.WholeNote, Text: "whole"},
 	}
-	reopened := newDecisionDrafts(o.Server)
+	reopened := newDecisionDrafts(o.Server.NotesFile())
 	if got := reopened.orderedNotes(basis); !slices.Equal(want, got) {
 		t.Fatalf("ordered notes = %+v, want %+v", got, want)
 	}
@@ -58,7 +58,7 @@ func TestDecisionDraftsExactByteOrderAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := newDecisionDrafts(other).orderedNotes(basis); len(got) != 0 {
+	if got := newDecisionDrafts(other.NotesFile()).orderedNotes(basis); len(got) != 0 {
 		t.Fatalf("drafts followed decision IDs across servers: %+v", got)
 	}
 	row.Ref.Project = "notes-cli"

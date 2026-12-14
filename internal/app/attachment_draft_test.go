@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/design"
+	"tau/internal/attachfiles"
 	"tau/internal/client"
 )
 
@@ -27,8 +28,8 @@ func TestAttachmentStartDraftRestoresAndRemovesExactCopy(t *testing.T) {
 					return c
 				},
 				Paired: func(s PairedSession) ShellOptions {
-					start := newStartPage(s)
-					InstallAttachments(s).installStart(start)
+					start := newStartPage(s.Client, s.Model, s.Server.StartFile())
+					InstallAttachments(s.Client, s.Model).installStart(start)
 					return ShellOptions{Initial: Route{Kind: RouteStart}, Pages: Pages{Start: start.screen()}}
 				}})
 		}, 900, 680)
@@ -82,7 +83,7 @@ func TestAttachmentDraftRejectsCombinedLimitsAndKeepsOldRefs(t *testing.T) {
 	}
 	refs := []client.SnapshotRef{old.Ref()}
 
-	try := func(files []attachSnapshot, save func([]client.SnapshotRef) error) {
+	try := func(files []attachfiles.Snapshot, save func([]client.SnapshotRef) error) {
 		t.Helper()
 		if err := d.add(refs, files, save); err == nil {
 			t.Fatal("the additions should have failed")
@@ -96,9 +97,9 @@ func TestAttachmentDraftRejectsCombinedLimitsAndKeepsOldRefs(t *testing.T) {
 		t.Fatal("an over-budget selection changed draft refs")
 		return nil
 	}
-	try(slices.Repeat([]attachSnapshot{{Name: "extra.txt", Bytes: "x"}}, 128), neverSave)
-	try([]attachSnapshot{{Name: "too-big", Bytes: string(make([]byte, 16<<20))}}, neverSave)
-	try([]attachSnapshot{{Name: "other.txt", Bytes: "other"}}, func(got []client.SnapshotRef) error {
+	try(slices.Repeat([]attachfiles.Snapshot{{Name: "extra.txt", Bytes: "x"}}, 128), neverSave)
+	try([]attachfiles.Snapshot{{Name: "too-big", Bytes: string(make([]byte, 16<<20))}}, neverSave)
+	try([]attachfiles.Snapshot{{Name: "other.txt", Bytes: "other"}}, func(got []client.SnapshotRef) error {
 		if len(got) != 2 || got[0] != old.Ref() {
 			t.Fatal("capture did not preserve order and old references")
 		}

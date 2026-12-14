@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/edit"
 	"tau/internal/keys"
 )
@@ -37,11 +38,11 @@ func testAttachmentPNG(t *testing.T) []byte {
 func TestAttachmentPastePreservesTextAndIME(t *testing.T) {
 	for _, ctx := range []keys.Context{keys.Start, keys.Composer, keys.Note} {
 		t.Run(string(ctx), func(t *testing.T) {
-			var attempts []attachSnapshot
+			var attempts []attachfiles.Snapshot
 			var failures []error
 			opts := ModalFieldOptions{Context: ctx, Text: "draft: ", Selection: edit.Selection{Anchor: 7, Head: 7}}
 			opts.OnPaste = func(clip ui.Clipboard) bool {
-				taken, err := pasteAttachment(clip, func(file attachSnapshot) error {
+				taken, err := pasteAttachment(clip, func(file attachfiles.Snapshot) error {
 					attempts = append(attempts, file)
 					return nil
 				})
@@ -69,8 +70,8 @@ func TestAttachmentPastePreservesTextAndIME(t *testing.T) {
 			if f.Snapshot() != before || !w.Focused("draft") {
 				t.Fatal("image-only paste moved the caret, changed text/mode or moved focus")
 			}
-			want := attachSnapshot{Name: "Screenshot.png", Bytes: string(png)}
-			if !slices.Equal(attempts, []attachSnapshot{want, want}) || len(failures) != 0 {
+			want := attachfiles.Snapshot{Name: "Screenshot.png", Bytes: string(png)}
+			if !slices.Equal(attempts, []attachfiles.Snapshot{want, want}) || len(failures) != 0 {
 				t.Fatalf("wanted two copies of exact clipboard bytes, got %d captures and %v", len(attempts), failures)
 			}
 			w.Compose("にほ", 2)

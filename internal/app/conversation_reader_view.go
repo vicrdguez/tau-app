@@ -251,7 +251,7 @@ func (r *ConversationReader) band(row item, fill string, draw func()) {
 	}
 	if row.Key.selectable() {
 		el.Style(style.Background(func() style.Color {
-			if r.options.Selected != nil && r.options.Selected(row.Key) {
+			if r.isVisualStop(row.Key) {
 				return r.variant().Color("surface.selection")
 			}
 			if row.Outcome == 0 && r.chosen.Is(row.Key) {

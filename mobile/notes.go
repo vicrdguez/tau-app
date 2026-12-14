@@ -38,17 +38,17 @@ type decisionDraft struct {
 // I/O; the file records structured refs (never joined path strings). Keep
 // unrelated keys intact, e.g. Demo's unbound examples, without adopting them.
 type decisionDrafts struct {
-	server         local.Server
+	file           local.NotesFile
 	fields         map[string]json.RawMessage
 	rows           *ui.Signal[[]decisionDraft]
 	readProblem    bool
 	receiptProblem *ui.Signal[bool]
 }
 
-func newDecisionDrafts(server local.Server) *decisionDrafts {
-	s := &decisionDrafts{server: server, fields: make(map[string]json.RawMessage), receiptProblem: ui.NewSignal(false)}
+func newDecisionDrafts(file local.NotesFile) *decisionDrafts {
+	s := &decisionDrafts{file: file, fields: make(map[string]json.RawMessage), receiptProblem: ui.NewSignal(false)}
 	var rows []decisionDraft
-	data, err := server.Read(local.Notes)
+	data, err := file.Read()
 	if err == nil && len(data) != 0 {
 		err = json.Unmarshal(data, &s.fields)
 		if raw, ok := s.fields[phoneNotesField]; ok && err == nil {
@@ -114,12 +114,78 @@ func (s *decisionDrafts) write(rows []decisionDraft) error {
 	if err != nil {
 		return err
 	}
-	if err := s.server.Write(local.Notes, data); err != nil {
+	if err := s.file.Write(data); err != nil {
 		return err
 	}
 	s.fields = fields
 	s.rows.Set(rows)
 	return nil
+}
+
+// A marker belongs to the specific draft saved on this server and is removed
+// by editing that draft. The outbox alone holds the pick, body and write state.
+func (s *decisionDrafts) markSubmitted(id client.WriteID, key decisionDraftKey, notes []client.Note) {
+	rows := slices.Clone(s.rows.Peek())
+	changed := false
+	for i := range rows {
+		draft := &rows[i]
+		if draft.Key == key && slices.ContainsFunc(notes, func(n client.Note) bool {
+			return n.Text == draft.Text && noteTarget{n.Start, n.End} == draft.Target
+		}) {
+			draft.SentBy = id
+			changed = true
+		}
+	}
+	if changed && s.write(rows) != nil {
+		s.receiptProblem.Set(true)
+	}
+}
+
+// Observe receipts at the session, not the reader: the user may have left,
+// or the client may have recovered a lost reply after reopening the phone.
+func (s *decisionDrafts) observeAnswerReceipts(model *ui.Store[client.Model]) {
+	ui.WatchFunc(func() []decisionDraft {
+		m, drafts := model.Get(), s.rows.Get()
+		var cleared []decisionDraft
+		for _, p := range m.Outbox {
+			if p.Kind != "answer" || p.State != client.WriteDone || !p.AnswerCleared {
+				continue
+			}
+			var marked []decisionDraft
+			for _, d := range drafts {
+				if d.SentBy == p.ID && d.Key.Ref == p.Decision {
+					marked = append(marked, d)
+				}
+			}
+			if len(marked) == 0 {
+				continue
+			}
+			if p.AnswerRecovered {
+				basis := newDecisionBasis(decisionRowFrom(m.Decisions, p.Decision))
+				if basis == nil {
+					continue
+				}
+				marked = slices.DeleteFunc(marked, func(d decisionDraft) bool { return d.Key != basis.key || !basis.has(d.Target) })
+				texts := make(map[noteTarget]string, len(marked))
+				for _, d := range marked {
+					texts[d.Target] = d.Text
+				}
+				if len(marked) == 0 || !m.AnswerReceiptMatches(p.ID, p.Decision, notesByPassage(basis, texts), nil) {
+					continue
+				}
+			}
+			cleared = append(cleared, marked...)
+		}
+		return cleared
+	}, func(cleared, _ []decisionDraft) {
+		if len(cleared) == 0 {
+			return
+		}
+		rows := slices.DeleteFunc(slices.Clone(s.rows.Peek()), func(d decisionDraft) bool { return slices.Contains(cleared, d) })
+		if s.write(rows) != nil {
+			s.receiptProblem.Set(true)
+		}
+	}, slices.Equal)
 }
 
 // orderedNotes returns a detached set of saved notes for the basis supplied

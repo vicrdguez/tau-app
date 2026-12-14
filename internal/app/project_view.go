@@ -11,6 +11,7 @@ import (
 	"tau/internal/client"
 	"tau/internal/content"
 	"tau/internal/keys"
+	"tau/internal/projectopts"
 )
 
 const projectNotReceived = "not received"
@@ -30,7 +31,7 @@ func (p *ProjectDetail) view(a *App, route Route) {
 			p.editing.Set(nil)
 		}
 	})
-	if a.Target(StageRegion) == route.target() {
+	if a.Target(StageRegion) == defaultTarget(route) {
 		a.SetTarget(StageRegion, Target{Project: id, Place: RouteConversations})
 	}
 	type presence struct{ exists, received bool }
@@ -38,7 +39,7 @@ func (p *ProjectDetail) view(a *App, route Route) {
 		_, ok := projectByID(*m, id)
 		return presence{ok, m.ProjectsAt.Present}
 	})
-	if c := p.opts.Session.Client; c != nil {
+	if c := p.opts.Client; c != nil {
 		ui.Watch(func() bool { return projectPresent.Get().exists }, func(exists, _ bool) {
 			if exists {
 				a.ctx.Post(func() {
@@ -67,7 +68,7 @@ func (p *ProjectDetail) view(a *App, route Route) {
 							message = "gone from the server"
 						}
 						a.text(message, "ui", "fg.muted")
-						if n := p.count(id, ""); n != 0 {
+						if n := p.drafts.Get().Count(id, ""); n != 0 {
 							a.text(projectCountText(n), "ui.small", "state.local")
 						}
 						return
@@ -138,7 +139,7 @@ func (p *ProjectDetail) projectBody(a *App, id client.ProjectID, reader *project
 	})
 	optionKeys := a.Model.SelectFunc(func(m *client.Model) []client.OptionKey {
 		pr, _ := projectByID(*m, id)
-		return orderedProjectOptions(pr, m.Extensions)
+		return projectopts.OrderedKeys(pr, m.Extensions)
 	}, slices.Equal)
 	ui.For(func() []client.ExtensionID {
 		var groups []client.ExtensionID
@@ -172,7 +173,7 @@ func (p *ProjectDetail) groupHead(a *App, label string, id client.ProjectID, ext
 		}
 		ui.Box().Style(style.Grow(1))
 		ui.Text(func() string { return p.extensionWriteState(id, ext) }).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")))
-		p.draftIndicator(a, func() int { return p.count(id, ext) })
+		p.draftIndicator(a, func() int { return p.drafts.Get().Count(id, ext) })
 	})
 }
 
@@ -190,7 +191,7 @@ func (p *ProjectDetail) draftIndicator(a *App, count func() int) {
 func (p *ProjectDetail) optionRow(a *App, t Target, reader *projectReader) {
 	field := a.Model.Select(func(m *client.Model) client.Option {
 		pr, _ := projectByID(*m, t.Project)
-		op, _ := projectOption(pr, t.Option)
+		op, _ := projectopts.FindField(pr, t.Option)
 		return op
 	})
 	errors := a.Model.SelectFunc(func(m *client.Model) []client.OptionError {
@@ -200,31 +201,14 @@ func (p *ProjectDetail) optionRow(a *App, t Target, reader *projectReader) {
 	models := a.Model.SelectFunc(func(m *client.Model) []client.ModelInfo { return m.Models }, slices.Equal)
 	enum := a.Model.Select(func(m *client.Model) bool {
 		pr, _ := projectByID(*m, t.Project)
-		return slices.ContainsFunc(pr.OptionChoices, func(c client.OptionChoice) bool { return c.Key == t.Option })
+		return projectopts.HasChoices(pr.OptionChoices, t.Option)
 	})
 	pr := func() client.Project { return client.Project{ID: t.Project, OptionErrors: errors.Get()} }
-	draft := func() optionDraft { return p.drafts.Get()[projectField{t.Project, t.Option}] }
-	draw := ui.NewMemo(func() displayedOption {
-		op, d := field.Get(), draft()
-		if d.secret && op.Format != "secret" {
-			return displayedOption{value: "hidden", muted: true}
-		}
-		return optionDisplay(op, d, models.Get(), enum.Get())
+	draw := ui.NewMemo(func() projectopts.FieldView {
+		return p.drafts.Get().Describe(t.Project, t.Option, field.Get(), models.Get(), enum.Get())
 	})
 	name := content.Plain(t.Option.Name)
-	readable := func() bool {
-		op := field.Get()
-		// Search includes only safe row text, not opaque or unsupported
-		// values. Secret fields contribute their drawn set/unset status.
-		return op.Format == "secret" || !draft().secret && (enum.Get() || editAllowed(op, nil)) && op.ValueJSON == "" && op.DefaultJSON == ""
-	}
-	label := func() string {
-		if !readable() {
-			return name
-		}
-		shown := draw.Get()
-		return name + " " + shown.value + " " + shown.detail
-	}
+	label := func() string { return draw.Get().SearchLabel }
 	ui.Column().Style(style.Shrink(0)).Children(func() {
 		reader.row(t, label).Children(func() {
 			a.text(name, "mono", "fg.default").Style(style.MinWidth(120))
@@ -246,21 +230,16 @@ func (p *ProjectDetail) optionRow(a *App, t Target, reader *projectReader) {
 					return
 				}
 				ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-					ui.Text(func() string { return draw.Get().value }).Style(Type("mono").Style(), style.TextColor(func() style.Color {
-						if draw.Get().muted {
+					ui.Text(func() string { return draw.Get().Value }).Style(Type("mono").Style(), style.TextColor(func() style.Color {
+						if draw.Get().Muted {
 							return a.Color("fg.muted")
 						}
 						return a.Color("fg.default")
 					}))
-					ui.Text(func() string {
-						if readable() {
-							return draw.Get().detail
-						}
-						return ""
-					}).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
+					ui.Text(func() string { return draw.Get().Detail }).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
 				})
 			})
-			ui.Show(func() bool { return draft().rev != 0 }, func() {
+			ui.Show(func() bool { return draw.Get().Edited }, func() {
 				a.text("✎", "ui.small", "state.local").Label("edited")
 			})
 		})
@@ -324,21 +303,10 @@ func projectExtensionStatus(pr client.Project, ext client.ProjectExtension) exte
 	if !pr.OptionsAt.Present {
 		return extensionStatus{projectNotReceived, false}
 	}
-	missing := map[string]bool{}
-	invalid := 0
-	for _, f := range pr.Options {
-		if f.Key.Extension == ext.ID && optionRequired(f) {
-			missing[f.Key.Name] = true
-		}
-	}
-	for _, e := range pr.OptionErrors {
-		if e.Extension == ext.ID && (e.Keyword != "required" || !missing[optionPath(e.Path)]) {
-			invalid++
-		}
-	}
+	missing, invalid := projectopts.ProblemCounts(pr, ext.ID)
 	var parts []string
-	if len(missing) != 0 {
-		parts = append(parts, fmt.Sprintf("%d to set", len(missing)))
+	if missing != 0 {
+		parts = append(parts, fmt.Sprintf("%d to set", missing))
 	}
 	if invalid != 0 {
 		parts = append(parts, fmt.Sprintf("%d doesn't fit", invalid))

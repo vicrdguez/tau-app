@@ -13,6 +13,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
@@ -58,7 +59,7 @@ type placeRow struct {
 	at                              client.Stamp
 	byTask                          client.TaskID
 	state                           client.RunState
-	change                          convItem
+	change                          conversations.Item
 	hidden, needsLabel, muted       bool
 }
 
@@ -148,20 +149,19 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 	}
 	switch k {
 	case RouteConversations:
-		list := groupedConversations(m, opts, pref, h, allConversations)
-		out.subtitle = listCount(list, allConversations)
-		out.rows = changeRows(m, list, pref, h, listingSection)
+		list := conversations.NewPoll(m).List(conversations.ListOptions{
+			Project: f.Project, State: f.State, Hidden: hiddenRuns(h), ShowHidden: pref.Hidden,
+			ConversationsReady: received, StartLabel: opts.StartLabel,
+		})
+		out.subtitle = listCount(list, conversations.AllConversations)
+		out.rows = changeRows(m, list, f.State, listingSection)
 		if len(out.rows) == 0 {
-			for _, r := range m.Conversations {
-				if (f.Project == "" || f.Project == r.Ref.Project) && stateMatches(r.State, f.State) && slices.Contains(h.Runs, r.Ref) {
-					out.counts.Failed++
-				}
-			}
+			out.counts.Failed = list.HiddenMatches
 			if out.counts.Failed > 0 && !pref.Hidden {
 				out.empty = counted(out.counts.Failed, "failed run") + " hidden on this device"
 				return out
 			}
-			if len(m.Conversations) == 0 {
+			if !list.HasPollRows {
 				out.empty = "No conversations yet."
 			} else {
 				name := "conversations"
@@ -286,7 +286,7 @@ func placeSlots(width float32, k RouteKind, rows []placeRow, now time.Time) plac
 		// Unlike Home, these rows have no project or time slot. Budget
 		// for the indented members, too, so all their columns stay aligned.
 		label := width - conversationMark - g.id - 2*conversationGap
-		if slices.ContainsFunc(rows, func(r placeRow) bool { return r.kind == placeConversation && r.change.Kind == member }) {
+		if slices.ContainsFunc(rows, func(r placeRow) bool { return r.kind == placeConversation && r.change.Kind == conversations.Member }) {
 			label -= conversationIndent
 		}
 		g.ext = label-conversationExtension-conversationGap >= 200
@@ -323,8 +323,8 @@ func (g *placeGrid) fitHomeWork(width float32, rows []placeRow) {
 			g.detail = true
 			g.time = g.time || r.at.Present
 		case placeConversation:
-			g.detail = g.detail || r.change.Kind != changeHead && r.detail != ""
-			if r.change.Kind == member {
+			g.detail = g.detail || r.change.Kind != conversations.ChangeHead && r.detail != ""
+			if r.change.Kind == conversations.Member {
 				indent = conversationIndent
 			}
 		default:
@@ -444,7 +444,7 @@ func (v *placeView) paintRow(a *App, r placeRow, row ui.ListRow, grid func() pla
 	case placeProject:
 		inset = 12
 	case placeConversation:
-		if r.change.Kind == member {
+		if r.change.Kind == conversations.Member {
 			inset += 16
 		}
 	}
@@ -487,7 +487,7 @@ func (v *placeView) paintRow(a *App, r placeRow, row ui.ListRow, grid func() pla
 					}
 					// The count on a head describes the change. Don't reserve
 					// another facts column for the root's individual model.
-					if g.detail && r.change.Kind != changeHead {
+					if g.detail && r.change.Kind != conversations.ChangeHead {
 						placeSlot(a, r.detail, "ui", "fg.alt", conversationModel, false)
 					}
 					placeSlot(a, rowID(r.conv), "mono.small", "kind.literal", g.id, false)
@@ -629,7 +629,7 @@ func (v *placeView) paintWorkSlots(a *App, r placeRow, g placeGrid) {
 			placeSlot(a, afterDecision(r), "mono.small", "fg.alt", g.after, false)
 		}
 	} else {
-		head := r.change.Kind == changeHead
+		head := r.change.Kind == conversations.ChangeHead
 		if g.ext && (!head || r.extension != "" && g.headFitsWithExtension(a, r)) {
 			placeSlot(a, r.extension, "mono.small", "fg.muted", conversationExtension, false)
 		}

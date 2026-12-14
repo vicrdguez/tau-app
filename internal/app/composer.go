@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"tau/internal/client"
 	"tau/internal/content"
@@ -31,16 +30,16 @@ type ConversationDraft struct {
 // ConversationDrafts is shared by stage and attachment flows, per server.
 // None of its operations alter the paired server Model.
 type ConversationDrafts struct {
-	server      local.Server
+	file        local.ComposerDraftsFile
 	loadErr     error
 	stored      map[string]ConversationDraft
 	cells       map[client.ConvRef]*ui.Signal[ConversationDraft]
 	attachments *AttachmentUI
 }
 
-func LoadConversationDrafts(server local.Server) *ConversationDrafts {
-	d := &ConversationDrafts{server: server, stored: make(map[string]ConversationDraft), cells: make(map[client.ConvRef]*ui.Signal[ConversationDraft])}
-	raw, err := server.Read(local.ComposerDrafts)
+func LoadConversationDrafts(file local.ComposerDraftsFile) *ConversationDrafts {
+	d := &ConversationDrafts{file: file, stored: make(map[string]ConversationDraft), cells: make(map[client.ConvRef]*ui.Signal[ConversationDraft])}
+	raw, err := file.Read()
 	if err == nil && len(raw) != 0 {
 		var items map[string]json.RawMessage
 		if err = json.Unmarshal(raw, &items); err == nil {
@@ -132,7 +131,7 @@ func (d *ConversationDrafts) replace(ref client.ConvRef, value ConversationDraft
 		if err != nil {
 			return err
 		}
-		if err = d.server.Write(local.ComposerDrafts, b); err != nil {
+		if err = d.file.Write(b); err != nil {
 			return err
 		}
 		d.stored = next
@@ -142,16 +141,12 @@ func (d *ConversationDrafts) replace(ref client.ConvRef, value ConversationDraft
 }
 
 func (v *conversationView) newComposer(d ConversationDraft) *ModalField {
-	f := NewModalField(ModalFieldOptions{Context: keys.Composer, Variant: ui.Untrack(v.variant),
-		Text: d.Text, Selection: d.Selection, Label: "Composer", Placeholder: "Write a message…"})
+	opts := ModalFieldOptions{Context: keys.Composer, Variant: ui.Untrack(v.variant),
+		Text: d.Text, Selection: d.Selection, Label: "Composer", Placeholder: "Write a message…"}
 	if v.slot.opts.Attachments != nil {
-		f.opts.OnPaste = v.pasteAttachment
+		opts.OnPaste = v.pasteAttachment
 	}
-	f.state.LineNumbers = editor.LineNumbersOff
-	f.state.Whitespace = editor.WhitespaceNone
-	f.state.NoScrollbars = true
-	f.state.CursorShape = editor.CursorNone
-	return f
+	return NewModalField(opts)
 }
 
 func (v *conversationView) saveComposer(f *ModalField, value FieldSnapshot) {
@@ -185,9 +180,9 @@ func (v *conversationView) focusReader() {
 		f.Cancel()
 	}
 	v.composing.Set(false)
-	v.stage.last = v.stage.host
+	v.stage.preferFocus(v.stage.host)
 	mode := keys.Normal
-	if v.selection.Peek().selectable() {
+	if v.reader.VisualActive() {
 		mode = keys.Visual
 	}
 	v.a.SetScope(StageRegion, keys.Conversation, mode)
@@ -206,10 +201,9 @@ func (v *conversationView) inputModeReactive() client.InputMode {
 }
 
 func (v *conversationView) sendInput(mode client.InputMode) {
-	f := v.composer.Peek()
-	f.observeNative()
+	field := v.composer.Peek().syncSnapshot()
 	d := v.draft.Peek()
-	d.Text = f.Snapshot().Text
+	d.Text = field.Text
 	if strings.TrimSpace(d.Text) == "" && len(d.Attachments) == 0 {
 		return
 	}
@@ -267,28 +261,13 @@ func (v *conversationView) composerView() {
 				ui.Watch(el.Focused, func(focused, prev bool) {
 					v.composing.Set(focused)
 					if prev && !focused {
-						if v.stage.last == el && a.Focus() == StageRegion {
-							v.stage.last = v.stage.host
+						if a.Focus() == StageRegion {
+							v.stage.preferHostAfterBlur(el)
 						}
 						a.SetScope(StageRegion, keys.Conversation, keys.Normal)
 					}
 				})
-				type editorPaint struct {
-					focused bool
-					mode    edit.Mode
-				}
-				ui.Watch(func() editorPaint {
-					return editorPaint{el.Focused() && a.CursorActive(StageRegion), f.Snapshot().Mode}
-				}, func(p, _ editorPaint) {
-					f.state.CursorShape = editor.CursorNone
-					if p.focused {
-						f.state.CursorShape = editor.CursorBlock
-						if p.mode == edit.Insert {
-							f.state.CursorShape = editor.CursorBar
-						}
-					}
-					f.state.Refresh()
-				})
+				f.showCursorWhile(func() bool { return el.Focused() && a.CursorActive(StageRegion) })
 				ui.Watch(f.Snapshot, func(s, _ FieldSnapshot) { v.saveComposer(f, s) })
 				ui.OnCleanup(func() { v.saveComposer(f, ui.Untrack(f.Snapshot)) })
 			})
@@ -418,11 +397,8 @@ func (v *conversationView) pendingInput(p client.Pending, d client.InputWrite) {
 				if !slices.ContainsFunc(v.a.Model.Peek().Outbox, func(row client.Pending) bool { return row.ID == p.ID && row.CanOpenDraft }) {
 					return
 				}
-				if err := v.slot.opts.Drafts.RestoreInput(d); err != nil {
-					v.a.Say(err.Error())
-					return
-				}
-				if _, err := v.slot.opts.Client.OpenDraft(p.ID); err != nil {
+				// The recheck authorizes the action; the drawn row supplies the draft.
+				if _, err := v.slot.opts.Client.Restore(client.RefusedOnly(p), v.slot.opts.Drafts.RestoreInput); err != nil {
 					v.a.Say(err.Error())
 				}
 			})

@@ -22,7 +22,8 @@ import (
 type DecisionOptions struct {
 	Client       *client.Client
 	Model        *ui.Store[client.Model] // read-only; needed for restored receipts off this page
-	Local        local.Server
+	Notes        local.NotesFile
+	Device       string
 	Now          func() time.Time // optional deterministic wall clock, e.g. Demo
 	Details      *ui.Signal[bool]
 	SaveDetails  func(bool)
@@ -131,7 +132,7 @@ func DecisionScreen(o DecisionOptions) Screen {
 			o.ReadbackWhy = o.Recovery.ReadbackWhy
 		}
 	}
-	s := &decisionScreenState{opts: o, drafts: newDecisionDrafts(o.Local), details: o.Details, pages: make(map[client.DecisionRef]decisionReader)}
+	s := &decisionScreenState{opts: o, drafts: newDecisionDrafts(o.Notes), details: o.Details, pages: make(map[client.DecisionRef]decisionReader)}
 	s.drafts.attachments = o.Attachments
 	if s.details == nil {
 		s.details = ui.NewSignal(false)
@@ -144,7 +145,7 @@ func DecisionScreen(o DecisionOptions) Screen {
 				model = s.current.a.Model
 			}
 			if model != nil {
-				s.clearRecovered(model.Peek(), ref, id)
+				s.drafts.clearRecovered(model.Peek(), ref, id)
 			}
 			if previous != nil {
 				previous(ref, id)
@@ -253,7 +254,7 @@ func (s *decisionScreenState) mount(a *App, r Route) {
 		p.reader.Set(t.Basis.restore(p.reader.Peek(), t.Choice))
 	}
 	p.choices = a.Model.SelectFunc(func(m *client.Model) []client.Choice {
-		return decisionChoices(m.Choices, p.ref)
+		return m.DecisionChoices(p.ref)
 	}, slices.Equal).Get
 	p.recorded = a.Model.SelectFunc(func(m *client.Model) []client.Note {
 		return decisionNotesFor(m.Notes, p.ref)
@@ -308,14 +309,11 @@ func (p *decisionPage) openReadback(r Run) {
 		r.Target.Decision != p.ref || f.authorityOff(r.Command) != "" || p.basis == nil || !p.basis.drawn.Peek().HasText {
 		return
 	}
-	drafts := p.localNotes()
-	v := ReadbackOptions{Basis: p.basis.drawn.Peek(), ShownPercent: p.basis.percentShown(), ClearDrafts: func(review client.Review) {
-		p.drafts.clearSent(p.ref, sentDecisionDrafts(review, drafts))
-	}}
+	v := ReadbackOptions{Basis: p.basis.drawn.Peek(), ShownPercent: p.basis.percentShown()}
+	v.Notes, v.Attachments, v.ClearDrafts = p.drafts.freezeReview(p.ref)
 	if known := p.opts.NoteImages.Known; known != nil {
 		v.KnownImage = func(ref client.SnapshotRef) *ui.Bitmap { return known(p.ref.Project, ref) }
 	}
-	v.Notes, v.Attachments = decisionReadbackNotes(p.ref, drafts)
 	if u := p.opts.Attachments; u != nil && r.Command != "auth.again" && f.pending.State != client.WriteNotRecorded {
 		var err error
 		v.Captures, err = u.noteCaptures(p.ref, v.Attachments)
@@ -328,16 +326,6 @@ func (p *decisionPage) openReadback(r Run) {
 		r.Target.Write = f.pending.ID
 	}
 	p.opts.openReadback(p.a, r, v)
-}
-
-func decisionChoices(choices []client.Choice, ref client.DecisionRef) []client.Choice {
-	var out []client.Choice
-	for _, c := range choices {
-		if c.Decision == ref {
-			out = append(out, c)
-		}
-	}
-	return out
 }
 
 func decisionNotesFor(notes []client.Note, ref client.DecisionRef) []client.Note {
@@ -509,7 +497,7 @@ func (p *decisionPage) notice() string {
 	if s := f.notice(); s != "" {
 		return s
 	}
-	if p.sawOpen.Get() && f.row.Status == "answered" && f.row.By != "" && string(f.row.By) != p.opts.Local.Device() {
+	if p.sawOpen.Get() && f.row.Status == "answered" && f.row.By != "" && string(f.row.By) != p.opts.Device {
 		s := "Answered " + content.Plain(string(f.row.Choice)) + " by " + content.Plain(string(f.row.By))
 		if at := decisionClock(f.row.AnsweredAt); at != "" {
 			s += " at " + at

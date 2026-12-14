@@ -1,10 +1,9 @@
 package app
 
 import (
-	"slices"
-
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/client"
 )
 
@@ -28,7 +27,7 @@ func (s *startPage) keepAttachmentRefs(project client.ProjectID, refs []client.S
 	return errAttachmentDraft
 }
 
-func (s *startPage) captureAttachments(project client.ProjectID, files []attachSnapshot) error {
+func (s *startPage) captureAttachments(project client.ProjectID, files []attachfiles.Snapshot) error {
 	if project == "" || s.field == nil || s.attempt.Peek().id != "" || project != s.line.Peek().Project {
 		return errAttachmentDraft
 	}
@@ -41,8 +40,8 @@ func (s *startPage) captureAttachments(project client.ProjectID, files []attachS
 }
 
 func (s *startPage) pasteAttachment(a *App, clip ui.Clipboard) bool {
-	taken, err := pasteAttachment(clip, func(f attachSnapshot) error {
-		return s.captureAttachments(s.shown().Project, []attachSnapshot{f})
+	taken, err := pasteAttachment(clip, func(f attachfiles.Snapshot) error {
+		return s.captureAttachments(s.shown().Project, []attachfiles.Snapshot{f})
 	})
 	if err != nil {
 		a.Say(err.Error())
@@ -68,71 +67,13 @@ func (s *startPage) attachmentPicker(a *App, owner *regionState, busy func() boo
 	review := mountAttachmentReview(chooseAttachmentPath)
 	startAttachmentButtons(a, func() bool {
 		return a.active() == owner && !busy() && s.line.Get().Project != ""
-	}, func(kind attachFileKind) {
+	}, func(kind attachfiles.Kind) {
 		pinned := s.shown().Project
-		review(kind, func(files []attachSnapshot) error {
+		review(kind, func(files []attachfiles.Snapshot) error {
 			if a.page.Peek() != owner {
 				return errAttachmentDraft
 			}
 			return s.captureAttachments(pinned, files)
 		})
 	})
-}
-
-// The Start receipt is only the destination, not proof of input. Keep the
-// attachment draft until the exact first input has a host submission receipt.
-func (s *startPage) observeAttachmentStart() {
-	rows := s.Model.SelectFunc(func(m *client.Model) []client.Pending { return m.Outbox }, slices.Equal)
-	ui.WatchFunc(rows.Get, func(rows, _ []client.Pending) {
-		d := s.doc.StartDraft
-		if d == nil || d.Create == "" || len(d.Attachments) == 0 {
-			return
-		}
-		for _, p := range rows {
-			if p.ID == d.Create && p.Started.ID != 0 && d.AttachmentConversation != p.Started {
-				d.AttachmentConversation = p.Started
-				s.save()
-				if s.opened != nil {
-					s.opened(p.Started)
-				}
-			}
-		}
-		if d.AttachmentConversation.ID == 0 {
-			return
-		}
-		for _, p := range rows {
-			if p.Kind != "input" || p.Conv != d.AttachmentConversation {
-				continue
-			}
-			in, ok := p.RecoveredDraft()
-			if !ok || in.Text != d.Text || !slices.Equal(d.Attachments, captureRefs(in.Snapshots)) {
-				continue
-			}
-			switch {
-			case p.State == client.WriteDone && p.Submission != 0:
-				if err := s.Client.SaveCaptures(d.AttachmentProject, startAttachmentSlot, nil); err != nil {
-					s.failure.Set(err.Error())
-					return
-				}
-				s.failure.Set("First input acknowledged.")
-				s.attachments.Set(nil)
-				s.doc.LastProject = d.Project
-				s.doc.StartDraft = nil
-				s.save()
-				if f := s.field; f != nil {
-					f.closeGroup()
-					f.state.Buffer.Reset("")
-					f.state.Select(0, 0)
-					f.observeNative()
-				}
-				s.attempt.Set(startAttempt{})
-			case p.State == client.WriteRefused:
-				s.attempt.Set(startAttempt{})
-				s.failure.Set("First input refused · " + p.Refusal.Message + " · draft kept")
-			case p.State == client.WriteUnknown:
-				s.attempt.Set(startAttempt{})
-				s.failure.Set("First input not acknowledged · check Outbox · draft kept")
-			}
-		}
-	}, slices.Equal)
 }

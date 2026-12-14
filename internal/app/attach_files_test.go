@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"tau/internal/attachfiles"
 )
 
 func TestAttachFilesReview(t *testing.T) {
@@ -16,14 +18,14 @@ func TestAttachFilesReview(t *testing.T) {
 	for i := 1; i <= 30; i++ {
 		attachTestWrite(t, filepath.Join(root, fmt.Sprintf("file-%02d.txt", i)), strings.Repeat("x", i))
 	}
-	rows, err := scanAttachFiles(root, attachFolder)
+	rows, err := attachfiles.Scan(root, attachfiles.Folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var submitted [][]attachCandidate
+	var submitted [][]attachfiles.Candidate
 	cancels := 0
 	window := ui.NewTester(func() {
-		mountAttachFilesBody(rows, func(rows []attachCandidate) { submitted = append(submitted, rows) }, func() { cancels++ }, func() bool { return false }, true)
+		mountAttachFilesBody(rows, func(rows []attachfiles.Candidate) { submitted = append(submitted, rows) }, func() { cancels++ }, func() bool { return false }, true)
 	}, 560, 440)
 	defer window.Close()
 
@@ -71,11 +73,11 @@ func TestAttachFilesReview(t *testing.T) {
 	if len(submitted) != 1 || cancels != 0 {
 		t.Fatalf("got %d submissions and %d cancellations", len(submitted), cancels)
 	}
-	files, err := captureAttachFiles(submitted[0])
+	files, err := attachfiles.Capture(submitted[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []attachSnapshot{
+	want := []attachfiles.Snapshot{
 		{Name: "file-29.txt", Bytes: strings.Repeat("x", 29)},
 		{Name: "file-30.txt", Bytes: strings.Repeat("x", 30)},
 	}
@@ -93,14 +95,14 @@ func TestAttachFilesFS4ReviewEscapesNames(t *testing.T) {
 	root := attachTestDir(t)
 	path := filepath.Join(root, name)
 	attachTestWrite(t, path, data)
-	rows, err := scanAttachFiles(root, attachFolder)
+	rows, err := attachfiles.Scan(root, attachfiles.Folder)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	var selected []attachCandidate
+	var selected []attachfiles.Candidate
 	window := ui.NewTester(func() {
-		mountAttachFilesBody(rows, func(rows []attachCandidate) { selected = rows }, func() {}, func() bool { return false }, true)
+		mountAttachFilesBody(rows, func(rows []attachfiles.Candidate) { selected = rows }, func() {}, func() bool { return false }, true)
 	}, 560, 440)
 	defer window.Close()
 
@@ -113,12 +115,12 @@ func TestAttachFilesFS4ReviewEscapesNames(t *testing.T) {
 	}
 
 	clickAttach(t, window, "Attach selected")
-	got, err := captureAttachFiles(selected)
+	got, err := attachfiles.Capture(selected)
 	if err != nil {
 		t.Fatal(err)
 	}
 	attachTestWrite(t, path, "edited")
-	want := []attachSnapshot{{Name: name, Bytes: data}}
+	want := []attachfiles.Snapshot{{Name: name, Bytes: data}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("captured %#v, want %#v", got, want)
 	}
@@ -128,14 +130,14 @@ func TestAttachFilesCancel(t *testing.T) {
 	root := attachTestDir(t)
 	path := filepath.Join(root, "file.txt")
 	attachTestWrite(t, path, "hello")
-	rows, err := scanAttachFiles(path, attachFile)
+	rows, err := attachfiles.Scan(path, attachfiles.File)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, keyboard := range []bool{false, true} {
 		submits, cancels := 0, 0
 		window := ui.NewTester(func() {
-			mountAttachFilesBody(rows, func([]attachCandidate) { submits++ }, func() { cancels++ }, func() bool { return false }, true)
+			mountAttachFilesBody(rows, func([]attachfiles.Candidate) { submits++ }, func() { cancels++ }, func() bool { return false }, true)
 		}, 560, 440)
 		defer window.Close()
 		wantAttachText(t, window, "Selected 1 of 1 files · 5 B")
@@ -169,13 +171,13 @@ func TestAttachFilesReviewLimits(t *testing.T) {
 					attachTestWrite(t, path, "x")
 				}
 			}
-			rows, err := scanAttachFiles(root, attachFolder)
+			rows, err := attachfiles.Scan(root, attachfiles.Folder)
 			if err != nil {
 				t.Fatal(err)
 			}
 			submits := 0
 			window := ui.NewTester(func() {
-				mountAttachFilesBody(rows, func([]attachCandidate) { submits++ }, func() {}, func() bool { return false }, true)
+				mountAttachFilesBody(rows, func([]attachfiles.Candidate) { submits++ }, func() {}, func() bool { return false }, true)
 			}, 560, 440)
 			defer window.Close()
 			if tc.fileCount > 128 {

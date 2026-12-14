@@ -98,7 +98,7 @@ func (h *authorityHarness) wire(path ...any) string {
 	return string(b)
 }
 
-func newAuthorityHarness(t *testing.T, initial Route, width float32, prior *authorityHarness) *authorityHarness {
+func newAuthorityHarness(t *testing.T, initial Route, width float32, prior *authorityHarness, reader ...func(*authorityHarness) Screen) *authorityHarness {
 	t.Helper()
 	h := &authorityHarness{T: t, fixture: authorityFixture(t)}
 	if prior == nil {
@@ -189,11 +189,18 @@ func newAuthorityHarness(t *testing.T, initial Route, width float32, prior *auth
 			Run: map[keys.CommandID]Handler{"auth.answer": open, "auth.again": open},
 			Why: func(a *App, run Run) string { return h.r.ReadbackWhy(a, run, basis(run.Route.Decision)) },
 		}
+		if len(reader) != 0 {
+			decision = reader[0](h)
+		}
 		page := Screen{Ctx: keys.List, View: func(*App, Route) { ui.Text("Home") }}
+		pages := Pages{Decision: decision, Home: page, Start: page, Conversation: page, Project: page}
+		if initial.Kind == RouteConversation {
+			pages.Conversation = ConversationScreen(ConversationOptions{Client: h.c, Drafts: LoadConversationDrafts(h.server.ComposerDraftsFile())})
+		}
 		global := h.r.Commands()
 		global["conv.new"] = func(a *App, _ Run) { a.Show(Route{Kind: RouteStart}) }
 		h.a = Mount(ShellOptions{Model: h.model, Keys: k, Initial: initial, ReduceMotion: true,
-			Pages: Pages{Decision: decision, Home: page, Start: page, Conversation: page, Project: page}, Global: global,
+			Pages: pages, Global: global,
 			Sidebar: Screen{View: func(*App, Route) { ui.Text("Sidebar") }}, SidebarVisible: true})
 		h.r.Observe(h.a)
 	}, width, 800)

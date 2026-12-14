@@ -1,4 +1,6 @@
-package app
+// Package attachfiles lists and captures local files without exposing their
+// source paths to the consumer of the listing or captured batch.
+package attachfiles
 
 import (
 	"errors"
@@ -14,41 +16,53 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
+
+	"tau/internal/content"
+)
+
+// MaxFiles and MaxBytes bound the batch and let callers preview the limits.
+const (
+	MaxFiles = 128
+	MaxBytes = 16 << 20
 )
 
 const (
-	attachMaxFiles   = 128
-	attachMaxBytes   = 16 << 20
-	attachMaxEntries = 4096
-	attachMaxDepth   = 32
+	maxEntries = 4096
+	maxDepth   = 32
 
-	attachDirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	dirFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 )
 
-type attachFileKind uint8
+// Kind identifies what the picker asked the user to select.
+type Kind uint8
 
 const (
-	attachFile attachFileKind = iota
-	attachFolder
+	File Kind = iota
+	Folder
 )
 
-// attachCandidate is device-only. Size is a hint for review, not a read limit
-// or a promise that the source is still unchanged.
-type attachCandidate struct {
+// Candidate holds review metadata and a private source path from Scan.
+type Candidate struct {
 	path string
 	name string
 	size int64
 }
 
-// attachSnapshot is safe to pass on to the composer. Bytes is an immutable
-// binary string, not necessarily UTF-8. Neither field contains a device path.
-type attachSnapshot struct {
+// Name returns the original relative name, not an escaped display label.
+func (c Candidate) Name() string { return c.name }
+
+// Size is a review hint, not a read limit or a promise that the file is unchanged.
+func (c Candidate) Size() int64 { return c.size }
+
+// Snapshot carries only a relative name and captured bytes. Bytes is an
+// immutable binary string, not necessarily UTF-8.
+type Snapshot struct {
 	Name  string
 	Bytes string
 }
 
-// scanAttachFiles runs off the UI thread. It lists metadata only.
-func scanAttachFiles(path string, kind attachFileKind) ([]attachCandidate, error) {
+// Scan lists metadata for a picked file or folder without reading file contents.
+func Scan(path string, kind Kind) ([]Candidate, error) {
 	if !filepath.IsAbs(path) || slices.Contains(strings.Split(path, "/"), "..") {
 		return nil, errors.New("choose an absolute device path without '..'")
 	}
@@ -63,89 +77,89 @@ func scanAttachFiles(path string, kind attachFileKind) ([]attachCandidate, error
 	}
 
 	switch kind {
-	case attachFile:
-		dir, name, err := attachParent(path)
+	case File:
+		dir, name, err := openParent(path)
 		if err != nil {
 			return nil, err
 		}
 		defer unix.Close(dir)
-		stat, err := statAttachEntry(dir, name)
+		stat, err := statEntry(dir, name)
 		if err != nil {
 			return nil, err
 		}
 		if stat.Mode&unix.S_IFMT != unix.S_IFREG {
 			return nil, errors.New("choose a regular file, not a link or special file")
 		}
-		row, err := newAttachCandidate(path, name, stat.Size)
+		row, err := newCandidate(path, name, stat.Size)
 		if err != nil {
 			return nil, err
 		}
-		return []attachCandidate{row}, nil
-	case attachFolder:
-		fd, err := openAttachDir(path)
+		return []Candidate{row}, nil
+	case Folder:
+		fd, err := openDir(path)
 		if err != nil {
 			return nil, err
 		}
-		budget := attachMaxEntries
-		var rows []attachCandidate
-		if err := walkAttachDir(fd, path, "", 0, &budget, &rows); err != nil {
+		budget := maxEntries
+		var rows []Candidate
+		if err := walkDir(fd, path, "", 0, &budget, &rows); err != nil {
 			return nil, err
 		}
 		if len(rows) == 0 {
 			return nil, errors.New("no visible regular files in this folder")
 		}
-		slices.SortFunc(rows, func(a, b attachCandidate) int { return strings.Compare(a.name, b.name) })
+		slices.SortFunc(rows, func(a, b Candidate) int { return strings.Compare(a.name, b.name) })
 		return rows, nil
 	default:
 		return nil, errors.New("unknown attachment picker kind")
 	}
 }
 
-func newAttachCandidate(path, name string, size int64) (attachCandidate, error) {
+func newCandidate(path, name string, size int64) (Candidate, error) {
 	if !utf8.ValidString(name) {
-		return attachCandidate{}, errors.New("a filename is not valid UTF-8; choose individual files instead")
+		return Candidate{}, errors.New("a filename is not valid UTF-8; choose individual files instead")
 	}
-	return attachCandidate{path: path, name: name, size: size}, nil
+	return Candidate{path: path, name: name, size: size}, nil
 }
 
-// openAttachDir walks from / by descriptor so O_NOFOLLOW applies to every
+// openDir walks from / by descriptor so O_NOFOLLOW applies to every
 // component, including hidden ancestors of an explicit pick.
-func openAttachDir(path string) (int, error) {
-	fd, err := unix.Open("/", attachDirFlags, 0)
+func openDir(path string) (int, error) {
+	fd, err := unix.Open("/", dirFlags, 0)
 	if err != nil || path == "/" {
 		return fd, err
 	}
 	for name := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
-		next, err := unix.Openat(fd, name, attachDirFlags, 0)
+		next, err := unix.Openat(fd, name, dirFlags, 0)
 		unix.Close(fd)
 		if err != nil {
-			return -1, fmt.Errorf("%q: %w", attachDisplayName(name), err)
+			return -1, fmt.Errorf("%q: %w", content.Escape(name), err)
 		}
 		fd = next
 	}
 	return fd, nil
 }
 
-func attachParent(path string) (dir int, name string, err error) {
+func openParent(path string) (dir int, name string, err error) {
 	if path == "/" {
 		return -1, "", errors.New("choose a regular file")
 	}
-	dir, err = openAttachDir(filepath.Dir(path))
+	dir, err = openDir(filepath.Dir(path))
 	return dir, filepath.Base(path), err
 }
 
-func statAttachEntry(dir int, name string) (unix.Stat_t, error) {
+func statEntry(dir int, name string) (unix.Stat_t, error) {
 	var stat unix.Stat_t
 	err := unix.Fstatat(dir, name, &stat, unix.AT_SYMLINK_NOFOLLOW)
 	return stat, err
 }
 
-// walkAttachDir takes ownership of fd. It charges every entry against one
+// walkDir takes ownership of fd. It charges every entry against one
 // budget but never stats a hidden descendant or walks into it.
-func walkAttachDir(fd int, root, relative string, depth int, budget *int, rows *[]attachCandidate) error {
+func walkDir(fd int, root, relative string, depth int, budget *int, rows *[]Candidate) error {
 	dir := os.NewFile(uintptr(fd), "attachment directory")
 	defer dir.Close()
-	if depth > attachMaxDepth {
+	if depth > maxDepth {
 		return errors.New("folder is too deep; choose a subfolder")
 	}
 	for {
@@ -159,21 +173,21 @@ func walkAttachDir(fd int, root, relative string, depth int, budget *int, rows *
 				continue
 			}
 			child := filepath.Join(relative, name)
-			stat, err := statAttachEntry(fd, name)
+			stat, err := statEntry(fd, name)
 			if err != nil {
-				return fmt.Errorf("%q: %w", attachDisplayName(child), err)
+				return fmt.Errorf("%q: %w", content.Escape(child), err)
 			}
 			switch stat.Mode & unix.S_IFMT {
 			case unix.S_IFDIR:
-				next, err := unix.Openat(fd, name, attachDirFlags, 0)
+				next, err := unix.Openat(fd, name, dirFlags, 0)
 				if err != nil {
-					return fmt.Errorf("%q: %w", attachDisplayName(child), err)
+					return fmt.Errorf("%q: %w", content.Escape(child), err)
 				}
-				if err := walkAttachDir(next, root, child, depth+1, budget, rows); err != nil {
+				if err := walkDir(next, root, child, depth+1, budget, rows); err != nil {
 					return err
 				}
 			case unix.S_IFREG:
-				row, err := newAttachCandidate(filepath.Join(root, child), child, stat.Size)
+				row, err := newCandidate(filepath.Join(root, child), child, stat.Size)
 				if err != nil {
 					return err
 				}
@@ -189,10 +203,10 @@ func walkAttachDir(fd int, root, relative string, depth int, budget *int, rows *
 	}
 }
 
-// captureAttachFiles runs off the UI thread after review. It reopens only the
-// selected regular files, checks fresh sizes, and returns the whole batch or none.
-func captureAttachFiles(rows []attachCandidate) ([]attachSnapshot, error) {
-	if len(rows) == 0 || len(rows) > attachMaxFiles {
+// Capture reopens only the selected regular files, checks fresh sizes, and
+// returns the whole batch in the supplied order or none.
+func Capture(rows []Candidate) ([]Snapshot, error) {
+	if len(rows) == 0 || len(rows) > MaxFiles {
 		return nil, errors.New("choose between 1 and 128 files")
 	}
 	type opened struct {
@@ -206,14 +220,14 @@ func captureAttachFiles(rows []attachCandidate) ([]attachSnapshot, error) {
 		}
 	}()
 
-	var remaining int64 = attachMaxBytes
+	var remaining int64 = MaxBytes
 	for _, row := range rows {
-		if !validAttachName(row.name) {
-			return nil, fmt.Errorf("%q: use a relative attachment name without control characters or backslashes", attachDisplayName(row.name))
+		if !validName(row.name) {
+			return nil, fmt.Errorf("%q: use a relative attachment name without control characters or backslashes", content.Escape(row.name))
 		}
-		file, stat, err := openAttachFile(row.path)
+		file, stat, err := openFile(row.path)
 		if err != nil {
-			return nil, fmt.Errorf("%q: %w", attachDisplayName(row.name), err)
+			return nil, fmt.Errorf("%q: %w", content.Escape(row.name), err)
 		}
 		files = append(files, opened{file, stat})
 		if stat.Size < 0 || stat.Size > remaining {
@@ -222,19 +236,19 @@ func captureAttachFiles(rows []attachCandidate) ([]attachSnapshot, error) {
 		remaining -= stat.Size
 	}
 
-	snapshots := make([]attachSnapshot, 0, len(rows))
+	snapshots := make([]Snapshot, 0, len(rows))
 	for i, f := range files {
 		name := rows[i].name
-		data, err := readAttachFile(f.file, f.stat)
+		data, err := readFile(f.file, f.stat)
 		if err != nil {
-			return nil, fmt.Errorf("%q: %w", attachDisplayName(name), err)
+			return nil, fmt.Errorf("%q: %w", content.Escape(name), err)
 		}
-		snapshots = append(snapshots, attachSnapshot{Name: name, Bytes: data})
+		snapshots = append(snapshots, Snapshot{Name: name, Bytes: data})
 	}
 	return snapshots, nil
 }
 
-func validAttachName(name string) bool {
+func validName(name string) bool {
 	if !fs.ValidPath(name) || name == "." || strings.ContainsRune(name, '\\') || strings.ContainsFunc(name, unicode.IsControl) {
 		return false
 	}
@@ -245,15 +259,15 @@ func validAttachName(name string) bool {
 	return true
 }
 
-var errAttachChanged = errors.New("file changed while being captured; choose it again")
+var errChanged = errors.New("file changed while being captured; choose it again")
 
-func openAttachFile(path string) (*os.File, unix.Stat_t, error) {
-	dir, name, err := attachParent(path)
+func openFile(path string) (*os.File, unix.Stat_t, error) {
+	dir, name, err := openParent(path)
 	if err != nil {
 		return nil, unix.Stat_t{}, err
 	}
 	defer unix.Close(dir)
-	before, err := statAttachEntry(dir, name)
+	before, err := statEntry(dir, name)
 	if err != nil {
 		return nil, unix.Stat_t{}, err
 	}
@@ -271,24 +285,24 @@ func openAttachFile(path string) (*os.File, unix.Stat_t, error) {
 		unix.Close(fd)
 		return nil, unix.Stat_t{}, err
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || !sameAttachFile(before, stat) {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || !sameFile(before, stat) {
 		unix.Close(fd)
-		return nil, unix.Stat_t{}, errAttachChanged
+		return nil, unix.Stat_t{}, errChanged
 	}
 	return os.NewFile(uintptr(fd), "attachment file"), stat, nil
 }
 
-func sameAttachFile(a, b unix.Stat_t) bool {
+func sameFile(a, b unix.Stat_t) bool {
 	return a.Dev == b.Dev && a.Ino == b.Ino && a.Size == b.Size && a.Mtim == b.Mtim && a.Ctim == b.Ctim
 }
 
-// readAttachFile is given the descriptor and size accepted by preflight. Read
+// readFile is given the descriptor and size accepted by preflight. Read
 // only that many bytes, and reject both short reads and metadata changes.
-func readAttachFile(file *os.File, before unix.Stat_t) (string, error) {
+func readFile(file *os.File, before unix.Stat_t) (string, error) {
 	data := make([]byte, before.Size)
 	if _, err := io.ReadFull(file, data); err != nil {
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return "", errAttachChanged
+			return "", errChanged
 		}
 		return "", err
 	}
@@ -296,8 +310,8 @@ func readAttachFile(file *os.File, before unix.Stat_t) (string, error) {
 	if err := unix.Fstat(int(file.Fd()), &after); err != nil {
 		return "", err
 	}
-	if !sameAttachFile(before, after) {
-		return "", errAttachChanged
+	if !sameFile(before, after) {
+		return "", errChanged
 	}
 	return string(data), nil
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -10,6 +12,18 @@ import (
 func (a *app) inputReadback(owner *page, ref client.ConvRef, selected client.WriteID, v composerView,
 	text, failure *ui.Signal[string], save func(string) bool, composing func() bool) {
 	ready := func() bool { return a.page.Peek() == owner && a.client != nil && a.active.Peek() }
+	restore := func(source client.RestoreSource) {
+		saved, err := a.client.Restore(source, func(in client.InputWrite) error {
+			if !keepRecovered(in, ref, text, failure, save) {
+				// The saver already reported the phone-specific failure.
+				return errors.New("phone draft not saved")
+			}
+			return nil
+		})
+		if saved && err != nil {
+			failure.Set(err.Error())
+		}
+	}
 	if p := v.row; p.ID != "" {
 		ui.Text(inputStatus(p)).Style(metaText, style.Width(style.Fill), style.Padding(4, 0, 0))
 		ui.Row().Style(style.Width(style.Fill), style.Gap(6), style.Wrap(true)).Children(func() {
@@ -23,22 +37,7 @@ func (a *app) inputReadback(owner *page, ref client.ConvRef, selected client.Wri
 					if !live.CanOpenDraft || live.Conv != ref {
 						return
 					}
-					in, ok := live.InputDraft()
-					if !ok || !keepRecovered(in, ref, text, failure, save) {
-						return
-					}
-					// This child owns the draft. Consume any matching in-memory
-					// create receipt too, so it can't offer a second copy after
-					// OpenDraft removes the child row.
-					if parent := startParent(&m, ref); parent.ID != "" {
-						if err := a.client.Forget(parent.ID); err != nil {
-							failure.Set(err.Error())
-							return
-						}
-					}
-					if _, err := a.client.OpenDraft(p.ID); err != nil {
-						failure.Set(err.Error())
-					}
+					restore(m.RefusedWithStart(live))
 				})
 			}
 			if p.State == client.WriteUnknown {
@@ -66,11 +65,7 @@ func (a *app) inputReadback(owner *page, ref client.ConvRef, selected client.Wri
 			if !ready() || composing() || readComposer(&m, ref, selected).first.ID != p.ID {
 				return
 			}
-			if in, ok := p.StartedDraft(); ok && keepRecovered(in, ref, text, failure, save) {
-				if err := a.client.Forget(p.ID); err != nil {
-					failure.Set(err.Error())
-				}
-			}
+			restore(client.StartOnly(p))
 		})
 	}
 	if v.problem != "" {

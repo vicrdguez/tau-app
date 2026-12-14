@@ -11,13 +11,14 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 )
 
 func peekConversation(a *App, ref client.ConvRef, read func() PlacePeek) {
 	face := a.Model.Select(func(m *client.Model) itemFace { return workspaceConvFace(m, ref) })
 	peekHeading(a, func() string {
 		if read != nil {
-			if title := read().Title; title != "" && title != emptyConversationLabel {
+			if title := read().Title; title != "" && title != conversations.EmptyLabel {
 				return title
 			}
 		}

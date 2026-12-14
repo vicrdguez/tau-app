@@ -61,44 +61,8 @@ func newCommandSession(s *commandSettings) commandSession {
 // ReadingWidth is the session's live prose measure, in pixels.
 func (a *App) ReadingWidth() float32 { return float32(a.commands.width.Get()) }
 
-type commandOrigin struct {
-	owner *regionState
-	scope keyScope
-	run   Run
-}
-
-func (o commandOrigin) reason(a *App, id keys.CommandID) string {
-	e := a.catalog.entries[id]
-	if o.scope != o.owner.scope.Get() || o.run.Route != a.Route() ||
-		o.owner != a.region(o.owner.region) {
-		return "the opening view changed"
-	}
-	if !a.Keymap().Applies(id, o.scope.ctx) {
-		return commandContextReason(e.Contexts)
-	}
-	if e.Tier == keys.Decide && o.scope.mode != keys.Normal {
-		return "return to Normal in the decision first"
-	}
-	r := o.invocation(id)
-	h, why := a.available(o.owner, r)
-	if why != "" {
-		return why
-	}
-	if h == nil {
-		return "not available here"
-	}
-	return ""
-}
-
-func (o commandOrigin) invocation(id keys.CommandID) Run {
-	// Not a physical press. In particular, a catalogue invocation never
-	// carries the design 'y' of any binding. It may only open a readback.
-	return Run{Run: keys.Run{Command: id}, Route: o.run.Route, Target: o.run.Target, Click: true}
-}
-
 func (s *commandSession) open(a *App, r Run, line bool) {
-	owner := a.active()
-	o := commandOrigin{owner, owner.scope.Peek(), r}
+	o := a.commandOpener(r)
 	title, label, place := "Commands", "Filter commands", "type to filter"
 	if line {
 		title, label, place = "Command line", "Command line", "type a command"
@@ -196,19 +160,15 @@ func (s *commandSession) open(a *App, r Run, line bool) {
 		if id == "" {
 			return
 		}
-		if why := o.reason(a, id); why != "" {
+		if why := o.choose(a, id, func() {
+			if line {
+				s.remember(a.catalog.entries[id].Ex)
+			}
+		}); why != "" {
 			status.Set(why)
-			return
-		}
-		if line {
-			s.remember(a.catalog.entries[id].Ex)
-		}
-		a.CloseFloat()
-		if a.active() == o.owner {
-			a.dispatch(o.owner, o.invocation(id))
 		}
 	}
-	a.openPicker(PickerOptions{Title: title, Label: label, Placeholder: place, Noun: "command", Keep: r.Target, Rows: rows}, controls)
+	a.openPicker(PickerOptions{Title: title, Label: label, Placeholder: place, Noun: "command", Keep: o.target, Rows: rows}, controls)
 }
 
 func (s *commandSession) remember(ex string) {

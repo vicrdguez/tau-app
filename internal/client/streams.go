@@ -99,15 +99,37 @@ func (m *Model) dropStream(i int, at Stamp, fx *[]effect) {
 	}
 }
 
+func (m *Model) inboxStreamIndex() int {
+	return indexBy(m.streams, streamKey{kind: inboxStream}, func(s streamState) streamKey { return s.key })
+}
+
 // InboxLive reports whether the current inbox stream has delivered a frame
 // and is still running. Inbox and InboxAt retain the last snapshot on cuts.
 func (m *Model) InboxLive() bool {
-	for _, s := range m.streams {
-		if s.key.kind == inboxStream {
-			return s.live
-		}
+	i := m.inboxStreamIndex()
+	return i >= 0 && m.streams[i].live
+}
+
+func (m *Model) acceptedInboxFrame(id uint64) bool {
+	i := m.inboxStreamIndex()
+	return id != 0 && i >= 0 && m.streams[i].id == id && m.streams[i].live
+}
+
+// Keep the held inbox on renewal, but only a frame from its replacement
+// can make it live again.
+func (m *Model) renewInbox(at Stamp, fx *[]effect) {
+	i := m.inboxStreamIndex()
+	if !m.session.ready || i < 0 {
+		return
 	}
-	return false
+	s := m.streams[i]
+	if s.id != 0 {
+		discardAttempt(fx, s.id)
+	}
+	s.id, s.live, s.due = 0, false, at
+	m.streams = withRow(m.streams, i, s)
+	m.noteDownSince(at)
+	m.maintainLink(at, fx)
 }
 
 func (m *Model) hasLiveStream() bool {

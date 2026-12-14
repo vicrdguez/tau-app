@@ -12,18 +12,13 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
 func (w *WorkspaceState) itemRoutes() []Route {
 	w.changed.Get()
-	var routes []Route
-	for _, g := range w.groups {
-		for _, item := range g.items {
-			routes = append(routes, item.route)
-		}
-	}
-	return routes
+	return w.items.Routes()
 }
 
 func workspaceItem(t Target) Route {
@@ -41,8 +36,8 @@ func workspaceItem(t Target) Route {
 }
 
 func (w *WorkspaceState) sidebarCurrent(r Route) Target {
-	if item, ok := workspaceRoute(r); ok {
-		return w.sidebarOpen.Get().tree.nearest(item.target())
+	if item, ok := r.Item(); ok {
+		return w.sidebarOpen.Get().tree.Nearest(sidebarRouteTarget(item))
 	}
 	switch r.Kind {
 	case RouteFaults:
@@ -50,7 +45,7 @@ func (w *WorkspaceState) sidebarCurrent(r Route) Target {
 	case RouteChart:
 		return Target{Place: RouteMetrics}
 	default:
-		return r.target()
+		return defaultTarget(r)
 	}
 }
 
@@ -62,57 +57,30 @@ func workspaceDirection(r Run) int {
 }
 
 func (w *WorkspaceState) cycle(a *App, r Run) {
-	routes := w.itemRoutes()
-	if len(routes) == 0 {
+	if next, ok := w.items.Cycle(workspaceDirection(r) < 0, int(r.Count)); ok {
+		a.Show(next)
+	} else {
 		a.Say("No open items")
-		return
 	}
-	dir := workspaceDirection(r)
-	i := slices.Index(routes, w.last)
-	count := int(max(1, r.Count)) % len(routes)
-	if i < 0 && dir < 0 {
-		i = 0 // an initial [b starts at the bottom
-	}
-	i = (i + len(routes) + dir*count) % len(routes)
-	a.Show(routes[i])
 }
 
 func (w *WorkspaceState) close(a *App, r Run) {
-	toClose, _ := workspaceRoute(a.Route())
+	toClose, _ := a.Route().Item()
 	fromSidebar := a.Focus() == SidebarRegion && len(r.Keys) == 1 && r.Keys[0] == "x"
 	if fromSidebar {
 		toClose = w.visibleSidebarItem(r.Target)
 	}
-	routes := w.itemRoutes()
-	i := slices.Index(routes, toClose)
-	if i < 0 {
+	next, ok := w.items.Close(toClose)
+	if !ok {
 		a.Say("Only open items can be closed")
 		return
 	}
-	// Find the neighbour in the old order before removing the item/group.
-	next := Route{Kind: RouteHome}
-	if i+1 < len(routes) {
-		next = routes[i+1]
-	} else if i > 0 {
-		next = routes[i-1]
-	}
-	gi := w.groupIndex(workspaceProject(toClose))
-	g := &w.groups[gi]
-	j := slices.IndexFunc(g.items, func(item openItem) bool { return item.route == toClose })
-	g.items = slices.Delete(g.items, j, j+1)
-	if len(g.items) == 0 {
-		w.groups = slices.Delete(w.groups, gi, gi+1)
-	}
-	w.changed.Set(w.changed.Peek() + 1)
-	w.saveWorkspace()
-	if w.last == toClose {
-		w.last = next
-	}
-	if shown, _ := workspaceRoute(a.Route()); shown == toClose {
+	w.saveItems()
+	if shown, _ := a.Route().Item(); shown == toClose {
 		a.Show(next)
 	}
 	if fromSidebar {
-		w.restoreSidebarTarget(a, next.target())
+		w.restoreSidebarTarget(a, defaultTarget(next))
 	} else {
 		w.restoreSidebarTarget(a, a.sidebar.target.Peek())
 	}
@@ -138,7 +106,7 @@ func (p *ListPlaces) ShowFailed(a *App) {
 	pref := p.places[RouteHome].Peek()
 	pref.Cursor = t
 	p.update(a, RouteHome, pref)
-	if a.land(spot{route: Route{Kind: RouteHome}, target: t}, true) {
+	if a.land(spot{Route: Route{Kind: RouteHome}, Target: t}, true) {
 		a.left(from)
 	}
 }
@@ -171,7 +139,7 @@ type itemFace struct {
 }
 
 func workspaceFace(m *client.Model, r Route) itemFace {
-	if m.ProjectsAt.Present && !slices.ContainsFunc(m.Projects, func(p client.Project) bool { return p.ID == workspaceProject(r) }) {
+	if m.ProjectsAt.Present && !slices.ContainsFunc(m.Projects, func(p client.Project) bool { return p.ID == r.ProjectID() }) {
 		return itemFace{gone: true, muted: true}
 	}
 	switch r.Kind {
@@ -188,7 +156,7 @@ func workspaceFace(m *client.Model, r Route) itemFace {
 // Find and the conversation Peek use the bounded face, not Open's wrapped title.
 func workspaceConvFace(m *client.Model, ref client.ConvRef) itemFace {
 	f := workspaceFullConvFace(m, ref)
-	f.text = shortLabel(f.text)
+	f.text = conversations.ShortLabel(f.text)
 	return f
 }
 
@@ -197,7 +165,7 @@ func workspaceFullConvFace(m *client.Model, ref client.ConvRef) itemFace {
 	if i := slices.IndexFunc(m.Conversations, func(c client.ConvRow) bool { return c.Ref == ref }); i >= 0 {
 		state = m.Conversations[i].State
 	}
-	facts := labelFacts{}
+	facts := conversations.LabelFacts{}
 	if i := slices.IndexFunc(m.Open, func(c client.Conv) bool { return c.Ref == ref }); i >= 0 {
 		c := &m.Open[i]
 		if workspaceMissing(c.StreamRefusal.Code) {
@@ -223,7 +191,7 @@ func workspaceFullConvFace(m *client.Model, ref client.ConvRef) itemFace {
 			}
 		}
 	}
-	label := conversationTitleOf(m, ref, facts)
+	label := conversations.TitleOf(m, ref, facts)
 	face := itemFace{text: label.Text, muted: label.Muted, lookup: label.NeedsFirstInput}
 	switch state {
 	case client.Failed:
@@ -241,11 +209,11 @@ func workspaceDecisionFace(m *client.Model, ref client.DecisionRef) itemFace {
 		if workspaceMissing(d.Refusal.Code) {
 			return itemFace{gone: true, muted: true}
 		}
-		face.text = plainLabel(d.Title)
+		face.text = conversations.PlainLabel(d.Title)
 	}
 	if i := slices.IndexFunc(m.Inbox, func(d client.Decision) bool { return d.Ref == ref }); i >= 0 {
 		d := m.Inbox[i]
-		face.text = cmp.Or(plainLabel(d.Title), face.text)
+		face.text = cmp.Or(conversations.PlainLabel(d.Title), face.text)
 		face.muted = false
 		if m.InboxAt.Present && (d.Status == "open" || d.Status == "") {
 			face.mark = sidebarNeeds
@@ -325,8 +293,8 @@ func (w *WorkspaceState) keepLabels(a *App) {
 	ui.WatchFunc(namedItems.Get, func(labels, _ []named) {
 		dirty := false
 		for _, l := range labels {
-			if item := w.find(l.route); item != nil && l.label != item.label {
-				item.label, dirty = l.label, true
+			if w.items.RememberLabel(l.route, l.label) {
+				dirty = true
 			}
 		}
 		if dirty {
@@ -339,8 +307,8 @@ func (w *WorkspaceState) itemLabel(r Route, f itemFace) string {
 	if f.text != "" && !f.muted {
 		return f.text
 	}
-	if i := w.find(r); i != nil && i.label != "" {
-		return i.label
+	if label := w.items.Label(r); label != "" {
+		return label
 	}
 	if f.text != "" {
 		return f.text
@@ -385,7 +353,7 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 			return to, to.Kind != RouteConnect
 		}
 		to := workspaceItem(t)
-		return to, to.Kind != RouteConnect && t == to.target()
+		return to, to.Kind != RouteConnect && t == defaultTarget(to)
 	}
 	if _, ok := item(r.Target); !ok {
 		a.Say("No item to peek")
@@ -405,7 +373,7 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 		if f.gone {
 			return PlacePeek{}
 		}
-		return PlacePeek{Target: r.target(), Conversation: r.Conversation, Decision: r.Decision, Title: shortLabel(w.itemLabel(r, f))}
+		return PlacePeek{Target: defaultTarget(r), Conversation: r.Conversation, Decision: r.Decision, Title: conversations.ShortLabel(w.itemLabel(r, f))}
 	})
 	a.Float(Float{Ctx: keys.Peek, Title: "Peek", Keep: a.Target(StageRegion),
 		Body: func() {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -20,11 +21,21 @@ const (
 	compositionSettling // observed the end, but native has not applied it yet
 )
 
+// fieldBinding exists only for a shell mount. Releasing the mount restores
+// standalone input and callbacks without saving or replacing the host options.
+type fieldBinding struct {
+	keymap    *keys.Map
+	intercept func(editor.InputEvent) bool
+	dispatch  func(keys.Run)
+	commit    func(keys.CommandID)
+}
+
 type editorMount struct {
-	ctx  *ui.Context
-	root ui.Element
-	key  editor.InputEvent // at most one text event claims this key down
-	jEnd int               // byte offset after the provisional native j
+	binding *fieldBinding
+	ctx     *ui.Context
+	root    ui.Element
+	key     editor.InputEvent // at most one text event claims this key down
+	jEnd    int               // byte offset after the provisional native j
 
 	composition    compositionPhase
 	cancelOnCommit bool
@@ -32,8 +43,8 @@ type editorMount struct {
 	posted         bool
 }
 
-func (f *ModalField) mountEditor() ui.Element {
-	m := &editorMount{ctx: ui.Current()}
+func (f *ModalField) mountEditor(binding *fieldBinding) ui.Element {
+	m := &editorMount{ctx: ui.Current(), binding: binding}
 	f.mount = m
 	if f.grammar.Mode() == edit.Insert && f.stop == nil {
 		f.openGroup() // BeginInsert may have been called before first mount
@@ -56,6 +67,9 @@ func (f *ModalField) mountEditor() ui.Element {
 	ui.Watch(func() stamp {
 		return stamp{f.state.Version(), f.state.Selection()}
 	}, func(_, _ stamp) { f.sampleLater(m) })
+	if f.opts.maskColor != nil {
+		f.mountMask(m.root)
+	}
 	return m.root
 }
 
@@ -78,6 +92,100 @@ func (f *ModalField) leave() {
 		f.step("<Esc>", false)
 	}
 	f.closeGroup()
+}
+
+// clearText is the Start receipt reset. It discards the buffer's history
+// without leaving the current mode or replacing the modal register.
+func (f *ModalField) clearText() {
+	f.resetBuffer()
+	f.observeNative()
+}
+
+// erase also drops the modal register for a pairing code. Restore Insert only
+// if requested and it was active; neither reset moves native focus.
+func (f *ModalField) erase(keepInsert bool) {
+	insert := keepInsert && f.grammar.Mode() == edit.Insert
+	f.leave()
+	f.resetBuffer()
+	f.grammar = edit.New(f.lines)
+	if insert {
+		f.BeginInsert()
+	} else {
+		f.observeNative()
+	}
+}
+
+func (f *ModalField) resetBuffer() {
+	f.closeGroup()
+	f.state.Buffer.Reset("")
+	f.state.Select(0, 0)
+}
+
+// restoreCaret runs after native focus settles. Start restores Insert, or
+// leaves it and restores the exact directed range without reviving Visual.
+func (f *ModalField) restoreCaret(before FieldSnapshot) {
+	if before.Mode == edit.Insert {
+		f.state.Select(before.Selection.Anchor, before.Selection.Head)
+		f.BeginInsert()
+	} else {
+		f.Cancel()
+		f.state.Select(before.Selection.Anchor, before.Selection.Head)
+		f.observeNative()
+	}
+}
+
+func (f *ModalField) syncSnapshot() FieldSnapshot {
+	f.observeNative()
+	return f.Snapshot()
+}
+
+func (f *ModalField) revealCaret() {
+	if m := f.mount; m != nil {
+		if r, ok := f.state.Rect(f.state.Cursor()); ok {
+			m.root.Reveal(r)
+		}
+	}
+}
+
+// A caret move, reflow or resize can hide the caret. Scrolling alone must
+// not undo the user's scroll. Observe native selection, not the deferred draft.
+func (f *ModalField) trackCaret(viewport ui.Element) {
+	ui.Watch(f.state.Selection, func(_, _ editor.Selection) { f.revealCaret() })
+	ui.Watch(f.mount.root.Size().Get, func(_, _ ui.Size) { f.revealCaret() })
+	ui.Watch(viewport.Size().Get, func(_, _ ui.Size) { f.revealCaret() })
+}
+
+func (f *ModalField) showCursorWhile(active func() bool) {
+	type paint struct {
+		active bool
+		mode   edit.Mode
+	}
+	ui.Watch(func() paint { return paint{active(), f.Snapshot().Mode} }, func(p, _ paint) {
+		f.state.CursorShape = editor.CursorNone
+		if p.active {
+			f.state.CursorShape = editor.CursorBlock
+			if p.mode == edit.Insert {
+				f.state.CursorShape = editor.CursorBar
+			}
+		}
+		f.state.Refresh()
+	})
+}
+
+func (f *ModalField) mountMask(el ui.Element) {
+	el.Access(nil).ContextMenu(func(*ui.Menu) {}).Description("Masked pairing code")
+	ui.Watch(f.Version, func(_, _ uint64) {
+		text := f.state.Buffer.String()
+		if text == "" && (f.state.Buffer.CanUndo() || f.state.Buffer.CanRedo()) {
+			f.erase(true)
+		}
+		var bullets []editor.Replacement
+		for i := range text {
+			_, width := utf8.DecodeRuneInString(text[i:])
+			bullets = append(bullets, editor.Replacement{Start: i, End: i + width, Text: "•", Color: f.opts.maskColor()})
+		}
+		f.state.SetReplacements(bullets)
+	})
 }
 
 func (f *ModalField) read() FieldSnapshot {
@@ -250,6 +358,54 @@ func (f *ModalField) clearUnseenText(m *editorMount) {
 		// A named replacement away from the caret bypasses State.OnInput.
 		m.key, m.textUnseen = editor.InputEvent{}, false
 		f.clearJK()
+	}
+}
+
+func (f *ModalField) nativeInput(ev editor.InputEvent) bool {
+	m := f.mount
+	if m.binding != nil && m.binding.intercept(ev) {
+		return true
+	}
+	if m.binding != nil && f.opts.Context == keys.Start {
+		first := f.resolver.Shown() == ""
+		// In Start, Insert Tab still indents. An unbound Normal Tab goes to
+		// native traversal, without sampling the drawn line or the editor.
+		if first && ev.Kind == editor.InputKeyDown && ev.Key == ui.KeyTab && ev.Mods&^ui.Shift == 0 &&
+			f.grammar.Mode() == edit.Normal && !f.grammar.Pending() {
+			key, _ := editorKey(ev.Key, ev.Mods)
+			if !slices.ContainsFunc(f.keymap().ActiveBindings(keys.Start, keys.Normal), func(b keys.Binding) bool {
+				return b.Sequence[0] == key
+			}) {
+				return false
+			}
+		}
+		if pin := f.opts.pinDrawn; pin != nil {
+			defer pin(first)()
+		}
+	}
+	if f.opts.maskColor != nil && (ev.Kind == editor.InputCommand && (ev.Text == "copy" || ev.Text == "cut") ||
+		ev.Kind == editor.InputKeyDown && ev.Mods&ui.Cmd != 0 && (ev.Key == ui.KeyC || ev.Key == ui.KeyX)) {
+		return true
+	}
+	return f.input(ev)
+}
+
+// Keep native focus and layout-translated text, but let hints consume the
+// input before either the modal grammar or the native editor handles it.
+func (f *ModalField) hintInput(ev editor.InputEvent, press func(keys.Key, bool) bool) {
+	m := f.mount
+	switch ev.Kind {
+	case editor.InputKeyDown:
+		m.key = ev
+		if key, _ := editorKey(ev.Key, ev.Mods); key != "" {
+			press(key, ev.Repeat)
+		}
+	case editor.InputText:
+		repeat := m.key.Repeat
+		m.key, m.textUnseen = editor.InputEvent{}, false
+		if len(ev.Text) == 1 {
+			press(keys.Key(ev.Text), repeat)
+		}
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"tau/internal/attachfiles"
 )
 
 func nativeAttachmentFolder(t *testing.T) string {
@@ -29,15 +31,15 @@ func nativeAttachmentFolder(t *testing.T) string {
 // Testers cannot drive the block in the OS Open panel.
 func (s *nativeScene) mountAttachmentCapture(path string) {
 	ctx := ui.Current()
-	open := mountAttachmentReview(func(kind attachFileKind) (string, error) {
-		if kind != attachFolder {
+	open := mountAttachmentReview(func(kind attachfiles.Kind) (string, error) {
+		if kind != attachfiles.Folder {
 			return "", fmt.Errorf("expected folder picker, got %v", kind)
 		}
 		return path, nil
 	})
 	s.openAttachmentReview = func() {
 		ctx.Post(func() {
-			open(attachFolder, func([]attachSnapshot) error {
+			open(attachfiles.Folder, func([]attachfiles.Snapshot) error {
 				s.t.Error("file selection copied files without confirmation")
 				return nil
 			})

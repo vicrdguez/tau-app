@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
@@ -139,12 +140,12 @@ func (v *placeView) mount(a *App, _ Route) {
 			first = false
 			// Restore this device's saved stop on mount, not in the view body.
 			// An explicit target from a jump or link takes precedence.
-			if saved := pref.Peek().Cursor; target == (Route{Kind: k}).target() && saved != (Target{}) {
+			if saved := pref.Peek().Cursor; target == defaultTarget(Route{Kind: k}) && saved != (Target{}) {
 				a.SetTarget(StageRegion, saved)
 				target = saved
 			}
 		}
-		if target != (Route{Kind: k}).target() && rowsHaveUnknown(rows, snap.Get().empty) && rowAt(rows, target) < 0 && rowAt(before, target) < 0 {
+		if target != defaultTarget(Route{Kind: k}) && rowsHaveUnknown(rows, snap.Get().empty) && rowAt(rows, target) < 0 && rowAt(before, target) < 0 {
 			return
 		}
 		v.reconcile(a, rows, before)
@@ -338,8 +339,8 @@ func (v *placeView) reconcile(a *App, rows, before []placeRow) {
 	}
 	if i := slices.IndexFunc(rows, placeRow.stop); i >= 0 {
 		v.selectTarget(a, rows[i].key.target, false, false)
-	} else if t != (Route{Kind: v.kind}).target() {
-		a.SetTarget(StageRegion, (Route{Kind: v.kind}).target())
+	} else if t != defaultTarget(Route{Kind: v.kind}) {
+		a.SetTarget(StageRegion, defaultTarget(Route{Kind: v.kind}))
 	}
 }
 
@@ -604,7 +605,7 @@ func (v *placeView) builtin(a *App, r Run) bool {
 					return false
 				}
 				v.selectTarget(a, t, true, false)
-				a.left(spot{route: r.Route, target: r.Target})
+				a.left(spot{Route: r.Route, Target: r.Target})
 				return true
 			})
 		}
@@ -666,7 +667,7 @@ func (v *placeView) mountPeek(a *App, inFloat bool) {
 	if inFloat {
 		ui.Watch(func() Target { return shown.Get().key.target }, func(t, _ Target) { a.SetTarget(FloatRegion, t) })
 	}
-	ui.DynamicOn(func() convItem { return shown.Get().change }, func(item convItem) { changePeek(a, item) })
+	ui.DynamicOn(func() conversations.Item { return shown.Get().change }, func(item conversations.Item) { changePeek(a, item) })
 	v.owner.Peek(a, func() PlacePeek {
 		r := shown.Get()
 		return PlacePeek{Target: r.key.target, Conversation: r.conv, Decision: r.decision, Title: r.title, Kind: r.extension, Text: r.detail, At: r.at, ByTask: r.byTask}

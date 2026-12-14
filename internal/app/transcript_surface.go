@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
-	"tau/internal/content"
 	"tau/internal/keys"
 )
 
@@ -72,20 +71,6 @@ func (v *conversationView) confirmLink(stop ReaderStop, dest string) {
 	})
 }
 
-// gx addresses the first safe link in the selected text block, not a
-// character position or a link in another block.
-func (v *conversationView) linkAt(stop ReaderStop) bool {
-	row, ok := v.rowAt(stop)
-	if !ok || stop.Kind != ReaderText {
-		return false
-	}
-	if dest := firstMarkdownLink(row.Source); dest != "" {
-		v.confirmLink(stop, dest)
-		return true
-	}
-	return false
-}
-
 func (v *conversationView) inspectText(title, body string, keep Target) {
 	a := v.a
 	a.Float(Float{Ctx: keys.Peek, Title: title, Keep: keep, Body: func() {
@@ -113,29 +98,7 @@ func keysToStrings(seq []keys.Key) []string {
 }
 
 func (v *conversationView) inspect(target Target) {
-	row, ok := v.rowAt(target.Stop)
-	if !ok {
-		return
-	}
-	if row.Entry.Kind == client.Record {
-		title := content.Plain(row.Entry.RecordKind)
-		if row.Entry.ByTask != 0 {
-			title += " · by task #" + taskString(row.Entry.ByTask)
-		}
-		v.inspectText(title, row.Entry.Data, target)
-	} else if row.Entry.Kind == client.Input && row.Key.Kind == ReaderHead {
-		var parts []string
-		for _, b := range v.reader.convModel().Blocks {
-			if b.Entry == row.Entry.ID && b.Kind == client.TextBlock {
-				parts = append(parts, b.Text)
-			}
-		}
-		v.inspectText("Input source", strings.Join(parts, "\n\n"), target)
-	} else if target.Stop.Kind == ReaderTool {
-		v.inspectText(content.Plain(row.Block.Name), row.Block.Arguments, target)
-	} else if row.Key.Kind == ReaderText {
-		v.inspectText("Source", row.Block.Text, target)
-	} else if source := v.rowSource(row); source != "" {
-		v.inspectText("Source", source, target)
+	if title, source, ok := v.reader.Inspect(target.Stop); ok {
+		v.inspectText(title, source, target)
 	}
 }

@@ -32,6 +32,11 @@ func placeModel() client.Model {
 	return client.Model{InboxAt: placeStamp, ProjectsAt: placeStamp, Projects: []client.Project{{ID: "orchard", ConversationsAt: placeStamp, FaultsAt: placeStamp, Timeline: client.Conv{ReceivedAt: placeStamp, Ref: client.ConvRef{Project: "orchard", ID: 91}}}, {ID: "north", ConversationsAt: placeStamp, FaultsAt: placeStamp, Timeline: client.Conv{ReceivedAt: placeStamp, Ref: client.ConvRef{Project: "north", ID: 91}}}}, Conversations: []client.ConvRow{{Ref: placeA, Name: "First change", State: client.Failed}, {Ref: placeB, Name: "Second change", State: client.Running}, {Ref: placeC, Name: "Third change", State: client.Stopped}}}
 }
 
+func newTestListPlaces(server local.Server, opts PlaceOptions) *ListPlaces {
+	opts.PlacesFile, opts.HomeFile = server.PlacesFile(), server.HomeFile()
+	return NewListPlaces(opts)
+}
+
 func placeServer(t *testing.T) local.Server {
 	t.Helper()
 	s, err := local.Memory().Remember("http://localhost:23456", "tester", "token")
@@ -77,7 +82,7 @@ func placeKey(tt *ui.Tester, k ...ui.Key) {
 
 func TestFM13FM2HomeBeforeFirstFramesAndCalm(t *testing.T) {
 	m := ui.NewStore(client.Model{})
-	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
+	p := newTestListPlaces(placeServer(t), PlaceOptions{})
 	tt, a := mountPlaces(t, m, p, RouteHome, 720, false)
 	placeText(t, tt, "Home")
 	placeText(t, tt, "Nothing received from the server yet")
@@ -99,7 +104,7 @@ func TestFM13FM2HomeBeforeFirstFramesAndCalm(t *testing.T) {
 func TestFM4FM8HideFailsUntilNextRun(t *testing.T) {
 	server := placeServer(t)
 	m := ui.NewStore(placeModel())
-	p := NewListPlaces(PlaceOptions{Server: server})
+	p := newTestListPlaces(server, PlaceOptions{})
 	tt, a := mountPlaces(t, m, p, RouteHome, 720, false)
 	placeText(t, tt, "Failed 1")
 	placeKey(tt, ui.KeyX)
@@ -147,7 +152,7 @@ func TestFM4FM8HideFailsUntilNextRun(t *testing.T) {
 func TestFM5SinceCountsOnlyTimedFactsOnThisDevice(t *testing.T) {
 	server := placeServer(t)
 	m := ui.NewStore(placeModel())
-	p := NewListPlaces(PlaceOptions{Server: server})
+	p := newTestListPlaces(server, PlaceOptions{})
 	tt, a := mountPlaces(t, m, p, RouteHome, 999, false)
 	p.WindowFocused(a, false)
 	tt.Advance(6 * time.Minute)
@@ -166,7 +171,7 @@ func TestFM5SinceCountsOnlyTimedFactsOnThisDevice(t *testing.T) {
 func TestFM7PlaceFilterKeyboardAndRestoreIndependently(t *testing.T) {
 	server := placeServer(t)
 	m := ui.NewStore(placeModel())
-	p := NewListPlaces(PlaceOptions{Server: server})
+	p := newTestListPlaces(server, PlaceOptions{})
 	tt, a := mountPlaces(t, m, p, RouteConversations, 720, true)
 	tt.Key(ui.Ctrl, ui.KeyH)
 	if a.Focus() != SidebarRegion {
@@ -207,7 +212,7 @@ func TestFM7PlaceFilterKeyboardAndRestoreIndependently(t *testing.T) {
 	if p.Filter(RouteTimeline).Project != "north" || a.Focus() != StageRegion {
 		t.Fatal("cancel changed filter or focus", p.Filter(RouteTimeline), a.Focus())
 	}
-	p = NewListPlaces(PlaceOptions{Server: server})
+	p = newTestListPlaces(server, PlaceOptions{})
 	if p.Filter(RouteConversations).State != client.Failed || p.Filter(RouteTimeline).Project != "north" || p.Filter(RouteFaults) != (PlaceFilter{}) {
 		t.Fatal("place filters not restored independently")
 	}
@@ -220,7 +225,7 @@ func TestFM7PlaceFilterKeyboardAndRestoreIndependently(t *testing.T) {
 
 func TestFK1ListNativeEnterAndChangeMotion(t *testing.T) {
 	m := ui.NewStore(placeModel())
-	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
+	p := newTestListPlaces(placeServer(t), PlaceOptions{})
 	tt, a := mountPlaces(t, m, p, RouteConversations, 720, false)
 	first := a.Target(StageRegion)
 	if first.Conv != placeC {
@@ -244,7 +249,7 @@ func TestFK1ListNativeEnterAndChangeMotion(t *testing.T) {
 
 func TestFK1FK2FreezeRenameRegroupWithoutTakingSidebar(t *testing.T) {
 	m := ui.NewStore(placeModel())
-	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
+	p := newTestListPlaces(placeServer(t), PlaceOptions{})
 	tt, a := mountPlaces(t, m, p, RouteConversations, 1280, true)
 	placeKey(tt, ui.KeyJ)
 	if a.Target(StageRegion).Conv != placeB {
@@ -285,7 +290,7 @@ func TestFS5FK9HomeVisibleCursorSlotsAndPeek(t *testing.T) {
 	model.Conversations[0].Name = strings.Repeat("loooooooooong ", 25)
 	model.Projects[0].Faults = []client.Fault{{Task: 9, Conv: placeA, Kind: "w.task", Decision: client.DecisionRef{Project: "orchard", ID: "w:1:review#1"}}}
 	m := ui.NewStore(model)
-	p := NewListPlaces(PlaceOptions{Server: placeServer(t), Peek: func(_ *App, get func() PlacePeek) { ui.Text(func() string { return "Preview " + get().Title }) }})
+	p := newTestListPlaces(placeServer(t), PlaceOptions{Peek: func(_ *App, get func() PlacePeek) { ui.Text(func() string { return "Preview " + get().Title }) }})
 	tt, a := mountPlaces(t, m, p, RouteHome, 1280, true)
 	placeText(t, tt, "#1")
 	placeText(t, tt, "orchard")

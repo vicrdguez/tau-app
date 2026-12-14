@@ -2,7 +2,6 @@ package app
 
 import (
 	"math"
-	"math/big"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -10,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui/chart"
 
 	"tau/internal/client"
+	"tau/internal/metrics"
 )
 
 func metricBandInk(v Variant, selected bool) style.Color {
@@ -17,59 +17,6 @@ func metricBandInk(v Variant, selected bool) style.Color {
 		return v.Color("fg.muted")
 	}
 	return v.Color("border.strong")
-}
-
-func metricFloat(n *big.Rat) float64 {
-	if n == nil {
-		return math.NaN()
-	}
-	f, _ := n.Float64()
-	return min(math.MaxFloat64, max(-math.MaxFloat64, f))
-}
-
-func metricPlotScale(d metricCut, tracks []metricTrack) chart.Linear {
-	var lo, hi float64
-	for _, row := range tracks {
-		for _, b := range row.cells {
-			v := metricFloat(b.stat(d.plot.Stat))
-			if math.IsNaN(v) {
-				continue
-			}
-			if d.plot.Mark == "band" {
-				if b.min == nil || b.max == nil {
-					continue
-				}
-				lo, hi = min(lo, metricFloat(b.min)), max(hi, metricFloat(b.max))
-			}
-			lo, hi = min(lo, v), max(hi, v)
-		}
-	}
-	top := max(-lo, hi)
-	if top == 0 {
-		top = 1
-	}
-	factor, limit := 1.0, math.Inf(1)
-	if d.plotUnit() == "ms" {
-		if top >= 60_000 {
-			factor = 60_000
-		} else {
-			limit = 60_000
-		}
-	}
-	step := math.Pow10(int(math.Floor(math.Log10(top/factor)))) * factor
-	if step > 0 {
-		for _, k := range []float64{1, 2, 2.5, 5, 10} {
-			if tick := step * k; tick >= top && !math.IsInf(tick, 0) {
-				top = min(tick, limit)
-				break
-			}
-		}
-	}
-	bottom := 0.0
-	if d.kind == "upDownCounter" || lo < 0 {
-		bottom = -top
-	}
-	return chart.NewLinear(bottom, top)
 }
 
 // Normalize before taking the difference: subtracting symmetric bounds can
@@ -80,21 +27,14 @@ func metricY(scale chart.Linear, v float64) float32 {
 
 const metricPlotName = "Metric plot"
 
-func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
+func (m *metricsPage) plotRows(d metrics.Drawing, view *metricView, peek bool) {
 	interactive := view != nil
-	cut := d.cut
-	readout := cut
-	tracks := cut.strips
-	split := len(tracks) > 0
-	if !split {
-		tracks = []metricTrack{cut.all}
-	}
-	scale := metricPlotScale(cut, tracks)
+	plot := d.Plot()
+	tracks := plot.Tracks
+	split := plot.ScaleLabel != ""
+	scale := chart.NewLinear(plot.Min, plot.Max)
 	if split {
-		unit := cut.plotUnit()
-		label := "one strip per " + metricPlain(cut.chart.By) + ", on one scale from " + metricFormat(scale.Lo, unit, true) + " to " +
-			metricFormat(scale.Hi, unit, true) + " per " + metricRanges[cut.chart.Range].bucket
-		m.text(label, "ui.small", "fg.muted", style.MinWidth(0))
+		m.text(plot.ScaleLabel, "ui.small", "fg.muted", style.MinWidth(0))
 	}
 	ctx := ui.Current()
 	outer := ui.Column().Style(style.MinWidth(0), style.MarginTop(18))
@@ -112,7 +52,7 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 					labels, figures = 140, 44
 				}
 				for _, row := range tracks {
-					figures = max(figures, ctx.ShapeText(cut.trackFigure(row), Type("mono.small").Style(), 0).Width+8)
+					figures = max(figures, ctx.ShapeText(row.Figure, Type("mono.small").Style(), 0).Width+8)
 				}
 				if width-labels-figures < 400 {
 					labels = min(labels, 120)
@@ -126,21 +66,21 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 						figures = 44
 					}
 					for _, row := range tracks {
-						for _, part := range strings.Split(cut.trackFigure(row), " · ") {
+						for _, part := range strings.Split(row.Figure, " · ") {
 							figures = max(figures, ctx.ShapeText(part, Type("mono.small").Style(), 0).Width+8)
 						}
 					}
 				}
 			} else if !peek {
 				for _, f := range metricTicks(scale) {
-					figures = max(figures, ctx.ShapeText(metricFormat(f, cut.plotUnit(), true), Type("mono.small").Style(), 0).Width+8)
+					figures = max(figures, ctx.ShapeText(plot.TickLabel(f), Type("mono.small").Style(), 0).Width+8)
 				}
 			} else {
 				figures = 0
 			}
 			// The image description is the chart's summary; split row labels
 			// remain accessible separately rather than inside a single image.
-			ui.Column().Role(ui.RoleGroup).Label("Chart").Description(d.summary).Children(func() {
+			ui.Column().Role(ui.RoleGroup).Label("Chart").Description(d.Summary()).Children(func() {
 				if interactive {
 					view.rows = make(map[client.Scalar]ui.Element, len(tracks))
 				}
@@ -149,7 +89,7 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 					if split || peek {
 						h = 48
 					}
-					selected := func() bool { return interactive && (!split || view.selectedStrip(cut) == row.key) }
+					selected := func() bool { return interactive && (!split || view.selectedStrip(d) == row.Key) }
 					token := style.Dynamic(func() style.Attr {
 						if selected() {
 							return style.TextColor(m.variant().Color("fg.default"))
@@ -163,61 +103,54 @@ func (m *metricsPage) plotRows(d metricDrawing, view *metricView, peek bool) {
 						return style.Attr{}
 					}))
 					if split {
-						label := metricValue(row.key) + ", " + cut.trackFigure(row)
+						label := row.Label + ", " + row.Figure
 						item.Role(ui.RoleListItem).Label(label).AccessSelected(selected)
 					}
 					item.Children(func() {
 						if split {
-							m.text(metricValue(row.key), "ui", "fg.alt", style.MinWidth(0), style.Width(labels), style.Shrink(0), style.SingleLine(true), style.Ellipsis("…")).Style(token).AccessHidden(true)
+							m.text(row.Label, "ui", "fg.alt", style.MinWidth(0), style.Width(labels), style.Shrink(0), style.SingleLine(true), style.Ellipsis("…")).Style(token).AccessHidden(true)
 						}
-						plot := m.plotTrack(cut, row, scale, h, !peek, split, func() (int, bool) {
+						el := m.plotTrack(plot, row, h, !peek, split, func() (int, bool) {
 							if !interactive {
 								return -1, false
 							}
 							return view.bucket.Get(), selected() && m.stageKeys()
 						})
 						if !split {
-							plot.Description(d.summary)
+							el.Description(d.Summary())
 						}
 						if split {
-							figure := cut.trackFigure(row)
+							figure := row.Figure
 							if ctx.ShapeText(figure, Type("mono.small").Style(), 0).Width > figures-8 {
 								figure = strings.ReplaceAll(figure, " · ", "\n")
 							}
 							m.text(figure, "mono.small", "fg.alt", style.MinWidth(0), style.Width(figures), style.Shrink(0), style.TextAlign(style.End)).Style(token).AccessHidden(true)
 						} else if !peek {
-							m.yTicks(cut, scale, figures, h)
+							m.yTicks(plot, scale, figures, h)
 						}
 					})
 					if split && interactive {
-						view.rows[row.key] = item
+						view.rows[row.Key] = item
 					}
 				}
 				if !peek {
 					ui.Row().Children(func() {
 						ui.Box().Style(style.Width(labels), style.Shrink(0))
-						m.xTicks(cut)
+						m.xTicks(d, len(tracks[0].Points))
 						ui.Box().Style(style.Width(figures), style.Shrink(0))
 					})
 				}
 			})
 		})
 	})
-	key := func() client.Scalar { return client.Scalar{} }
-	if interactive {
-		key = func() client.Scalar { return view.selectedStrip(cut) }
-	} else {
-		readout.strips = nil
-	} // peek reads the newest bucket across all strips
 	ui.Text(func() string {
-		i := cut.window.n - 1
-		if interactive {
-			i = view.bucket.Get()
+		if !interactive {
+			return d.LatestReadout()
 		}
-		return readout.readout(i, key())
+		return d.Readout(view.bucket.Get(), view.selectedStrip(d))
 	}).Style(Type("mono.small").Style(), style.MinWidth(0), style.MarginTop(12),
 		style.Dynamic(func() style.Attr { return style.TextColor(m.variant().Color("fg.default")) }))
-	for _, note := range cut.unknownNotes() {
+	for _, note := range d.UnknownNotes() {
 		ui.Spans(func() []ui.Span {
 			return []ui.Span{
 				{Text: "?  ", Style: style.TextColor(m.variant().Color("state.unknown"))},
@@ -231,46 +164,31 @@ func metricTicks(scale chart.Linear) []float64 {
 	return []float64{scale.Lo, (scale.Lo + scale.Hi) / 2, scale.Hi}
 }
 
-func (m *metricsPage) yTicks(cut metricCut, scale chart.Linear, w, h float32) {
+func (m *metricsPage) yTicks(plot metrics.PlotData, scale chart.Linear, w, h float32) {
 	ctx := ui.Current()
 	el := ui.Box().Style(style.Width(w), style.Shrink(0), style.Height(h)).AccessHidden(true)
 	el.Draw(func(p *ui.Painter, b ui.Rect) {
 		r := metricInkRect(b, false)
 		for _, v := range metricTicks(scale) {
-			l := ctx.ShapeText(metricFormat(v, cut.plotUnit(), true), Type("mono.small").Style(), 0)
+			l := ctx.ShapeText(plot.TickLabel(v), Type("mono.small").Style(), 0)
 			p.Text(l, b.X+b.W-l.Width, chart.Y(r, metricY(scale, v))-l.Height/2, m.variant().Color("fg.muted"))
 		}
 	})
 	ui.Effect(func() { m.variant(); el.Repaint() })
 }
 
-func (m *metricsPage) xTicks(cut metricCut) {
+func (m *metricsPage) xTicks(d metrics.Drawing, n int) {
 	ctx := ui.Current()
 	el := ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(18)).AccessHidden(true)
 	el.Draw(func(p *ui.Painter, b ui.Rect) {
 		end := b.X - 6
-		for i := range cut.window.n {
-			at := cut.window.at(i)
-			layout := "15:04"
-			switch cut.chart.Range {
-			case client.Hour1:
-				if at.Minute()%10 != 0 {
-					continue
-				}
-			case client.Hours24:
-				if at.Minute() != 0 || at.Hour()%4 != 0 {
-					continue
-				}
-			case client.Days7:
-				if at.Hour() != 0 {
-					continue
-				}
+		for i := range n {
+			label := d.TimeLabel(i)
+			if label == "" {
+				continue
 			}
-			if at.Hour() == 0 && at.Minute() == 0 {
-				layout = "Jan 2"
-			}
-			l := ctx.ShapeText(at.Format(layout), Type("mono.small").Style(), 0)
-			x := chart.X(b, float32(i)/float32(cut.window.n))
+			l := ctx.ShapeText(label, Type("mono.small").Style(), 0)
+			x := chart.X(b, float32(i)/float32(n))
 			if x >= end+6 && x+l.Width <= b.X+b.W {
 				p.Text(l, x, b.Y, m.variant().Color("fg.muted"))
 				end = x + l.Width
@@ -287,17 +205,15 @@ func metricInkRect(b ui.Rect, small bool) ui.Rect {
 	return ui.Rect{X: b.X, Y: b.Y + 8, W: b.W, H: b.H - 26}
 }
 
-func (m *metricsPage) plotTrack(d metricCut, track metricTrack, scale chart.Linear, h float32, axes, split bool, cursor func() (int, bool)) ui.Element {
+func (m *metricsPage) plotTrack(plot metrics.PlotData, track metrics.Track, h float32, axes, split bool, cursor func() (int, bool)) ui.Element {
 	ctx := ui.Current()
 	el := ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(h), style.Shrink(0), style.Overflow(style.Clip)).
 		Role(ui.RoleImage).Label(metricPlotName).AccessHidden(h == 48)
-	xs, ys := make([]float32, len(track.cells)), make([]float32, len(track.cells))
-	for i, b := range track.cells {
+	scale := chart.NewLinear(plot.Min, plot.Max)
+	xs, ys := make([]float32, len(track.Points)), make([]float32, len(track.Points))
+	for i, point := range track.Points {
 		xs[i] = (float32(i) + .5) / float32(len(xs))
-		y := metricFloat(b.stat(d.plot.Stat))
-		if d.plot.Mark == "band" && (b.min == nil || b.max == nil) {
-			y = math.NaN()
-		}
+		y := point.Value
 		ys[i] = metricY(scale, y)
 		if math.IsNaN(y) {
 			ys[i] = float32(y)
@@ -324,15 +240,15 @@ func (m *metricsPage) plotTrack(d metricCut, track metricTrack, scale chart.Line
 				fill(r.X, chart.Y(r, f), r.W, 1, v.Color("border.hairline"))
 			}
 		}
-		if axes || d.kind == "upDownCounter" {
+		if axes || plot.NetChange {
 			fill(r.X, base, r.W, 1, v.Color("border.strong"))
 		}
 		muted, fg := v.Color("fg.muted"), v.Color("fg.default")
 		last := len(xs) - 1
-		for j, cell := range track.cells {
+		for j, cell := range track.Points {
 			x := r.X + float32(j)*cw
 			if math.IsNaN(float64(ys[j])) {
-				if cell.unknown() {
+				if cell.Unknown {
 					l := ctx.ShapeText("?", Type("mono.small").Style(), 0)
 					// Tiny columns still show the silhouette without letting
 					// adjacent unknown marks overlap the next bucket.
@@ -350,15 +266,15 @@ func (m *metricsPage) plotTrack(d metricCut, track metricTrack, scale chart.Line
 				continue
 			}
 			y := chart.Y(r, ys[j])
-			if d.plot.Mark == "band" {
-				lo, hi := chart.Y(r, metricY(scale, metricFloat(cell.min))), chart.Y(r, metricY(scale, metricFloat(cell.max)))
+			if plot.Mark == "band" {
+				lo, hi := chart.Y(r, metricY(scale, cell.Min)), chart.Y(r, metricY(scale, cell.Max))
 				if j == last {
 					metricOutline(p, ui.Rect{X: x, Y: hi, W: cw, H: max(1, lo-hi)}, muted)
 				} else {
 					fill(x, hi, cw, max(1, lo-hi), metricBandInk(v, j == i))
 				}
 			}
-			if d.plot.Mark == "bars" {
+			if plot.Mark == "bars" {
 				bar := ui.Rect{X: x + min(.5, cw/4), Y: min(y, base), W: max(.5, cw-1), H: max(1, float32(math.Abs(float64(y-base))))}
 				if j == last {
 					metricOutline(p, bar, muted)
@@ -379,7 +295,7 @@ func (m *metricsPage) plotTrack(d metricCut, track metricTrack, scale chart.Line
 				}
 			}
 		}
-		if d.plot.Mark != "bars" && last >= 1 {
+		if plot.Mark != "bars" && last >= 1 {
 			p.StrokePath(chart.Line(r, xs[:last], ys[:last], chart.CurveLinear), 1.5, fg)
 			p.StrokePath(chart.Line(r, xs[last-1:], ys[last-1:], chart.CurveLinear).Dash(0, 3, 2), 1.5, muted)
 		}

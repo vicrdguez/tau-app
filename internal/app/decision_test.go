@@ -62,7 +62,7 @@ func mountDecisionTest(t *testing.T, fixture []byte, ref client.DecisionRef, wid
 		c = client.Demo(fixture, client.Env{Local: server, Now: now, Post: ctx.Post, After: ctx.After, Commit: store.Update})
 		ui.OnCleanup(c.Close)
 		recovery := NewRecovery(c, server.Device())
-		o := DecisionOptions{Client: c, Model: store, Local: server, Recovery: recovery, Now: now}
+		o := DecisionOptions{Client: c, Model: store, Notes: server.NotesFile(), Device: server.Device(), Recovery: recovery, Now: now}
 		if setup != nil {
 			setup(&o)
 		}
@@ -242,6 +242,31 @@ func TestDecisionFA7VisualBlockBytesAndWholeFence(t *testing.T) {
 	}
 }
 
+func TestDecisionFA7ClippedFenceNoteUsesFullSourceRange(t *testing.T) {
+	const head = "😀 First paragraph.\r\n\r\n"
+	const opener = "````go\r\n"
+	visible := opener + "// visible code\r\n" + strings.Repeat("\r\n", 1996)
+	fence := visible + "// hidden code\r\n````"
+	source := head + fence + "\r\n\r\nBeyond the cut."
+	var open []ReadbackOptions
+	tt, _, _ := mountDecisionTest(t, decisionTestFixture(t, source), decisionDemoRef, 1280, func(o *DecisionOptions) {
+		o.openReadback = func(_ *App, _ Run, r ReadbackOptions) { open = append(open, r) }
+	})
+	clickFenceCopy(t, tt, strings.ReplaceAll(visible[len(opener):], "\r\n", "\n"))
+	if tt.HasText("hidden code") || tt.HasText("Beyond the cut.") {
+		t.Fatalf("decision rendered content beyond the clip")
+	}
+	decisionNote(t, tt, "ggjVc", "note on the whole paragraph", "Check this fence.")
+	decisionKeys(tt, " ad")
+	if len(open) != 1 || len(open[0].Notes) != 1 {
+		t.Fatalf("readback did not receive the fence note: %+v", open)
+	}
+	n := open[0].Notes[0]
+	if n.Start != len(head) || n.End != len(head)+len(fence) {
+		t.Fatalf("note range = [%d,%d), want full original fence [%d,%d)", n.Start, n.End, len(head), len(head)+len(fence))
+	}
+}
+
 func TestDecisionFA3FA11FK2FM11DraftAndHeaderVeto(t *testing.T) {
 	var previews int
 	tt, a, route := mountDecisionTest(t, decisionTestFixture(t, "A passage to annotate.\n\nThen more basis."), decisionDemoRef, 1280, func(o *DecisionOptions) {
@@ -413,8 +438,8 @@ func TestDecisionFA3FA11MountedReadback(t *testing.T) {
 }
 
 func TestDecisionMountedRecordedReceiptClearsDrafts(t *testing.T) {
-	var server local.Server
-	tt, a, route := mountDecisionTest(t, design.Fixture, decisionDemoRef, 1280, func(o *DecisionOptions) { server = o.Local })
+	var notes local.NotesFile
+	tt, a, route := mountDecisionTest(t, design.Fixture, decisionDemoRef, 1280, func(o *DecisionOptions) { notes = o.Notes })
 	decisionKeys(tt, "Gk ad")
 	decisionText(t, tt, "◆ ANSWER")
 	tt.Advance(450 * time.Millisecond)
@@ -425,7 +450,7 @@ func TestDecisionMountedRecordedReceiptClearsDrafts(t *testing.T) {
 	if a.Route() != route || a.Focus() != StageRegion || tt.HasText("Drafts kept on this device") {
 		t.Fatalf("receipt left the wrong view or repeated the sent notes as drafts: %q", tt.Texts())
 	}
-	if raw, err := server.Read(local.Notes); err != nil || strings.Contains(string(raw), "Reported where?") {
+	if raw, err := notes.Read(); err != nil || strings.Contains(string(raw), "Reported where?") {
 		t.Fatalf("recorded note was not removed from local drafts: %s, %v", raw, err)
 	}
 }

@@ -58,9 +58,9 @@ func basisMarkdownBlocks(src string) []MarkdownBlock {
 	// the cut. The note still covers the original whole top-level block.
 	last.raw, last.clipped = visible[last.Range.Start:], true
 	d.Set(src)
-	for i := range d.Children(0) {
-		if a, z := content.BlockBytes(d, i); a == last.Range.Start {
-			last.Range.End = z
+	for p := range content.Passages(d) {
+		if p.Start == last.Range.Start {
+			last.Range.End = p.End
 			break
 		}
 	}

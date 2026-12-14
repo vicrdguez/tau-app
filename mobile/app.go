@@ -20,14 +20,15 @@ type appOptions struct {
 }
 
 type app struct {
-	profile local.Profile
-	server  local.Server
-	model   *ui.Store[client.Model]
-	client  *client.Client
-	drafts  *decisionDrafts
-	page    *ui.Signal[*page]
-	demo    bool
-	updates *phoneUpdates
+	profile      local.Profile
+	startFile    local.StartFile
+	composerFile local.ComposerDraftsFile
+	model        *ui.Store[client.Model]
+	client       *client.Client
+	drafts       *decisionDrafts
+	page         *ui.Signal[*page]
+	demo         bool
+	updates      *phoneUpdates
 
 	// Live write controls must also check their route-specific readback.
 	active     *ui.Signal[bool]
@@ -51,7 +52,8 @@ func mountApp(o appOptions, activity *phoneActivity, forget func(), updates *pho
 	}
 	p := readPreferences(o.Profile)
 	a := &app{
-		profile: o.Profile, server: o.Server, demo: o.Demo, model: ui.NewStore(client.Model{}), drafts: newDecisionDrafts(o.Server),
+		profile: o.Profile, demo: o.Demo, model: ui.NewStore(client.Model{}), drafts: newDecisionDrafts(o.Server.NotesFile()),
+		startFile: o.Server.StartFile(), composerFile: o.Server.ComposerDraftsFile(),
 		page: ui.NewSignal(&page{target: homeRoute{}}), theme: ui.NewSignal(p.theme), updates: updates,
 		preferred: ui.NewSignal(p.project), settingsError: ui.NewSignal(p.problem),
 		picker: ui.NewSignal(noPicker), pickerError: ui.NewSignal(""),
@@ -87,7 +89,7 @@ func mountApp(o appOptions, activity *phoneActivity, forget func(), updates *pho
 	if activity != nil {
 		a.followActivity(activity)
 	}
-	a.followAnswerReceipts()
+	a.drafts.observeAnswerReceipts(a.model)
 	if forget != nil {
 		a.rePair = func() {
 			a.open(rePairRoute{forget: func() {
@@ -98,7 +100,7 @@ func mountApp(o appOptions, activity *phoneActivity, forget func(), updates *pho
 	}
 	c.Post(func() {
 		if !closed {
-			a.client = dial(client.Env{Local: a.server, Post: c.Post, After: c.After, Now: c.Now, Commit: a.model.Update})
+			a.client = dial(client.Env{Local: o.Server, Post: c.Post, After: c.After, Now: c.Now, Commit: a.model.Update})
 			if !a.foreground.Peek() {
 				a.client.SetFocused(false)
 			}

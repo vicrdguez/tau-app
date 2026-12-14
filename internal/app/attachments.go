@@ -13,7 +13,8 @@ import (
 // AttachmentUI is owned by one paired shell. It captures device bytes into
 // client-owned draft slots and displays validated reads; it never sends a write.
 type AttachmentUI struct {
-	PairedSession
+	Client  *client.Client
+	Model   *ui.Store[client.Model]
 	ctx     *ui.Context
 	inspect func(string, func() attachmentPreview)
 	media   map[attachmentMediaKey]*attachmentMedium
@@ -34,8 +35,8 @@ type attachmentMedium struct {
 
 // InstallAttachments mounts the session-local inspect dialog. Call it once in
 // the paired assembly, then install the Start, Conversation and Decision seams.
-func InstallAttachments(s PairedSession) *AttachmentUI {
-	return &AttachmentUI{PairedSession: s, ctx: ui.Current(),
+func InstallAttachments(c *client.Client, model *ui.Store[client.Model]) *AttachmentUI {
+	return &AttachmentUI{Client: c, Model: model, ctx: ui.Current(),
 		inspect: mountAttachmentInspector(), media: make(map[attachmentMediaKey]*attachmentMedium)}
 }
 
