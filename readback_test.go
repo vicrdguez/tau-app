@@ -14,6 +14,29 @@ import (
 	"testing"
 )
 
+func TestReadbackFileAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		pkg, file string
+		allowed   bool
+	}{
+		{appPackage, "readback.go", true},
+		{mobilePackage, "readback.go", true},
+		{mobilePackage, "answer.go", false},
+		{mobilePackage, "decision.go", false},
+		{mobilePackage, "readback_android.go", false},
+		{clientPackage, "readback.go", false},
+		{modulePath + "/mobile/other", "readback.go", false},
+	} {
+		if got := readbackFileAllowed(tc.pkg, tc.file); got != tc.allowed {
+			t.Errorf("%s/%s admitted = %v, want %v", tc.pkg, tc.file, got, tc.allowed)
+		}
+	}
+}
+
+func readbackFileAllowed(path, name string) bool {
+	return (path == appPackage || path == mobilePackage) && filepath.Base(name) == "readback.go"
+}
+
 func checkReadback(t *testing.T, packages map[string]listedPackage) {
 	t.Helper()
 	for path, pkg := range packages {
@@ -35,7 +58,7 @@ func checkReadback(t *testing.T, packages map[string]listedPackage) {
 				t.Fatal(err)
 			}
 			files = append(files, f)
-			if path == appPackage && filepath.Base(name) == "readback.go" {
+			if readbackFileAllowed(path, name) {
 				continue
 			}
 			ast.Inspect(f, func(n ast.Node) bool {
@@ -63,7 +86,7 @@ func checkReadback(t *testing.T, packages map[string]listedPackage) {
 			// Check method references as well as calls: taking a method value
 			// outside readback.go would otherwise let a caller hide the call.
 			if readbackMethod(info.Selections[sel]) {
-				t.Errorf("%s: %s may only be used in internal/app/readback.go", fset.Position(sel.Pos()), sel.Sel.Name)
+				t.Errorf("%s: %s may only be used in internal/app/readback.go or mobile/readback.go", fset.Position(sel.Pos()), sel.Sel.Name)
 			}
 		}
 	}
