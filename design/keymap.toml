@@ -24,6 +24,7 @@ metrics = "list"
 reader = "global"
 chart = "global"
 conversation = "reader"
+assistant_history = "global"      # Tau Assistant's temporary message index, not a reader or editor
 decision = "reader"
 project = "global"                 # the Project view's rows
 editor = "global"                  # editable text; never authority
@@ -85,7 +86,7 @@ desc = "focus the sidebar"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "Window left. A sidebar hidden by choice, or under a 1000 px window, overlays the stage while it or its float has the keys. Nothing reflows. j k move across visible stops. - and + resize. C-l, Esc or q go back."
+note = "Window left. On Tau Assistant, when hidden by choice, or under a 1000 px window, the sidebar overlays the stage while it or its float has the keys. Nothing reflows. j k move across visible stops. - and + resize. C-l, Esc or q go back."
 keys = [{ mode = "n", ctx = "global", seq = "<C-h>", tui_alt = "<C-w>h" }]
 
 [[command]]
@@ -229,6 +230,17 @@ jump = true
 ctx = ["global"]
 note = "Opens the oldest open decision across projects (the inbox's oldest requestedAt)."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>n" }]
+
+[[command]]
+id = "open.assistant"
+ex = "assistant"
+desc = "Tau Assistant"
+note = "Opens the server-wide shared chat, without choosing a project. Back or Ctrl-O in Normal mode returns to the workspace."
+tier = "local"
+kind = "command"
+jump = true
+ctx = ["global"]
+keys = [{ mode = "n", ctx = "global", seq = "<leader>oa" }]
 
 [[command]]
 id = "open.home"
@@ -439,7 +451,7 @@ desc = "close float / leave editor"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "In the sidebar, gives the stage the keys. In an editor's Normal mode, returns to the view and keeps the text as a draft. With a pending prefix (which-key showing), Esc cancels it. A float that takes the keys closes with its own Esc and q."
+note = "In the sidebar, gives the stage the keys. In an editor's Normal mode, returns to the view and keeps the text as a draft. In Tau Assistant History, restores the reader's passage. With a pending prefix (which-key showing), Esc cancels it. A float that takes the keys closes with its own Esc and q."
 keys = [{ mode = "n", ctx = "global", seq = "q" }, { mode = "n", ctx = "global", seq = "<Esc>" }]
 
 [[command]]
@@ -453,6 +465,37 @@ jump = true
 countable = true
 ctx = ["global"]
 keys = [{ mode = "n", ctx = "global", seq = "]q" }, { mode = "n", ctx = "global", seq = "[q" }]
+
+[[command]]
+id = "assistant.history"
+ex = "assistant-history"
+desc = "show Tau Assistant history"
+tier = "local"
+kind = "command"
+ctx = ["conversation"]
+note = "Only in the Tau Assistant Normal reader; not in project conversations or in the composer."
+keys = [{ mode = "n", ctx = "conversation", seq = "Q" }]
+
+[[command]]
+id = "assistant.history_move"
+ex = "-assistant-history-move"
+desc = "move between your messages"
+tier = "local"
+kind = "motion"
+ctx = ["assistant_history"]
+jump = false
+countable = true
+repeatable = true
+keys = [{ mode = "n", ctx = "assistant_history", seq = "j" }, { mode = "n", ctx = "assistant_history", seq = "k" }]
+
+[[command]]
+id = "assistant.history_jump"
+ex = "-assistant-history-jump"
+desc = "jump to the selected message"
+tier = "local"
+kind = "command"
+ctx = ["assistant_history"]
+keys = [{ mode = "n", ctx = "assistant_history", seq = "<CR>" }]
 
 # ───────────────────────────── lists ─────────────────────────────
 

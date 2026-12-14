@@ -89,6 +89,9 @@ func (m *Model) WriteReady() bool {
 // ConversationWriteReady reports whether a new command can target this exact
 // open conversation. Stop also requires the drawn task to still be running.
 func (m *Model) ConversationWriteReady(ref ConvRef) bool {
+	if ref.IsServerChat() && (ref != m.ServerChat.Ref || !m.session.serverChat || m.ServerChat.Phase == ServerChatUpdateRequired) {
+		return false
+	}
 	return m.WriteReady() && slices.ContainsFunc(m.Open, func(c Conv) bool { return c.Ref == ref && c.StreamLive })
 }
 
@@ -113,11 +116,23 @@ func (c *Client) Send(w Write) (WriteID, error) {
 	err := c.writeAction("", func(m *Model, at Stamp, fx *[]effect) error {
 		connected := m.WriteReady()
 		switch v := w.(type) {
+		case InputWrite:
+			if v.Conv.IsServerChat() {
+				if len(v.Snapshots) != 0 || len(v.Attachments) != 0 {
+					return errServerChatText
+				}
+				if v.Conv != m.ServerChat.Ref || !m.CanSendServerChatInput() {
+					return errServerChatModel
+				}
+			}
 		case Stop:
 			if connected && !m.ConversationWriteReady(v.Conv) {
 				return errStopUnavailable
 			}
 		case Continue:
+			if v.Conv.IsServerChat() && (v.Conv != m.ServerChat.Ref || !m.ServerChatInputReady()) {
+				return errServerChatModel
+			}
 			if connected && !m.ConversationWriteReady(v.Conv) {
 				return errWriteConversation
 			}

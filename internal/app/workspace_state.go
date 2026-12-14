@@ -39,10 +39,11 @@ type WorkspaceOptions struct {
 type WorkspaceState struct {
 	opts WorkspaceOptions
 
-	sidebarSearch rowSearch
-	sidebarStops  []rowSearchStop
-	sidebarOpen   *ui.Memo[*sidebarOpen]
-	sidebarPage   *ui.Memo[Target]
+	sidebarActions []sidebarAction
+	sidebarSearch  rowSearch
+	sidebarStops   []rowSearchStop
+	sidebarOpen    *ui.Memo[*sidebarOpen]
+	sidebarPage    *ui.Memo[Target]
 
 	items          workspace.State[Target]
 	changed        *ui.Signal[uint64]

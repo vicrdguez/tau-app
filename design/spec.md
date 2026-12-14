@@ -8,7 +8,7 @@ The native desktop client of a tau server: what it shows, how it flows, and what
 
 ## 1. Principles
 
-1. **One window onto one server.** What needs you (open decisions), what broke (failed runs, faulted tasks), what runs (conversations), and what happened (events), across every project. Everything else is a detail of one of these.
+1. **One window onto one server.** The workspace shows what needs you (open decisions), what broke (failed runs, faulted tasks), what runs (conversations), and what happened (events), across every project. [Tau Assistant](#511-tau-assistant) is a separate chat with the same server.
 2. **It knows no workflow.** It is complete for the bare agent, and it shows any workflow through the core's own shapes: decisions, events, conversations, faults, options.
 3. **Quiet means nothing asks.** A calm screen keeps its title and brand, but has no solid attention fill or `◆` tag.
 4. **Answering is a separate dialect.** Only `␣ad` (answer) and `␣ar` (send the answer again) send an answer. Both run in that decision's view only, both read back what they send, and only `y` sends. An answer whose reply was lost is sent again only with `␣ar`, never from the outbox (owner defaults D5, D7).
@@ -55,12 +55,13 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 | Extension | `name` | `extensions`; a project's `extensions` | the Project view; a slot on rows (`w1`) |
 | Options | (project, extension) | `options`, `setOptions` | a form in the Project view |
 | Conversation | (project, `#id`) | `conversations`, `open`, `history` | **Conversation view**; rows in Home and Conversations; an open item |
+| Server chat | (`@tau`, ID returned by the server) | `serverChat`, `open`, `history` | **Tau Assistant**. Not a project or an open item. |
 | Decision | (project, `subject#n`) | `inbox`, `decision`, `answer` | **Decision view**; Needs you rows; an open item |
 | Event | (project, entry ID in the log) | `timeline`, `history` on the log | rows in Activity, Timeline, a conversation's details |
 | Fault | (project, task ID) | `faults` | rows in Failed and Faults |
 | Metric | (project, name) | its definition from `telemetry`; its rows from `metrics` | the Metrics board and its charts (§5.10) |
 
-The screens you act in are the start page, Home, Conversation, Decision and Project. The other places (Conversations, Timeline, Faults, Projects) exist because Home shows only what changed or needs you. Metrics shows how the work performs over time.
+The screens you act in are Tau Assistant, the start page, Home, Conversation, Decision and Project. The other places (Conversations, Timeline, Faults, Projects) exist because Home shows only what changed or needs you. Metrics shows how the work performs over time.
 
 ### 3.2 Names the client derives, from core contracts only
 
@@ -101,7 +102,7 @@ Window 1512 × 982 logical px (a 14″ MacBook Pro, maximised), with the sidebar
 
 | Region | Box (x, y, w, h) | Surface | Holds |
 |---|---|---|---|
-| Sidebar | 0, 0, 248, 956 | `surface.side` | the window controls; brand and server; `+ New`, `Find`; the places; `Open`, the open items by project; `Server` (§4.1) |
+| Sidebar | 0, 0, 248, 956 | `surface.side` | the window controls; brand and server; **Tau Assistant**, `+ New`, `Find`; the places; `Open`, the open items by project; `Server` (§4.1) |
 | Stage header | 248, 0, 1264, 44; a 1 px `border.hairline` at its foot | `surface.read` | left: the sidebar toggle, appearance switch and breadcrumb; right: the view's action segments (§4.2) |
 | Stage | 248, 44, 1264, 912 | `surface.read` | one page |
 | Notice band (when a state needs one) | top of the stage, its width, 38 px for one line, 56 px when its sentence takes two; pushes the page down | `surface.side` | offline, refused, revoked, superseded, a stream that keeps failing |
@@ -120,7 +121,7 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 
 1. **The window controls** at x 16, y 16.
 2. **Brand and server,** from y 44: the 24 px monochrome mark ([`tau-mark-small.svg`](brand/tau-mark-small.svg), tinted with `fg.default`) and beside it two lines, `tau` (`sidebar.brand`) and the **server line** (`sidebar.server`, 11.5/16). A click on the server line opens the Server float.
-3. **`+ New`** with its chip `␣cn`, and **`Find`** with its chip `␣.`, at the right. `+ New` is the current row while the start page shows.
+3. **Tau Assistant** (`␣oa`) above **`+ New`** (`␣cn`) and **Find** (`␣.`), with their chips at the right. `+ New` is the current row while the start page shows.
 4. **The places:** **Home**, with the count tags at its right (§4.4); **Conversations**; **Timeline**; **Projects**; **Metrics** (Carbon `chart--column`). Faults has no row: it is reached with `␣of` and from the overflow line of Home's Failed group, and while it shows, Home is the current row. While a chart shows, Metrics is the current row (§5.10).
 5. **`Open`** (`sidebar.section`, 24 px above) shows open items grouped by project. Only this section scrolls.
 6. **`Server`** at the bottom (`settings` icon): opens the Server float.
@@ -147,11 +148,11 @@ A folded row shows its own marks and those of its hidden items, once per kind.
 
 **Focus.** The stage has the keys by default.
 - `C-h` gives them to the sidebar (window left). Its cursor starts on the current row or its nearest visible ancestor and takes the 2 px coral bar. The stage's cursor loses its bar (a Needs you head turns from solid coral to the neutral band).
-- `j k gg G` move over visible stops, `+ New` to `Server`. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). A project jump always lands on the heading, folded or expanded. `j` from an expanded heading enters its group. Sidebar search and hints skip hidden rows.
+- `j k gg G` move over visible stops, **Tau Assistant** to **Server**. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). A project jump always lands on the heading, folded or expanded. `j` from an expanded heading enters its group. Sidebar search and hints skip hidden rows.
 - `za` toggles the project or the conversation branch at the cursor. On a descendant it toggles the original's branch. On a standalone conversation or a decision it toggles the project. A project-only heading has nothing to toggle. The cursor stays on the same stop if visible, including on expansion. If hidden, it moves to the nearest visible ancestor.
-- `⏎` or `l` opens the selected destination and gives the stage the keys (`+ New` and `Find` run `␣cn` and `␣.`). Only visible actual items can be closed with `x` or peeked with `K`, including an open original or an open project on its heading. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
+- `⏎` or `l` opens the selected destination and gives the stage the keys. The top three actions do the same as their leader commands. Only visible actual items can be closed with `x` or peeked with `K`, including an open original or an open project on its heading. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
 - Any command that changes what the stage shows (`␣oh`, `]b`, `␣cn`, a float's choice) gives the stage the keys. The badge stays `NORMAL` in the sidebar.
-- A sidebar that is not drawn (hidden by its stored choice, or under a 1000 px window) is drawn while it, or a float opened from it, has the keys: over the stage's left edge, with a hairline at its right, and nothing reflows. It goes when the keys go back to the stage.
+- A sidebar that is not drawn (hidden by its stored choice, under a 1000 px window, or in Tau Assistant) is drawn while it, or a float opened from it, has the keys: over the stage's left edge, with a hairline at its right, and nothing reflows. It goes when the keys go back to the stage.
 
 **Resizing.** Drag the sidebar's right edge. It shows a horizontal resize cursor and a subtle line on hover or drag, and follows the pointer without a spring. With the sidebar focused, `-` narrows it and `+` widens it by 16 logical px (§4.7). Resizing keeps the active page and its draft.
 
@@ -161,7 +162,7 @@ A folded row shows its own marks and those of its hidden items, once per kind.
 
 ### 4.2 The stage header
 
-44 px, the stage's width, a hairline at its foot.
+44 px, the stage's width, a hairline at its foot. Tau Assistant has its own header (§5.11).
 
 **Left:** the sidebar toggle (16 px `side-panel--close` while the sidebar shows, `side-panel--open` while hidden, `fg.muted`), the appearance switch, then the **breadcrumb** (`ui`, separators `›` in `fg.muted`). The breadcrumb lives only here. Connect draws none of these.
 - Start page: `New conversation`.
@@ -221,7 +222,7 @@ One region has the keys: the stage, the sidebar, or the top float. Two rules fol
 - Outside a float, no coral cursor shows in two cases only: while the start page is `starting…`, when its text is read-only and its edge is back to the hairline (§5.2), and while nothing has been received yet, when there is nothing to point at (§4.8).
 
 **Lit or muted.** A chip, hint or segment is lit only when its key resolves for the region and the mode that have the keys; otherwise it is `fg.muted` and inert. A lit chip keeps its chip colours; a lit hint is `fg.alt`. So:
-- in Insert every leader chip is muted (the sidebar's `␣cn` and `␣.`, the header's segments), and a container's own hints are lit;
+- in Insert every leader chip is muted (the sidebar's `␣oa`, `␣cn` and `␣.`, and the header's segments), and a container's own hints are lit;
 - with the sidebar holding the keys, the header's segments are muted (`␣cx`, `␣cc`, `␣ad`, `␣ar` don't apply there);
 - under a float that takes the keys, everything outside it is muted.
 
@@ -254,7 +255,7 @@ During refresh or reconnect, keep received lists and counts readable as last rec
 
 ### 4.9 A view whose stream is down
 
-While the stream a view depends on is down (a conversation's `open`; a decision's `inbox`), the view shows its last state, marked: its write segments read `· off` (`stop · off`, `continue · off`, `Answer · off`), its state facts end `as of 16:41`, and a running tool call's count stops. An input typed meanwhile still goes to the outbox (`client.md` §2).
+While the stream a view depends on is down (a conversation's `open`; a decision's `inbox`), the view shows its last state, marked: its write segments read `· off` (`stop · off`, `continue · off`, `Answer · off`), its state facts end `as of 16:41`, and a running tool call's count stops. Composer input can wait in the outbox (`client.md` §2). Tau Assistant has an additional readiness check ([client.md §4.1](client.md#41-server-chat)).
 
 ---
 
@@ -724,6 +725,26 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 
 **Keys:** board: `j k`, `⏎`/`l`, `x`, `u`, `K`, `␣mn`, `␣pf`. Chart: `h l`, `j k`, `K`, `␣mp`, `␣mm`, `␣mr`, `␣mg`, `␣mf`, `␣mt`, `␣pf`, `␣td`, `gs`, `C-o`.
 
+### 5.11 Tau Assistant
+
+One permanent, text-only chat per server, shared by all paired devices. It works with no projects. No project binding, workflow, setup form, microphone, or attachments. **New** still starts a project conversation.
+
+**Open and return.** Select **Tau Assistant** above **New** or press `␣oa` in Normal mode (`open.assistant`). The chat fills the window above the bottom bar, without the sidebar, peek, or details panel. Keyboard access to the sidebar doesn't change its saved visibility. The bottom bar still shows the mode, counts, and abnormal server status. Click **Back** or press `C-o` (Ctrl-O) in Normal mode to return to the prior workspace without stopping work. The chat is not an open item or a project search result. Opening it changes neither the project selection nor the last-used project. On return, keep the draft and show the latest reply if following, or the paused reading position.
+
+**Header.** **Back** and **Tau Assistant** on the left. On the right, **History**, **Shared chat** with the actual server name, an accessible **Info** control, and the appearance switch. The welcome notice and Info explain that all paired devices share the chat. Info also explains that the model setting is shared, that Tau can edit files and run commands with the server account's permissions, and that what it reads can reach the model provider and persist in the transcript. Opening the chat grants no new permissions.
+
+**Welcome and composer.** On an empty chat, a stippled sphere sits above **What's on your mind?** and the focused text field. Loading, history gaps, and an active run are not an empty chat. The two examples, **What needs me across projects?** and **Why do walks help me think?**, fill the field without sending. The welcome starts in Insert and uses the existing modal editor, including input-method composition. `⌘⏎` or the send button submits nonblank text when sending is available. Bare `⏎` never sends. Leaving the editor or the chat keeps unsent text as a device-local draft. Incoming replies and model changes don't steal focus or replace the draft.
+
+**Shared model.** Show the server's assignment in the composer, including one that is no longer available. If the model is unset or unavailable, offer **Choose a shared model** and keep the transcript and draft available. The regular server catalogue supports refresh. Change the assignment only on an explicit choice. Reflect changes from other devices and don't show a new assignment before live readback.
+
+**Work and recovery.** Distinguish loading, a server that needs an update, and a failed lookup. Show live run and queue states separately from outbox states such as **waiting for the server**, unknown, and refused. While working, distinguish adding to the current run from sending after the reply. Stop acts on the drawn run. Continue is separate and requires a ready model. Restore refused text from the composer or Outbox without sending or overwriting a newer draft. The [connection rules](client.md#41-server-chat) govern which actions are available.
+
+**Replies and activity.** User messages sit to the right. Replies use the small stippled speaker mark and larger prose. Tool activity appears as a compact, expandable line. Match calls to live slots and results by ID. Show **Edited** only when the matching tool reports success. Keep a failure or a finished call with **no result** visible even if the reply says the work succeeded. Expanded details show the actual input and any output, including before and after text for an edit when supplied. A reply without tool activity has no activity line. See the [visual rules](reference/visual-language.md#13-tau-assistant).
+
+**Earlier messages and History.** Moving to the top of the transcript loads older entries as in a project conversation. If loading fails, **Retry history** is available. Keep the host's context change records visible. Earlier turns remain readable after compaction or context handoff, but reading them doesn't restore the model's previous working context.
+
+**History** (`Q` in the Assistant's Normal reader) temporarily replaces the transcript with user messages grouped by day. It indexes only loaded messages and, while any entry is deferred, points to **Load (Enter)** in the transcript. Choose a message to jump to its exchange, or press `Esc` (Escape) to restore the prior passage. Back in the reader, `G` returns to the latest and resumes follow. The next message always goes to the same live chat.
+
 ---
 
 ## 6. Floats
@@ -764,6 +785,8 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | Outbox | `␣ru`, the `?` tag (badge `OUTBOX`) | `Outbox` · `every write, kept until done`; meta `1 without a reply` | rows: mark, then `call · project #id · subject`, state, time. The project is sage and `#id` orange. The subject is the text, or for an answer its decision's title and `#n` (`answer · render-core · Review the design #2`), or the stored decision ID (`w1:3:design#2`, orange mono, never cut) when the title is not held. A part that is absent is left out with its separator. An answer entry reads `open the decision to send it again` and a create entry `try again from the start page`, and neither has `␣rt`. `⏎` opens what the row names and closes the float: an answer its decision, an input its conversation, a create the start page; it never sends, and sending an answer again happens only in the decision's readback. Empty: `No writes in the outbox.`, 24 px in like a row. Hints `⏎ open` (lit while the row names an object) · `␣rt retry · x forget · Esc closes` | the entry's call |
 | Server | `␣os`, the sidebar's server line or `Server` row (badge `SERVER`) | `Server` · the URL | key-value grid: this device's name; `protocol 1`; connected since; each stream and its state; then `Devices are listed and revoked on the server: tau device list, tau device revoke <name>.` and `:forget-server`, typed after closing the float | none |
 | Peek | `K` on a list row under a 1000 px stage, or on a visible actual open item in the sidebar | the row's title | §5.4 | as §5.4 |
+
+**Tau Assistant in Outbox.** Label its rows with **Tau Assistant**, not a project name or ID. Outbox opens the dedicated chat route (§5.11), including when restoring refused text before a lookup.
 
 Bindings come from the bundled keymap. Settings cannot override them. Saving preferences preserves unrelated entries in `~/.config/tau/settings.toml`.
 

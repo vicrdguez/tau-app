@@ -57,7 +57,7 @@ func mountNativeDecisionRoot(t *testing.T, fixture []byte, width int, variant Va
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(ui.Ctrl, ui.KeyH)
-	decisionKeys(tt, "gg2j\n") // sidebar: New, Find, then Home
+	decisionKeys(tt, "gg3j\n") // sidebar: Tau Assistant, New, Find, then Home
 	tt.Advance(80 * time.Millisecond)
 	decisionKeys(tt, " n")
 	tt.Advance(80 * time.Millisecond)

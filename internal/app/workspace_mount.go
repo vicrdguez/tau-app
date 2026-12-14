@@ -67,6 +67,7 @@ func workspaceMount(s PairedSession) ShellOptions {
 		Client: s.Client, Drafts: drafts, Details: w.details, SaveDetails: saveDetails,
 		Measure: (*App).ReadingWidth, Now: now, RegisterHint: (*App).hintTarget,
 	}
+	o.Pages.Assistant = AssistantScreen(conversation)
 	attachments.InstallDecision(&decision)
 	attachments.InstallConversation(&conversation)
 	o.Pages.Decision = DecisionScreen(decision)

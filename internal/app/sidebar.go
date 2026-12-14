@@ -36,6 +36,13 @@ func (o *sidebarOpen) row(t Target) openTreeRow {
 }
 
 func (w *WorkspaceState) mountSidebar(a *App) {
+	if a.pages.Assistant.View != nil {
+		w.sidebarActions = append(w.sidebarActions, sidebarAction{Target{Place: RouteAssistant}, "open.assistant", assistantTitle, ""})
+	}
+	w.sidebarActions = append(w.sidebarActions,
+		sidebarAction{Target{Place: RouteStart}, "conv.new", "New", "add"},
+		sidebarAction{Target{Sidebar: SidebarFind}, "find.object", "Find", "search"},
+	)
 	poll := a.Model.SelectFunc(func(m *client.Model) []client.ConvRow { return m.Conversations }, slices.Equal)
 	w.sidebarOpen = ui.NewMemo(func() *sidebarOpen {
 		tree := w.openTree(&client.Model{Conversations: poll.Get()})
@@ -55,11 +62,6 @@ type sidebarAction struct {
 	id     keys.CommandID
 	name   string
 	icon   string
-}
-
-var sidebarActions = [...]sidebarAction{
-	{Target{Place: RouteStart}, "conv.new", "New", "add"},
-	{Target{Sidebar: SidebarFind}, "find.object", "Find", "search"},
 }
 
 const (
@@ -98,8 +100,8 @@ func (w *WorkspaceState) visibleSidebarItem(t Target) Route {
 
 func (w *WorkspaceState) rows() []sidebarRow {
 	open := w.sidebarOpen.Get()
-	rows := make([]sidebarRow, 0, len(sidebarActions)+len(sidebarPlaces)+len(open.visible)+1)
-	for _, action := range sidebarActions {
+	rows := make([]sidebarRow, 0, len(w.sidebarActions)+len(sidebarPlaces)+len(open.visible)+1)
+	for _, action := range w.sidebarActions {
 		rows = append(rows, sidebarRow{target: action.target, group: 0, label: action.name})
 	}
 	for _, p := range sidebarPlaces {
@@ -307,7 +309,7 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 				ui.Show(a.sidebarDrawn, func() { w.serverLineButton(a, true) })
 			})
 		})
-		for _, action := range sidebarActions {
+		for _, action := range w.sidebarActions {
 			band := w.sidebarBand(a, action.target)
 			a.hintTargetAt(SidebarRegion, action.target, band, sidebarCaptionInset)
 			band.Children(func() {
@@ -461,6 +463,9 @@ var sidebarIcons = sync.OnceValue(func() map[string]*ui.SVG {
 		"chart":         `M2 2v12h12M5 12V8h2v4zm4 0V4h2v8z`,
 		"server":        `M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4M7 10v4`,
 		"decision":      `M8 2l6 6-6 6-6-6z`,
+		"back":          `M7 3 2 8l5 5M2 8h12`,
+		"shared-chat":   `M7 12H2V3h11v4M8 8h6v6H8z`,
+		"info":          `M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM8 7v4M8 5v1`,
 		"chevron-down":  `M4 6l4 4 4-4`,
 		"chevron-right": `M6 4l4 4-4 4`,
 	}

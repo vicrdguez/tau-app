@@ -188,8 +188,9 @@ func (m *Model) receiveFrame(i int, f streamFrame, at Stamp, fx *[]effect) {
 		return
 	}
 	wasRecovering := s.recover || m.Link.State == Offline
-	s.activity, s.live, s.failures, s.recover = at, true, 0, false
-	m.streams = withRow(m.streams, i, s)
+	live := s
+	live.activity, live.live, live.failures, live.recover = at, true, 0, false
+	m.streams = withRow(m.streams, i, live)
 	m.Link.LastReceived = at
 	if f.first {
 		m.authorized()
@@ -200,7 +201,7 @@ func (m *Model) receiveFrame(i int, f streamFrame, at Stamp, fx *[]effect) {
 	if s.key.kind == inboxStream {
 		m.inboxFrame(f.inbox, at)
 		for _, project := range f.inboxProjects {
-			if !f.first && m.projectIndex(project) < 0 {
+			if !f.first && project != serverChatProject && m.projectIndex(project) < 0 {
 				m.queue(readKey{kind: projectsRead}, at)
 				break
 			}
@@ -308,6 +309,9 @@ func (m *Model) ended(i int, e streamEnd, at Stamp, fx *[]effect) {
 	} else if e.message != "" {
 		m.notice("stream-cut", s.key.project, e.message, at)
 	}
+	if s.key.project == serverChatProject && serverChatLookupRefusal(e.refusal.Code) {
+		m.refreshServerChat(at, fx)
+	}
 }
 
 type gapRead struct {
@@ -385,12 +389,16 @@ func (m *Model) window(s streamState, f streamFrame, at Stamp, fx *[]effect) {
 	}
 	m.setConv(c, s.key.kind == timelineStream || m.activity.enabled && m.timelineAlias(ref))
 	if s.key.kind == openStream {
-		if f.parts&partRun != 0 {
-			m.setPolledFailure(ref, c.Live.State, conclusiveFailure(c.Live))
-			m.dropProbes(failureProbe, fx, func(pending ConvRef) bool { return pending == ref })
-		}
-		if f.parts&(partRun|partAgent) != 0 {
-			m.resetHomeModels(fx, func(pending ConvRef) bool { return pending == ref })
+		if ref.IsServerChat() {
+			m.serverChatFrame(f, s.recover || s.failures != 0, prior.Agent, c.Agent, at, fx)
+		} else {
+			if f.parts&partRun != 0 {
+				m.setPolledFailure(ref, c.Live.State, conclusiveFailure(c.Live))
+				m.dropProbes(failureProbe, fx, func(pending ConvRef) bool { return pending == ref })
+			}
+			if f.parts&(partRun|partAgent) != 0 {
+				m.resetHomeModels(fx, func(pending ConvRef) bool { return pending == ref })
+			}
 		}
 		if f.parts&partEntries != 0 {
 			m.fillRecent(c, at, fx)
@@ -518,7 +526,7 @@ func (c Conv) labelEntries() []Entry {
 }
 
 func (m *Model) labelFromConv(c *Conv, fx *[]effect) {
-	if !c.OlderDone || m.hasLabel(c.Ref) {
+	if c.Ref.IsServerChat() || !c.OlderDone || m.hasLabel(c.Ref) {
 		return
 	}
 	label := firstInput(c.labelEntries(), c.Blocks)
@@ -543,7 +551,7 @@ func mergeLabels(held, cached []Label) []Label {
 	}
 	out := slices.Grow(slices.Clone(held), len(cached))
 	for _, l := range cached {
-		if validConv(l.Ref) && !seen[l.Ref] {
+		if validConv(l.Ref) && !l.Ref.IsServerChat() && !seen[l.Ref] {
 			seen[l.Ref] = true
 			out = append(out, l)
 		}

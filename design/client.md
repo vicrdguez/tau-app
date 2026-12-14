@@ -31,6 +31,7 @@ Every write call (tier `write` or `decide` in `keymap.toml`) is written to the *
 
 | State | Meaning | Shown |
 |---|---|---|
+| `waiting` | saved locally, not yet sent | `waiting for the server` |
 | `sending` | sent, no reply yet | `sending…` where the act happened |
 | `done` | a `result` came | the entry leaves the outbox after 1 minute |
 | `refused` | a `refused` came | the refusal's copy (§6), where the act happened; the entry stays until opened |
@@ -71,7 +72,7 @@ Automatic resends (the calls marked so in §2.1) follow one schedule per entry:
   - **Answered by another device, superseded or withdrawn:** the entry takes the copy of `conflict` or `not_open` (§6).
 - **Otherwise** the entry stays unknown, and `␣ar` in that decision's view sends the stored body again, through the readback (`spec.md` §5.7).
 
-**Offline writes.** With no stream connected, one write still works: ⌘⏎ in a composer puts the `input` in the outbox as `waiting for the server`, and it goes with its request ID when a stream connects (the first try of §2.2). Every other write is off (`· off`), and `␣ad`/`␣ar` echo `offline · answer when connected`. The start page's `⌘⏎` echoes `offline · start when connected`: it needs `create`, which is never queued.
+**Offline writes.** With no stream connected, one write still works: ⌘⏎ in a composer puts the `input` in the outbox as `waiting for the server`, and it goes with its request ID when a stream connects (the first try of §2.2). Tau Assistant input must also pass the [server chat gate](#41-server-chat). Every other write is off (`· off`), and `␣ad`/`␣ar` echo `offline · answer when connected`. The start page's `⌘⏎` echoes `offline · start when connected`: it needs `create`, which is never queued.
 
 ### 2.4 Starting a conversation: `create`, then `input`
 
@@ -107,7 +108,7 @@ On the phone, **Check project** after an unknown `create` requests a new complet
 |---|---|---|
 | `inbox` | One for open decisions across all projects | `{}` |
 | `projectActivity` | One on hosts that offer it (§5) | `{}` |
-| `open` | One for the conversation shown on Stage, and one for desktop Peek when it shows a conversation. Hidden items keep their entries, not their watch. Their marks come from project status (§5). | `{project, conversation}` plus `entryView` when supported, and `initialEntryLimit` or `after` when needed (§§3.2–3.4) |
+| `open` | One for the conversation or server chat shown on Stage, and one for desktop Peek when it shows a conversation. Leaving keeps the entries, not the watch. Hidden project items get their marks from project status (§5). | `{project, conversation}` plus `entryView` when supported, and `initialEntryLimit` or `after` when needed (§§3.2–3.4) |
 | `timeline` | One per project on older hosts without activity support and in Demo. With activity support, event consumers use first-frame snapshots instead (§5.4). | `{project, after?}` |
 
 Metadata probes (§5.3) and event snapshots are one-shot reads, not held watches.
@@ -187,7 +188,8 @@ Protocol 1 calls used here. Stream rows answer as in §3.
 |---|---|---|---|
 | `pair` | `code` (no token, no project) | `{device, token}` | Connect |
 | `extensions` | (no project) | `items: {name, workflow, schema?}` | bind float, the start page's workflow picker, Project view, "is this selection a workflow" |
-| `models` | (no project) | `items: {model, name}` | model pickers, `model` option fields, the start page's bare agent |
+| `models` | `refresh?` (no project) | `items: {model, name}` | model pickers, including Tau Assistant; `model` option fields; the start page's bare agent |
+| `serverChat` | `{}` (no project) | permanent chat address and summary (§4.1) | Tau Assistant (desktop) |
 | `projects` | (no project) | `items: {project, workdir, extensions, missing}` | Home, Projects, project pickers, the start page |
 | `bind` | `workdir`, `extensions` (may be empty, `docs/core/host.md:73`) | `{project, repeated}` | bind float |
 | `addExtensions` | `extensions` | `{project}` | Add extensions |
@@ -222,6 +224,18 @@ Protocol 1 calls used here. Stream rows answer as in §3.
 Neither call writes, so neither goes through the outbox.
 
 The client never sends `whenIdle` (`calls.ts:423-437`): a steer whose run ended in flight starts a run, and the transcript shows that. It never opens the event log as a conversation, so `event_log` is never provoked.
+
+### 4.1 Server chat
+
+Tau Assistant uses the [server chat protocol](https://github.com/vicrdguez/tau/blob/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7/docs/protocol.md#server-chat) and [host permissions](https://github.com/vicrdguez/tau/blob/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7/docs/host.md#server-chat). Discover `serverChat` from the authenticated call list, not the protocol number. Resolve it on entry without waiting for an inbox frame. A missing call or `unknown_call` from lookup means the server needs an update, as on `8071964f`. Other lookup failures are errors, not an empty chat. A successful lookup does not by itself mean the watch is live.
+
+Use the returned `{project: "@tau", conversation}` with `open`, `history`, `input`, `continue`, `stop`, and `setModel` only. Do not guess the ID or treat `@tau` as a project. `input` carries text only, with no `attachments` or `image` fields. Use the compact window, paging, gap repair, exact body load and resume rules in §3; older hosts with server chat but no `entryView` (including `1ef1f65`) use the same ordinary fallback as project conversations. A deferred slot has a load/retry action in the transcript. A withheld tool result is unknown, not success or confirmed absence. Leaving releases the Stage watch, not the run. Exclude the chat from project polls, labels, probes and counts.
+
+The summary owns model availability: `unset` means no assignment, `ready` means the assigned model is in the registry, and `unavailable` means the saved assignment is missing from it. `ready` does not prove that the provider is reachable. The matching live `open` supplies the assignment, run, queue, and transcript. Refresh the summary after `setModel`, on watch recovery or a changed assignment, and after an Assistant `unknown_model` refusal. Resolve the address again if `open` refuses it with `unknown_conversation`. A model choice uses `models` and `setModel`, not a project default. The change takes effect on the next model request.
+
+Sending new text or continuing requires a ready summary that agrees with the live assignment. If the connection is down, text for a previously ready chat can enter the outbox as waiting. A known unset or unavailable model, an authorization refusal, or a cut chat watch while other streams are live does not permit new input. Stop and `setModel` need an authorized live watch for this chat, not a ready model. Stop still requires the pinned run.
+
+Waiting and uncertain text follows §2 with the exact request ID and body. A reconnect does not rewrite it to fit a new model. If the model is unavailable at admission, the server can refuse with `unknown_model`. Retrying an already admitted input returns its original submission. To restore refused text, save the device draft before removing the outbox row. Leave both intact if saving fails, and report a removal failure without treating the saved draft as lost. Restoration neither sends nor retries. Outbox routes a completed handoff to Tau Assistant even if the address has not been looked up in this session.
 
 ---
 
@@ -318,7 +332,7 @@ The client branches on `code`, shows `message` as the server wrote it where the 
 | `bad_options` | 409 | `setOptions` | each error under its field by `path`; drafts stay (`options.ts:96-98`) |
 | `options_invalid` | 409 | `create` | `<workflow> can't start: its options are not all set or don't fit`, then the Project view opens at the first field with an error, and the start page keeps the text. The server refuses while the workflow's `options` item has any `errors`, missing keys or values that don't fit (`calls.ts:287-298`, `options.ts:66-69`); `spec.md` §3.2 names both |
 | `not_a_workflow` | 409 | `create` | the server's sentence: `websearch is not a workflow.`, or `render-core has no workflow w3.` (`calls.ts:274-286`). The workflow picker never offers one, so this is a race |
-| `unknown_model` | 409 | `create`, `setModel` | `This server has no model <model>.` (`calls.ts:255-260`); the picker refetches `models` |
+| `unknown_model` | 409 | `create`, `setModel`; also server chat `input` and `continue` | For a project conversation, `This server has no model <model>.` (`calls.ts:255-260`); the picker refetches `models`. For Tau Assistant, keep the refusal visible and refresh the summary (§4.1). |
 | `busy` | 409 | `continue` | `A run is working; there is nothing to continue.` |
 | `idle` | 409 | `input` with `whenIdle` | never: this client never sends `whenIdle` |
 | `event_log` | 409 | writes to the log | never: this client never opens the log as a conversation |
@@ -366,7 +380,7 @@ Kept on this device per server URL, beside the outbox. It survives a restart, is
 | Last workflow per project | per project, `{workflow}` or `{model}` for the bare agent, `provider/model:level` when it thinks above `off` | set with the last project |
 | Start page draft | `{text, project, workflow}` or `{text, project, model}`, or none | kept until `create` succeeds (§2.4) |
 
-The client also keeps composer and note drafts, the outbox (§2), the label cache (§5.1), hidden faults and failed runs, the since-you-left base, and the jumplist (`spec.md` §3.3). The app opens on the start page (D11), so the last view shown is not kept.
+The client also keeps composer drafts (including Tau Assistant) and note drafts, the outbox (§2), the label cache (§5.1), hidden faults and failed runs, the since-you-left base, and the jumplist (`spec.md` §3.3). The app opens on the start page (D11), so the last view shown is not kept.
 
 ## 9. Conformance against the fixture
 

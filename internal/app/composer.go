@@ -143,7 +143,14 @@ func (d *ConversationDrafts) replace(ref client.ConvRef, value ConversationDraft
 func (v *conversationView) newComposer(d ConversationDraft) *ModalField {
 	opts := ModalFieldOptions{Context: keys.Composer, Variant: ui.Untrack(v.variant),
 		Text: d.Text, Selection: d.Selection, Label: "Composer", Placeholder: "Write a message…"}
-	if v.slot.opts.Attachments != nil {
+	if v.slot.assistant {
+		opts.Label, opts.Placeholder = "Message tau", "Message tau…"
+		t := Type("prose")
+		t.Size, t.Line, t.Weight = 19, 28, 300
+		opts.typeface = &t
+		opts.surface = "surface.bar"
+		opts.keepCaretOnBlur = true
+	} else if v.slot.opts.Attachments != nil {
 		opts.OnPaste = v.pasteAttachment
 	}
 	return NewModalField(opts)
@@ -182,7 +189,7 @@ func (v *conversationView) focusReader() {
 	v.composing.Set(false)
 	v.stage.preferFocus(v.stage.host)
 	mode := keys.Normal
-	if v.reader.VisualActive() {
+	if v.reader != nil && v.reader.VisualActive() {
 		mode = keys.Visual
 	}
 	v.a.SetScope(StageRegion, keys.Conversation, mode)
@@ -201,10 +208,18 @@ func (v *conversationView) inputModeReactive() client.InputMode {
 }
 
 func (v *conversationView) sendInput(mode client.InputMode) {
-	field := v.composer.Peek().syncSnapshot()
+	f := v.composer.Peek()
+	if v.slot.assistant && f.mount != nil && f.mount.composition != compositionNone {
+		return
+	}
+	field := f.syncSnapshot()
 	d := v.draft.Peek()
 	d.Text = field.Text
-	if strings.TrimSpace(d.Text) == "" && len(d.Attachments) == 0 {
+	attachments := d.Attachments
+	if v.slot.assistant {
+		attachments = nil
+	}
+	if strings.TrimSpace(d.Text) == "" && len(attachments) == 0 {
 		return
 	}
 	if v.slot.opts.Drafts.loadErr != nil {
@@ -215,10 +230,19 @@ func (v *conversationView) sendInput(mode client.InputMode) {
 		v.a.Say("Input pending · check Outbox")
 		return
 	}
-	snapshots, err := v.attachmentSlot().read(d.Attachments)
-	if err != nil {
-		v.a.Say(err.Error())
-		return
+	var snapshots []client.AttachmentSnapshot
+	if v.slot.assistant {
+		if why := v.assistantSendWhy(); why != "" {
+			v.a.Say(why)
+			return
+		}
+	} else {
+		var err error
+		snapshots, err = v.attachmentSlot().read(attachments)
+		if err != nil {
+			v.a.Say(err.Error())
+			return
+		}
 	}
 	id, err := v.slot.opts.Client.Send(client.InputWrite{Conv: v.ref, Text: d.Text, Mode: mode, Snapshots: snapshots})
 	if err != nil {
@@ -226,7 +250,16 @@ func (v *conversationView) sendInput(mode client.InputMode) {
 		return
 	}
 	v.sent = id
-	v.focusReader()
+	if v.slot.assistant {
+		// An explicit send returns to the live edge. Peer replies never do.
+		if v.reader != nil {
+			v.reader.ScrollToEnd()
+		}
+		f.clearText()
+		v.compose()
+	} else {
+		v.focusReader()
+	}
 	if len(snapshots) != 0 {
 		d.Submission = id
 		if err := v.slot.opts.Drafts.replace(v.ref, d); err != nil {
@@ -237,7 +270,9 @@ func (v *conversationView) sendInput(mode client.InputMode) {
 	}
 	// Send accepted the exact draft durably, not necessarily on the server.
 	// Clear only now; the old editor's cleanup must never write it back.
-	v.composer.Set(v.newComposer(ConversationDraft{}))
+	if !v.slot.assistant {
+		v.composer.Set(v.newComposer(ConversationDraft{}))
+	}
 	if err := v.slot.opts.Drafts.replace(v.ref, ConversationDraft{}); err != nil {
 		v.draft.Set(ConversationDraft{})
 		v.a.Say("Input in outbox · could not clear saved draft: " + err.Error())
@@ -254,30 +289,7 @@ func (v *conversationView) composerView() {
 			return a.Color("border.hairline")
 		}), style.Padding(10, 15), style.Gap(5)).Children(func() {
 		ui.Text(v.composerCaption).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")), style.SingleLine(true)).Unselectable()
-		ui.ScrollView().Style(style.MaxHeight(func() float32 { return max(50, a.ctx.Size().Get().Height*.27) }), style.MinWidth(0)).Children(func() {
-			ui.DynamicOn(v.composer.Get, func(f *ModalField) {
-				el := a.FieldView(StageRegion, f, true).FocusRing(false).Style(style.Width(style.Percent(100)), style.MinHeight(34)).
-					Disabled(func() bool { return v.draft.Get().Submission != "" }).DimDisabled(false)
-				ui.Watch(el.Focused, func(focused, prev bool) {
-					v.composing.Set(focused)
-					if prev && !focused {
-						if a.Focus() == StageRegion {
-							v.stage.preferHostAfterBlur(el)
-						}
-						a.SetScope(StageRegion, keys.Conversation, keys.Normal)
-					}
-				})
-				f.showCursorWhile(func() bool { return el.Focused() && a.CursorActive(StageRegion) })
-				ui.Watch(f.Snapshot, func(s, _ FieldSnapshot) { v.saveComposer(f, s) })
-				ui.OnCleanup(func() { v.saveComposer(f, ui.Untrack(f.Snapshot)) })
-			})
-		})
-		ui.Watch(func() string { return v.draft.Get().Text }, func(next, _ string) {
-			f := v.composer.Peek()
-			if ui.Untrack(f.Snapshot).Text != next {
-				v.composer.Set(v.newComposer(v.draft.Peek()))
-			}
-		})
+		v.mountComposerField(nil)
 		if v.slot.opts.Attachments != nil {
 			v.composerAttachments()
 		}
@@ -305,6 +317,49 @@ func (v *conversationView) composerView() {
 	})
 }
 
+// A nil placeholder selects the project styling and its reader-first focus.
+func (v *conversationView) mountComposerField(placeholder func() string) {
+	a := v.a
+	viewport := ui.ScrollView().Style(style.MaxHeight(func() float32 { return max(50, a.ctx.Size().Get().Height*.27) }), style.MinWidth(0))
+	initial := true
+	viewport.Children(func() {
+		ui.DynamicOn(v.composer.Get, func(f *ModalField) {
+			el := a.FieldView(StageRegion, f, true).FocusRing(false).Style(style.Width(style.Percent(100)), style.MinHeight(34)).
+				Disabled(func() bool { return v.draft.Get().Submission != "" }).DimDisabled(false)
+			ui.Watch(el.Focused, func(focused, prev bool) {
+				v.composing.Set(focused)
+				if prev && !focused {
+					if a.Focus() == StageRegion {
+						v.stage.preferHostAfterBlur(el)
+					}
+					a.SetScope(StageRegion, keys.Conversation, keys.Normal)
+				}
+			})
+			f.showCursorWhile(func() bool { return el.Focused() && a.CursorActive(StageRegion) })
+			ui.Watch(f.Snapshot, func(s, _ FieldSnapshot) { v.saveComposer(f, s) })
+			ui.OnCleanup(func() { v.saveComposer(f, ui.Untrack(f.Snapshot)) })
+			if placeholder != nil {
+				el.Style(style.Shrink(0))
+				f.trackCaret(viewport)
+				ui.Watch(placeholder, func(text, _ string) {
+					f.state.Placeholder = text
+					f.state.Refresh()
+				})
+				if initial && ui.Untrack(a.active) == v.stage {
+					el.AutoFocus(ui.FocusOptions{PreventScroll: true})
+				}
+			}
+			initial = false
+		})
+	})
+	ui.Watch(func() string { return v.draft.Get().Text }, func(next, _ string) {
+		f := v.composer.Peek()
+		if ui.Untrack(f.Snapshot).Text != next {
+			v.composer.Set(v.newComposer(v.draft.Peek()))
+		}
+	})
+}
+
 func (v *conversationView) composerCaption() string {
 	f := v.facts.Get()
 	switch f.run.State {
@@ -320,7 +375,9 @@ func (v *conversationView) composerCaption() string {
 	}
 }
 
-func (v *conversationView) inputRows() {
+func (v *conversationView) inputRows() { v.mountInputRows(func() float32 { return readerGutter }) }
+
+func (v *conversationView) mountInputRows(gutter func() float32) {
 	queue := v.a.Model.SelectFunc(func(m *client.Model) []client.QueueItem { return conversationIn(m.Open, v.ref).Queue }, slices.Equal)
 	pending := v.a.Model.SelectFunc(func(m *client.Model) []client.Pending {
 		hasSnapshot := conversationIn(m.Open, v.ref).ReceivedAt.Present
@@ -332,10 +389,14 @@ func (v *conversationView) inputRows() {
 		}
 		return rows
 	}, slices.Equal)
-	ui.Column().Style(style.MarginLeft(readerGutter), style.PaddingX(16), style.Shrink(1), style.MinHeight(0)).Children(func() {
+	insets := style.Of(style.MarginLeft(gutter), style.PaddingX(16))
+	if v.slot.assistant {
+		insets = style.MarginX(gutter)
+	}
+	ui.Column().Style(insets, style.Shrink(1), style.MinHeight(0)).Children(func() {
 		ui.ScrollView().Style(style.MaxHeight(func() float32 { return v.a.ctx.Size().Get().Height * .22 })).Children(func() {
 			ui.For(queue, func(q client.QueueItem) client.SubmissionID { return q.ID }, func(q client.QueueItem) {
-				v.inputRow(inputModeWord(client.InputMode(q.Mode))+" · queued", q.Text, false)
+				v.inputRow(v.inputModeWord(client.InputMode(q.Mode))+" · queued", q.Text, false)
 			})
 			ui.Show(func() bool { return len(queue.Get()) > 0 }, func() {
 				v.a.text("queued inputs can't be taken back", "ui.small", "fg.muted").Style(style.PaddingBottom(8)).Unselectable()
@@ -345,7 +406,10 @@ func (v *conversationView) inputRows() {
 					v.pendingInput(p, d)
 				}
 			})
-			ui.Show(func() bool { p := v.write.Get(); return p.Kind == "input" && p.RetryMode == client.RetryManual }, func() {
+			ui.Show(func() bool {
+				p := v.write.Get()
+				return !v.slot.assistant && p.Kind == "input" && p.RetryMode == client.RetryManual
+			}, func() {
 				v.a.Chip("recover.retry", ChipOptions{Label: "retry input"})
 			})
 		})
@@ -380,8 +444,20 @@ func (v *conversationView) inputRow(title, text string, animate bool) {
 	})
 }
 
+func (v *conversationView) inputModeWord(mode client.InputMode) string {
+	if v.slot.assistant {
+		switch mode {
+		case client.Steer:
+			return "add now"
+		case client.FollowUp:
+			return "send after reply"
+		}
+	}
+	return inputModeWord(mode)
+}
+
 func (v *conversationView) pendingInput(p client.Pending, d client.InputWrite) {
-	word := inputModeWord(d.Mode)
+	word := v.inputModeWord(d.Mode)
 	switch p.State {
 	case client.WriteUnknown:
 		next := "not sent automatically"
@@ -389,8 +465,15 @@ func (v *conversationView) pendingInput(p client.Pending, d client.InputWrite) {
 			next = "resends when connected"
 		}
 		v.inputRow("? "+word+" · no reply · "+next, d.Text, false)
+		if v.slot.assistant && p.RetryMode == client.RetryManual {
+			ui.Button("Retry input").Disabled(!p.CanRetry).OnClick(func() { v.retryWrite(p.ID) })
+		}
 	case client.WriteRefused:
-		v.inputRow(word+" · refused · "+content.Plain(p.Refusal.Code), d.Text, false)
+		reason := content.Plain(p.Refusal.Code)
+		if v.slot.assistant {
+			reason = assistantRefusal(p.Refusal)
+		}
+		v.inputRow(word+" · refused · "+reason, d.Text, false)
 		if p.CanOpenDraft {
 			ui.Button("restore draft").OnClick(func() {
 				v.composer.Peek().observeNative()

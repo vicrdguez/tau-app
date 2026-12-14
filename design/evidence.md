@@ -10,11 +10,11 @@ An HTML prototype built from `spec.md`, `fixture.json`, `keymap.toml` and `token
 
 **How the checks read a render.** The checks take nothing a view says about itself. The mode comes from the badge the bottom bar shows; the region with the keys from the open float, the focused container, or whichever of the sidebar and the stage shows the visible coral cursor; the key context from what that region draws; and a binding counts only where its command applies. A mark counts only if its pixels are visible (hit-tested, so a bar clipped by its column or covered by a float does not count).
 
-**Measured on the final pass, after the calm challenge (§6), every family passing on all 49 renders:**
+**Measured on the final HTML prototype pass, after the calm challenge (§6), every family passing on all 49 renders.** The CHIPS counts below record the prototype’s two-chip sidebar before Tau Assistant; they do not measure the [current desktop sidebar](reference/grammar.md#9-printed-keys).
 
 | Check | Fails when | Result |
 |---|---|---|
-| CHIPS | a region prints more chips than it may (stage 3; sidebar exactly `␣cn` and `␣.`; bottom bar 1; echo none), or a chip or hint sits where `reference/grammar.md` §9 does not allow it | 0 failures over 137 chips (stage 26, sidebar 86 on 43 renders, bottom bar 1, floats 24) and 33 hints |
+| CHIPS | a region prints more chips than it may (stage 3; sidebar exactly `␣cn` and `␣.`; bottom bar 1; echo none), or a chip or hint sits where the printed-key rules for that pass did not allow it | 0 failures over 137 chips (stage 26, sidebar 86 on 43 renders, bottom bar 1, floats 24) and 33 hints |
 | RESOLVE | a lit chip or hint is not bound for its command in the context and mode that have the keys | 0 failures; 170 chips and hints, 118 judged (lit), 52 muted and not judged |
 | CORAL | a solid coral mass outside the allowed kinds (count tags, the Needs you head, Answer, the verb tag and badge), coral text outside a page title, or thin coral outside a keyboard cue | 0 failures over 65 masses |
 | CURSOR | not exactly one visible coral cursor in the region with the keys, or one anywhere else; zero is allowed only under a float with no selection, while starting, and before anything is received (`spec.md` §4.6) | 0 failures: stage 29, container 10, float 8, sidebar 2; zero on 5 renders, each an allowed case |

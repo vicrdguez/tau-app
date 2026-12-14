@@ -131,6 +131,17 @@ func (c *Client) finishWrite(m *Model, at Stamp, call writeCall, reply writeRepl
 	if reply.refused.Refusal.Code == "unauthorized" {
 		m.unauthorized(reply.refused.Refusal, at)
 	}
+	if call.Conv.IsServerChat() {
+		code := reply.refused.Refusal.Code
+		if call.Conv == m.ServerChat.Ref && (code == "unknown_conversation" || code == "unknown_model" && call.Kind != "setModel") {
+			// No exact status was returned, but the last ready status can no
+			// longer authorize fresh text even if we lose the link now.
+			m.ServerChat.ModelStatus = ""
+		}
+		if call.Kind == "setModel" || serverChatLookupRefusal(code) {
+			m.refreshServerChat(at, fx)
+		}
+	}
 	if call.Kind == "answer" {
 		m.invalidateRead(readKey{kind: decisionCall, decision: call.Decision}, fx)
 	}

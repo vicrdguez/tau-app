@@ -41,8 +41,11 @@ type ModalFieldOptions struct {
 
 	// pinDrawn brackets a native event with the Start line sampled at its
 	// first key. Synchronous commands and attachment paste share that line.
-	pinDrawn  func(first bool) (release func())
-	maskColor func() style.Color
+	pinDrawn        func(first bool) (release func())
+	maskColor       func() style.Color
+	typeface        *TypeStyle
+	surface         string
+	keepCaretOnBlur bool
 }
 
 // ModalField owns one native buffer, selection and grammar. Keep it for the
@@ -82,7 +85,9 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 		opts.Text = singleLine(opts.Text)
 	}
 	font := Type("prose")
-	if opts.Context == keys.Connect {
+	if opts.typeface != nil {
+		font = *opts.typeface
+	} else if opts.Context == keys.Connect {
 		font = Type("float.input")
 	}
 	f := &ModalField{opts: opts, lines: lines, grammar: edit.New(lines)}
@@ -93,7 +98,7 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 		NoAutoClose: true, NoIndentGuides: true, NoFolding: true, NoActiveLine: true,
 		NoInputMethod: true, CursorShape: editor.CursorBlock,
 		Bindings: []editor.Binding{{Key: ui.KeyTab}, {Key: ui.KeyTab, Mods: ui.Shift}}, // unused Tab goes to the window
-		Theme:    fieldTheme(opts.Variant, opts.Context),
+		Theme:    fieldTheme(opts.Variant, opts.Context, opts.surface),
 		OnInput:  f.nativeInput,
 	}
 	switch opts.Context {
@@ -114,13 +119,16 @@ func NewModalField(opts ModalFieldOptions) *ModalField {
 	return f
 }
 
-func fieldTheme(v Variant, context keys.Context) *editor.Theme {
+func fieldTheme(v Variant, context keys.Context, surface string) *editor.Theme {
 	background := "surface.read"
 	switch context {
 	case keys.Start, keys.Composer:
 		background = "surface.raised"
 	case keys.Connect:
 		background = "surface.sunken"
+	}
+	if surface != "" {
+		background = surface
 	}
 	return &editor.Theme{
 		Background: v.Color(background), Text: v.Color("fg.default"),
@@ -138,7 +146,7 @@ func (f *ModalField) view(binding *fieldBinding) ui.Element {
 }
 
 func (f *ModalField) setVariant(v Variant) {
-	f.state.Theme = fieldTheme(v, f.opts.Context)
+	f.state.Theme = fieldTheme(v, f.opts.Context, f.opts.surface)
 	f.state.Refresh()
 }
 

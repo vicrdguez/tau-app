@@ -32,6 +32,7 @@ const (
 	RouteDecision
 	RouteProject
 	RouteChart
+	RouteAssistant
 )
 
 type SidebarTarget uint8
@@ -53,7 +54,7 @@ const (
 func (r Route) Item() (Route, bool) {
 	switch r.Kind {
 	case RouteConversation:
-		return Route{Kind: r.Kind, Conversation: r.Conversation}, r.Conversation.Project != "" && r.Conversation.ID != 0
+		return Route{Kind: r.Kind, Conversation: r.Conversation}, r.Conversation.Project != "" && r.Conversation.ID != 0 && !r.Conversation.IsServerChat()
 	case RouteDecision:
 		return Route{Kind: r.Kind, Decision: r.Decision}, r.Decision.Project != "" && r.Decision.ID != ""
 	case RouteProject:

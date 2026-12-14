@@ -23,6 +23,7 @@ type Model struct {
 	Authorization    Refusal // unauthorized is not proof of revocation
 	HandshakeAt      Stamp
 	Capabilities     Capabilities
+	ServerChat       ServerChat
 	TelemetryAt      Stamp
 	TelemetryRefusal Refusal
 
@@ -57,6 +58,7 @@ type Model struct {
 type Capabilities struct {
 	PutAttachment bool
 	GetAttachment bool
+	ServerChat    bool
 }
 
 type Link struct {

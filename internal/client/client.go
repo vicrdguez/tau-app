@@ -3,7 +3,8 @@ package client
 import "maps"
 
 // Show opens the stage or peek stream. A zero ref releases that slot, but
-// retains its last received state for the next open.
+// retains its last received state for the next open. Use ShowServerChat for
+// the server-scoped assistant, not a Show with its routing address.
 func (c *Client) Show(slot Slot, ref ConvRef) {
 	if slot == Stage || slot == Peek {
 		c.dispatch(command{kind: show, slot: slot, conv: ref})
@@ -40,7 +41,7 @@ func (c *Client) WatchMetrics(queries []Query) {
 	set := make(map[Query]bool, len(queries))
 	order := make([]Query, 0, len(queries))
 	for _, q := range queries {
-		if q.Project != "" && q.Metric != "" && metricCadence(q.Range) != 0 && !set[q] {
+		if q.Project != "" && q.Project != serverChatProject && q.Metric != "" && metricCadence(q.Range) != 0 && !set[q] {
 			set[q] = true
 			order = append(order, q)
 		}

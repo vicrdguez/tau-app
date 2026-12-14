@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/egoist/mygo/ui"
+
 	"tau/internal/client"
 	"tau/internal/content"
 )
@@ -16,11 +18,14 @@ func (v *conversationView) modelWhy() string {
 	if !f.authorized {
 		return "not authorized to write"
 	}
+	if v.slot.assistant && !f.writeReady {
+		return "shared chat is read-only"
+	}
 	return ""
 }
 
 func (v *conversationView) modelWrite(w client.SetModel) {
-	if v.slot.current != v || v.a.page.Peek() != v.stage {
+	if v.slot.view(v.a, v.stage.route) != v {
 		return
 	}
 	if why := v.modelWhy(); why != "" {
@@ -32,21 +37,46 @@ func (v *conversationView) modelWrite(w client.SetModel) {
 
 func (v *conversationView) pickModel(keep Target) {
 	a := v.a
-	model := v.facts.Peek().agent.Model
 	m := a.Model.Peek()
+	current := func() client.ModelID { return v.facts.Get().agent.Model }
+	unavailable := func() client.ModelID { return "" }
+	title, subtitle, meta := "Model", fmt.Sprintf("for #%d", v.ref.ID), ""
+	if v.slot.assistant {
+		title, subtitle, meta = "Choose a shared model", "Tau Assistant", "Changes the model for every paired device."
+		model := a.Model.Select(func(m *client.Model) assistantModel { return sharedModel(m, v.ref) })
+		current = func() client.ModelID { return model.Get().id }
+		unavailable = func() client.ModelID {
+			if m := model.Get(); m.unavailable {
+				return m.id
+			}
+			return ""
+		}
+	} else {
+		meta = conversationWorkflowWarning(&m, v.ref)
+	}
 	models := a.Model.SelectFunc(func(m *client.Model) []client.ModelInfo { return m.Models }, slices.Equal)
 	opts := PickerOptions{
-		Title: "Model", Subtitle: fmt.Sprintf("for #%d", v.ref.ID), Noun: "model", Keep: keep, Initial: string(model),
-		Meta: conversationWorkflowWarning(&m, v.ref), Refresh: v.slot.opts.Client.RefreshCatalogue,
+		Title: title, Subtitle: subtitle, Noun: "model", Keep: keep, Initial: string(ui.Untrack(current)),
+		Meta: meta, Refresh: v.slot.opts.Client.RefreshCatalogue,
 		Rows: func(q string) []PickerRow {
 			var rows []PickerRow
-			for _, item := range models.Get() {
+			listed, missing := models.Get(), unavailable()
+			if missing != "" && !slices.ContainsFunc(listed, func(item client.ModelInfo) bool { return item.ID == missing }) {
+				listed = append(slices.Clone(listed), client.ModelInfo{ID: missing})
+			}
+			for _, item := range listed {
 				r := PickerRow{ID: string(item.ID), Label: content.Plain(item.Name), Detail: content.Plain(string(item.ID))}
 				if r.Label == "" {
 					r.Label, r.Detail = r.Detail, ""
 				}
-				if item.ID == v.facts.Get().agent.Model {
+				if item.ID == current() {
 					r.Meta = "current"
+				}
+				if v.slot.assistant {
+					r.Why = v.modelWhy()
+					if item.ID == missing {
+						r.Why = "current model is unavailable"
+					}
 				}
 				if r.Matches(q) {
 					rows = append(rows, r)
@@ -56,6 +86,10 @@ func (v *conversationView) pickModel(keep Target) {
 		},
 		Choose: func(r PickerRow) {
 			id := client.ModelID(r.ID)
+			if v.slot.assistant && id == ui.Untrack(unavailable) {
+				a.Say("the shared model is unavailable")
+				return
+			}
 			if !slices.ContainsFunc(a.Model.Peek().Models, func(m client.ModelInfo) bool { return m.ID == id }) {
 				a.Say("that model is no longer listed")
 				return

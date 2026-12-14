@@ -21,20 +21,28 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 	}
 	return map[keys.CommandID]Handler{
 		"recover.retry": wrap(func(v *conversationView, r Run) {
-			if err := v.slot.opts.Client.Retry(r.Target.Write); err != nil {
-				v.a.Say(err.Error())
-			}
+			v.retryWrite(r.Target.Write)
 		}),
 		"composer.focus":    wrap(func(v *conversationView, _ Run) { v.compose() }),
 		"composer.send":     wrap(func(v *conversationView, _ Run) { v.sendInput(v.drawnMode) }),
 		"composer.followup": wrap(func(v *conversationView, _ Run) { v.sendInput(client.FollowUp) }),
-		"float.close":       wrap(func(v *conversationView, _ Run) { v.leaveVisual(); v.focusReader() }),
-		"conv.stop": wrap(func(v *conversationView, r Run) {
-			if v.sendWrite(client.Stop{Conv: v.ref, Task: r.Target.Task}) {
-				v.stopped.Set(r.Target.Task)
+		"float.close": wrap(func(v *conversationView, _ Run) {
+			if v.historyActive() {
+				v.closeAssistantHistory(0)
+			} else {
+				v.leaveVisual()
+				v.focusReader()
 			}
 		}),
-		"conv.continue":  wrap(func(v *conversationView, _ Run) { v.sendWrite(client.Continue{Conv: v.ref}) }),
+		"assistant.history":      wrap(func(v *conversationView, _ Run) { v.openAssistantHistory() }),
+		"assistant.history_move": wrap(func(v *conversationView, r Run) { v.moveAssistantHistory(r) }),
+		"assistant.history_jump": wrap(func(v *conversationView, _ Run) {
+			if v.history != nil {
+				v.closeAssistantHistory(v.history.chosen.Peek())
+			}
+		}),
+		"conv.stop":      wrap(func(v *conversationView, r Run) { v.runControl("conv.stop", r.Target) }),
+		"conv.continue":  wrap(func(v *conversationView, r Run) { v.runControl("conv.continue", r.Target) }),
 		"conv.model":     wrap(func(v *conversationView, r Run) { v.pickModel(r.Target) }),
 		"conv.thinking":  wrap(func(v *conversationView, r Run) { v.pickThinking(r.Target) }),
 		"toggle.details": wrap(func(v *conversationView, _ Run) { v.toggleDetails() }),
@@ -109,11 +117,57 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 
 func (s *conversationSlot) why(a *App, r Run) string {
 	v := s.view(a, r.Route)
+	if r.Command == "assistant.history" {
+		switch {
+		case !s.assistant:
+			// Q is a no-op in project readers. The command catalogue still
+			// explains why the action is unavailable here.
+			if len(r.Keys) == 0 {
+				return "only in Tau Assistant"
+			}
+			return ""
+		case v == nil || v.reader == nil:
+			return "no messages to read yet"
+		case v.stage.scope.Get() != (keyScope{keys.Conversation, keys.Normal}) || v.composing.Get():
+			return "only in the Normal reader"
+		}
+	}
 	if v == nil {
 		if r.Command == "conv.stop" || r.Command == "conv.continue" || r.Command == "conv.model" || r.Command == "conv.thinking" {
 			return "conversation is not open"
 		}
 		return ""
+	}
+	if v.historyActive() {
+		switch r.Command {
+		case "peek", "yank", "yank.clipboard", "goto.linked", "decision.next", "hint.pane":
+			return "close History to read the conversation"
+		case "assistant.history_jump":
+			if v.history == nil || v.history.chosen.Get() == 0 {
+				return "no message selected"
+			}
+		}
+	}
+	if s.assistant {
+		switch r.Command {
+		case "conv.thinking", "toggle.details", "decision.next", "goto.linked":
+			return "not available in Tau Assistant"
+		case "composer.send", "composer.followup":
+			if v.slot.opts.Drafts.loadErr != nil {
+				return "could not read composer drafts"
+			}
+			return v.assistantSendWhy()
+		}
+		if v.reader == nil {
+			switch r.Command {
+			case "toggle.follow", "list.open", "fold.toggle", "message.next", "toolcall.next", "link.external", "yank":
+				return "no messages to read yet"
+			case "peek", "yank.clipboard":
+				if !v.composing.Get() {
+					return "no messages to read yet"
+				}
+			}
+		}
 	}
 	switch r.Command {
 	case "conv.stop", "conv.continue":
@@ -122,7 +176,9 @@ func (s *conversationSlot) why(a *App, r Run) string {
 		}
 		return v.whyRun(r.Command, r.Target.Task)
 	case "conv.model", "conv.thinking":
-		return v.modelWhy()
+		if !s.assistant {
+			return v.modelWhy()
+		}
 	case "goto.linked":
 		if r.Target.Stop.selectable() && !v.reader.HasStop(r.Target.Stop) {
 			return "that transcript stop is no longer shown"
@@ -165,6 +221,9 @@ func (v *conversationView) whyRun(cmd keys.CommandID, task client.TaskID) string
 	if !f.authorized {
 		return "not authorized to write"
 	}
+	if v.slot.assistant && !f.writeReady {
+		return "shared chat is read-only"
+	}
 	if task == 0 || task != f.run.Task {
 		return "the run has changed"
 	}
@@ -175,10 +234,43 @@ func (v *conversationView) whyRun(cmd keys.CommandID, task client.TaskID) string
 		if v.stopped.Get() == task {
 			return "stop already sent for this run"
 		}
-	} else if f.run.State != client.Failed && f.run.State != client.Stopped {
-		return "no failed or stopped run"
+	} else {
+		if f.run.State != client.Failed && f.run.State != client.Stopped {
+			return "no failed or stopped run"
+		}
+		if v.slot.assistant && !f.inputReady {
+			return "Continue needs a ready shared model"
+		}
 	}
 	return ""
+}
+
+func (v *conversationView) runControl(cmd keys.CommandID, t Target) {
+	if v.slot.view(v.a, v.stage.route) != v || t.Conv != v.ref {
+		return
+	}
+	if why := v.whyRun(cmd, t.Task); why != "" {
+		v.a.Say(why)
+		return
+	}
+	if cmd == "conv.stop" {
+		if v.sendWrite(client.Stop{Conv: v.ref, Task: t.Task}) {
+			v.stopped.Set(t.Task)
+		}
+	} else {
+		v.sendWrite(client.Continue{Conv: v.ref})
+	}
+}
+
+func (v *conversationView) retryWrite(id client.WriteID) {
+	if v.slot.assistant && (v.slot.view(v.a, v.stage.route) != v || !slices.ContainsFunc(v.a.Model.Peek().Outbox, func(p client.Pending) bool {
+		return p.Conv == v.ref && p.ID == id && p.CanRetry
+	})) {
+		return
+	}
+	if err := v.slot.opts.Client.Retry(id); err != nil {
+		v.a.Say(err.Error())
+	}
 }
 
 func sequence(r Run) string { return strings.Join(keysToStrings(r.Keys), "") }
@@ -194,7 +286,7 @@ func pinnedCount(r Run) int {
 func (v *conversationView) pin(t Target) ReaderPin { return ReaderPin{Ref: t.Conv, Stop: t.Stop} }
 
 func (v *conversationView) openDetail(t Target) bool {
-	if t.Stop.selectable() {
+	if v.slot.assistant || t.Stop.selectable() {
 		return false
 	}
 	if t.Conv != v.ref {
@@ -251,7 +343,7 @@ func (v *conversationView) nextDecision(r Run) {
 }
 
 func (v *conversationView) leaveVisual() {
-	if v.reader.EndVisual() {
+	if v.reader != nil && v.reader.EndVisual() {
 		v.a.SetScope(StageRegion, keys.Conversation, keys.Normal)
 	}
 }
@@ -293,10 +385,18 @@ func (v *conversationView) yankBlocks(r Run) {
 }
 
 func (v *conversationView) builtin(r Run) bool {
+	key := sequence(r)
+	if v.historyActive() {
+		if key == "<Up>" || key == "<Down>" {
+			v.moveAssistantHistory(r)
+			return true
+		}
+		return false
+	}
 	if v.reader == nil {
 		return false
 	}
-	key, count := sequence(r), int(max(1, r.Count))
+	count := int(max(1, r.Count))
 	switch key {
 	case "<Esc>":
 		v.leaveVisual()

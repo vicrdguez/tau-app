@@ -23,7 +23,7 @@ func (w *WorkspaceState) itemRoutes() []Route {
 
 func workspaceItem(t Target) Route {
 	switch {
-	case t.Sidebar != 0:
+	case t.Sidebar != 0 || t.Conv.IsServerChat():
 		return Route{}
 	case t.Conv.ID != 0 && t.Conv.Project != "":
 		return Route{Kind: RouteConversation, Conversation: t.Conv}

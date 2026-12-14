@@ -22,6 +22,8 @@ const (
 	MarkdownPeek
 	MarkdownInput
 	MarkdownThinking
+	MarkdownAssistant
+	MarkdownAssistantInput
 )
 
 // Done selects a native Stream instead of a View for a non-basis surface.
@@ -71,7 +73,7 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 		}
 	}
 	options := func(raw func() string, share, clipped bool) *markdown.Options {
-		muted := opts.Kind == MarkdownThinking || opts.Kind == MarkdownTranscript && opts.Done != nil
+		muted := opts.Kind == MarkdownThinking || (opts.Kind == MarkdownTranscript || opts.Kind == MarkdownAssistant) && opts.Done != nil
 		theme := tauMarkdownTheme(opts.Kind, muted)
 		// The pin has one line-height ratio per view. Committed heading
 		// rows and basis headings already have their own view.
@@ -107,10 +109,16 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 			if display == nil {
 				display = ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) }).Get
 			}
+			look := style.MinWidth(0)
+			if opts.Kind == MarkdownAssistant || opts.Kind == MarkdownAssistantInput {
+				// Use the bundled lighter Aile face for large chat prose;
+				// native font smoothing adds weight at this size.
+				look = style.Of(look, style.FontWeight(style.Light))
+			}
 			if opts.Done != nil {
-				markdown.Stream(display, opts.Done, opt).Style(style.MinWidth(0))
+				markdown.Stream(display, opts.Done, opt).Style(look)
 			} else {
-				markdown.View(display, opt).Style(style.MinWidth(0))
+				markdown.View(display, opt).Style(look)
 			}
 		}
 		omitted := ui.NewMemo(func() int { _, n := content.Clip(source()); return n })
@@ -126,17 +134,28 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 func (s *MarkdownSurface) Source() string { return s.read() }
 
 func markdownBody(kind MarkdownKind) TypeStyle {
-	if kind == MarkdownPeek {
+	body := Type("prose")
+	switch kind {
+	case MarkdownPeek:
 		return Type("peek.body")
+	case MarkdownAssistant:
+		body.Size, body.Line, body.Weight = 19, 29, style.Light
+	case MarkdownAssistantInput:
+		body.Size, body.Line, body.Weight = 17, 24, style.Light
 	}
-	return Type("prose")
+	return body
 }
 
 func markdownHeading(kind MarkdownKind, level int) TypeStyle {
 	if kind == MarkdownPeek {
 		return Type("peek.h" + string(rune('0'+min(level, 3))))
 	}
-	return Type("prose.h" + string(rune('0'+level)))
+	h := Type("prose.h" + string(rune('0'+level)))
+	if kind == MarkdownAssistant || kind == MarkdownAssistantInput {
+		h.Size += 4
+		h.Line += 5
+	}
+	return h
 }
 
 func markdownHeadingRole(level int, kind MarkdownKind) string {
@@ -212,14 +231,19 @@ func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 	p := style.Palette
 	alt := p.Danger
 	body, mono := markdownBody(kind), Type("mono")
+	inlineSize, strong := Type("prose.code").Size, style.Bold
+	if kind == MarkdownAssistant || kind == MarkdownAssistantInput {
+		inlineSize += body.Size - Type("prose").Size
+		strong = style.Semibold
+	}
 	rule := p.BorderStrong
 	th := &markdown.Theme{
 		Font: body.Family, FontSize: body.Size, LineHeight: body.Line / body.Size,
 		CodeFont: mono.Family, CodeSize: mono.Size / body.Size, CodeLineHeight: mono.Line / mono.Size,
 		Text: p.Text, Muted: p.TextMuted, Link: p.Background,
-		Strong: p.AccentText, StrongWeight: style.Bold,
+		Strong: p.AccentText, StrongWeight: strong,
 		Code: p.Warning, CodeBackground: p.SurfaceHover,
-		InlineCodeSize: Type("prose.code").Size / body.Size,
+		InlineCodeSize: inlineSize / body.Size,
 		BlockSpacing:   markdownBlockGap / body.Size, ItemSpacing: markdownTightGapEM, ListIndent: 24 / body.Size,
 		QuoteText: alt, QuoteBar: rule, Rule: rule,
 		Alerts:              [5]style.Color{rule, rule, rule, rule, rule},

@@ -6,7 +6,7 @@ Values live in [tokens.json](../tokens.json), including gaps and Markdown metric
 
 Ember keeps its warm graphite, ivory text, and coral accents. Colour names in this guide describe Ember; the other palettes use the corresponding tokens. Spacing and type distinguish regions in every palette.
 
-**Refused:** cards, boxes around rows or groups, everything-in-a-rounded-box, radii above 6 px, round buttons and big buttons, sheets, vibrancy, translucency, blur, gradient blobs, emoji in chrome, spinners, colour on body text, a different hue per project.
+**Refused:** cards, boxes around rows or groups, everything-in-a-rounded-box, radii above 6 px, round buttons and big buttons, sheets, vibrancy, translucency, blur, gradient blobs, emoji in chrome, spinners, colour on body text, a different hue per project. The [Tau Assistant exceptions](#13-tau-assistant) apply only to that chat.
 
 ## 1. Layout
 
@@ -31,7 +31,7 @@ Ember keeps its warm graphite, ivory text, and coral accents. Colour names in th
 - **opened tool input and output**, on `surface.sunken` (recessed);
 - **floats**, which add a 1 px `state.attn` top rule and the upward shadow (§5).
 
-**Where boxes sit.** In the conversation, message and tool containers, the composer, and reader bands span the text column and its 16 px margins. Native Markdown fences stay inside the text column and have their own padding (§3).
+**Where boxes sit.** In project conversations, message and tool containers, the composer, and reader bands span the text column and its 16 px margins. Native Markdown fences stay inside the text column and have their own padding (§3).
 
 A **text field** (Connect's fields, the bind float's name and working directory) is the same style made small: `surface.sunken`, a 1 px `border.hairline` edge, `radius.pill`, 26 px tall, 10 px in (`tau.layout.text_field`). Its edge turns coral while it has the caret in Insert.
 
@@ -249,7 +249,7 @@ Motion shows what your own key or press just did. Each motion uses a critically 
 
 Everything else lands within one frame. This includes cursor moves and their scrolls, page changes, mode changes, the theme, reading width, the echo, hint labels, typing, everything inside a float, and anything the server changes. Streaming text, new entries, state words and unsent rows becoming messages never start motion. A motion already running may finish.
 
-Inside a conversation, only folds, the unsent stack, a float's edge and the layout they displace animate. A press that focuses the composer lands at once. A page change lands the whole change, even if panel state changes with it, and a float that closes with it is gone on that frame.
+Inside a project conversation, only folds, the unsent stack, a float's edge and the layout they displace animate. A press that focuses the composer lands at once. A page change lands the whole change, even if panel state changes with it, and a float that closes with it is gone on that frame.
 
 Motion off, or the system's Reduce Motion, sets every duration to 0. There are no animation islands or animated key commits with motion off.
 
@@ -304,3 +304,12 @@ A Metrics chart (`../spec.md` §5.10) plots time buckets along x and scales valu
 - **Motion.** None. A refresh, a new cut, a range and every cursor move land within one frame (§7). No bar grows in.
 
 **Strips replace series colours.** A split chart draws one strip per value on one shared scale, not one plot with a colour per series. §4.2 gives every hue one meaning: olive means ok, rose means failed, sage means a project. A palette of six series colours would either break those meanings or need six new neutral tones that look alike. Strips need no new colour, and they read like the app's lists. They also need no "top 4 and others" rule that could hide a group.
+
+## 13. Tau Assistant
+
+The [desktop Tau Assistant](../spec.md#511-tau-assistant) uses the approved dot layout (A) in every palette. The exceptions below do not apply to project conversations, the start page, or other views.
+
+- **Layout and type.** Use a centred column with a readable text measure of about 696 px at full width. Leave a gutter for the speaker mark. Narrow the column with the window and keep the composer reachable as the transcript scrolls. The welcome question is light, neutral type, about 40 px. Chat prose is about 18–19 px. Header controls, activity and History dates stay at chrome scale.
+- **Containers.** Right-align `pi.user` messages in soft, neutral bubbles. Leave replies unboxed and left-aligned. Bubbles and the composer have softer corners than the project containers, and the send button is round with an arrow and an accessible name. Keep a visible focus edge and caret. Activity remains a line with inline details, not a card.
+- **Dot.** Use a stippled sphere on welcome and smaller marks at the left of replies and beside the sidebar entry. The reply mark moves gently only while work is active. It is still with motion off or Reduce Motion. The dot is not the only sign of work. Keep the state legible in words, and keep the speaker identifiable without the artwork.
+- **Evidence.** Keep the ordinary chrome and content rules (§8). The renderer draws speaker marks, activity words, and success, failure and unknown marks from entries and tool state. Message text and tool output cannot draw their own status marks.

@@ -80,7 +80,7 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 				t.Fatalf("physical gs did not show native hints; echo: %q", a.echo.Peek())
 			}
 			var label string
-			for _, caption := range []string{"New", "Find", "Home", "Server"} {
+			for _, caption := range []string{"Tau Assistant", "New", "Find", "Home", "Server"} {
 				key := sidebarCaptionHint(t, tt, a, caption, unlabeled)
 				if caption == "Find" {
 					label = key
@@ -130,8 +130,12 @@ func TestWorkspaceHintsSidebarMovesWithoutOpening(t *testing.T) {
 			}
 			workspacePress(tt, ui.KeyEscape)
 			tt.Key(ui.Ctrl, ui.KeyH)
+			caption := fmt.Sprintf("Export the event log #%d", route.Conversation.ID)
+			// The Open list may clip this row below the fixed actions. Reveal
+			// it before asking for the hint, just as a reader scrolling would.
+			tt.Scroll(convBounds(t, tt, "Sidebar").Center(), 0, 100)
 			gs(tt)
-			sidebarCaptionHint(t, tt, a, fmt.Sprintf("Export the event log #%d", route.Conversation.ID), nil)
+			sidebarCaptionHint(t, tt, a, caption, nil)
 		})
 	}
 }

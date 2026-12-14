@@ -294,7 +294,7 @@ func (r *ConversationReader) FirstLink(stop ReaderStop) string {
 
 // Related exposes references at a stop; only the shell can navigate them.
 func (r *ConversationReader) Related(stop ReaderStop) (client.DecisionRef, client.ConvRef) {
-	if row, ok := r.rowAt(stop); ok {
+	if row, ok := r.rowAt(stop); ok && !r.ref.IsServerChat() {
 		return row.Entry.Decision, row.Entry.Related
 	}
 	return client.DecisionRef{}, client.ConvRef{}

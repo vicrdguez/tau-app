@@ -64,7 +64,7 @@ func liveWrites(t *testing.T, durable bool, calls ...string) *writeLoop {
 		if err != nil {
 			return
 		}
-		if name == "projects" && slices.Contains(calls, "options") {
+		if name == "projects" && slices.Contains(calls, "options") && !slices.Contains(calls, "projects") {
 			fmt.Fprint(w, `{"result":{"items":[{"project":"p","extensions":["ext","other"]},{"project":"q","extensions":["ext"]}]}}`)
 			return
 		}

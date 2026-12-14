@@ -252,6 +252,10 @@ func finishWriteBody(p Pending, value any) (Pending, error) {
 		if p.Conv.ID == 0 {
 			return Pending{}, errWriteFields
 		}
+	default:
+		if p.Conv.Project == serverChatProject {
+			return Pending{}, errWriteFields
+		}
 	}
 	b, err := json.Marshal(value)
 	if err != nil {

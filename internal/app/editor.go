@@ -81,7 +81,15 @@ func (f *ModalField) endInput(m *editorMount) {
 	// that draft, closes the transaction and invalidates any queued input.
 	m.composition, m.cancelOnCommit, m.textUnseen = compositionNone, false, false
 	m.key = editor.InputEvent{}
+	selection := f.state.Selection()
+	keepCaret := f.opts.keepCaretOnBlur && f.grammar.Mode() == edit.Insert
 	f.leave()
+	if keepCaret {
+		// Leaving Insert by navigation is not Vim's explicit Esc: return
+		// to the original insertion point, not the preceding character.
+		f.state.Select(selection.Anchor, selection.Head)
+		f.observeNative()
+	}
 }
 
 func (f *ModalField) leave() {

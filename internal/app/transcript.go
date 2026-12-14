@@ -54,6 +54,7 @@ type shown struct {
 	Gap            client.Gap
 	State          client.RunState
 	Writing        bool
+	Assistant      bool
 	Task           client.TaskID // failure or stop
 	Reason, Detail string
 }
@@ -91,6 +92,8 @@ type item struct {
 	Count                 int
 	Open, Foldable        bool
 	InputLane, EndMessage bool
+	inputFirst, inputWide bool // assistant bubble may span several Markdown stops
+	speaker               bool // assistant mark belongs beside the first prose stop
 	// For bulk fold operations, the closed group's children are still rows
 	// in the derivation; only the group header is visible.
 	Hidden     bool
@@ -144,16 +147,16 @@ func transcript(s shown, f folds) []item {
 				}
 			}
 			r.Output = strings.Join(lines, "\n")
-		case running[b.Call]:
+		case running[b.Call] && (!s.Assistant || s.State == client.Running):
 			r.Outcome = toolRunning
 		case missingThrough > e.ID:
 			r.Outcome = toolUnknownResult
-		case s.State == client.Running:
+		case !s.Assistant && s.State == client.Running:
 			r.Outcome = toolRunning
 		default:
 			r.Outcome = toolNoResult
 		}
-		r.Open = foldOpen(f, id, r.Outcome == toolRunning)
+		r.Open = foldOpen(f, id, !s.Assistant && r.Outcome == toolRunning)
 		return r
 	}
 
@@ -166,7 +169,17 @@ func transcript(s shown, f folds) []item {
 		if first.ID == 0 {
 			return
 		}
-		rows = appendToolGroups(rows, parts, f)
+		if s.Assistant {
+			for i := range parts {
+				if parts[i].Key.Kind == ReaderText {
+					parts[i].speaker = true
+					break
+				}
+			}
+			rows = append(rows, parts...)
+		} else {
+			rows = appendToolGroups(rows, parts, f)
+		}
 		at := start
 		if !haveInput {
 			at = first.At
@@ -191,8 +204,20 @@ func transcript(s shown, f folds) []item {
 			appendGap()
 			gap = false
 		}
-		if e.Kind == client.Result && calls[e.Call] {
-			continue // rendered at the actual call
+		if e.Kind == client.Result {
+			if calls[e.Call] {
+				continue // rendered at the actual call
+			}
+			if s.Assistant {
+				// Keep unpaired evidence with the surrounding Assistant reply.
+				row := tool(e, client.Block{Call: e.Call, Name: e.Tool}, e)
+				if first.ID != 0 {
+					parts = append(parts, row)
+				} else {
+					rows = append(rows, row)
+				}
+				continue
+			}
 		}
 		if e.Kind != client.Agent {
 			finish()
@@ -245,6 +270,9 @@ func transcript(s shown, f folds) []item {
 			case "pi.compaction":
 				r.Label = "earlier context summarised"
 			}
+			if s.Assistant {
+				r.Label, details = assistantChrome(e, r.Label, added, removed, details)
+			}
 			r.Source = strings.Join(details, "\n")
 			r.Foldable, r.Open = r.Source != "", r.Source != "" && f[r.Key]
 			rows = append(rows, r)
@@ -265,6 +293,10 @@ func transcript(s shown, f folds) []item {
 					parts = append(parts, item{Key: id, Entry: e, Block: b, Source: b.Text, Foldable: true, Open: f[id]})
 				}
 			}
+			if s.Assistant && e.Error != "" {
+				id := ReaderStop{Kind: ReaderChrome, Entry: e.ID}
+				parts = append(parts, item{Key: id, Entry: e, Label: "Model reply failed", Source: e.Error, Foldable: true, Open: f[id]})
+			}
 		}
 	}
 	finish()
@@ -279,7 +311,7 @@ func transcript(s shown, f folds) []item {
 	}
 	switch s.State {
 	case client.Failed:
-		if s.Reason != "" { // the held runFailure has a reason; the state alone is not its detail
+		if s.Assistant || s.Reason != "" { // the state alone is not a runFailure detail
 			rows = append(rows, item{Key: ReaderStop{Kind: readerFailure}, Label: s.Reason, Source: s.Detail, Task: s.Task})
 		}
 	case client.Stopped:

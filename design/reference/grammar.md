@@ -22,7 +22,7 @@ Notation: `␣` is the leader (Space). `⏎` Enter. `C-x` Ctrl-x, `M-x` Option-x
 | Normal | `NORMAL` | coral | default; `Esc` | | motions, operators, the leader, `g z ] [` |
 | Visual | `VISUAL`, `V-LINE` | steel | `v`, `V` in Conversation, Decision, and modal editors | `Esc`, an operator | select whole blocks in a reader, text in an editor |
 | Operator-pending | `NORMAL`, pending keys in the bottom bar | coral | `d`, `c`, `y` in an editor; `y` in Conversation; `c`, `gc` in Decision | a valid continuation (§4), `Esc` | wait for an object |
-| Insert | `INSERT` | sage | `i a o` in editors and composers; the start page on open | `Esc`, `jk` | text entry; the leader is inactive |
+| Insert | `INSERT` | sage | `i a o` in editors and composers; the start page on open; Tau Assistant's empty-chat welcome on first entry | `Esc`, `jk` | text entry; the leader is inactive |
 | Command | `COMMAND` | orange | `:`, `␣;`, `⌘K`, `␣.`, every picker | `⏎`, `Esc`, `C-c` | the float's input |
 | Hint | `HINT` | orange | `gs` | a label, `Esc` | every key picks a label |
 | Readback | `READBACK`: solid coral, word knocked out, in the answer readback and send-again; the plain badge with a coral edge in Confirm and the not-recorded reply | coral | `␣ad`, `␣ar`; a Confirm; an answer's `conflict` reply | `y`, cancel | only the float's own keys: pick, confirm, cancel, details |
@@ -69,7 +69,7 @@ settings           the Settings float
 ```
 
 **Focus.** One region has the keys: the stage (the context of its page), the sidebar (`sidebar`), or the top float. The peek column is not a region: it has no cursor and never takes the keys. Only the region with the keys draws a coral cursor, and a chip, hint or segment is lit only where its key resolves for that region and mode (`../spec.md` §4.6).
-- `C-h` gives the sidebar the keys (window left); `C-l`, `Esc` or `q` give them back (window right). A sidebar that is not drawn (hidden by choice, or under a 1000 px window) is drawn over the stage while it, or a float opened from it, has the keys. Under 1000 px `␣tb` does what `C-h` does.
+- `C-h` gives the sidebar the keys (window left); `C-l`, `Esc` or `q` give them back (window right). A sidebar that is not drawn (hidden by choice, under a 1000 px window, or in Tau Assistant) is drawn over the stage while it, or a float opened from it, has the keys. Under 1000 px `␣tb` does what `C-h` does.
 - `j k gg G` move over visible stops. `]g [g` move between sections, landing on the project heading whether it is folded or expanded. `j` from the expanded heading enters the group. If the current item is hidden, `C-h` starts on its nearest visible ancestor (`../spec.md` §4.1).
 - `za` toggles the row under the cursor if foldable, otherwise its nearest foldable ancestor. The cursor stays on its stop if still visible, including an expanded heading, or moves to the nearest visible ancestor.
 - `⏎` or `l` opens the selected destination, even on a folded heading, and gives the stage the keys. `K` peeks and `x` closes only visible actual open items, including an open project on its heading. `x` shadows the list's `x`.
@@ -143,7 +143,7 @@ commands:  n next decision   . find anything   ; commands   y yank to clipboard
 |---|---|
 | `␣a` ◇ answer | `d` answer this decision · `r` send the answer again |
 | `␣c` conversation | `n` new conversation (the start page) · `x` stop the run · `c` continue a failed run · `m` switch model · `t` thinking level · `f` queue as follow-up |
-| `␣o` open | `h` home · `c` conversations · `t` timeline · `f` faults · `p` projects · `m` metrics · `s` server and streams |
+| `␣o` open | `h` home · `c` conversations · `t` timeline · `f` faults · `p` projects · `m` metrics · `s` server and streams · `a` Tau Assistant (desktop, Normal, `open.assistant`) |
 | `␣p` project | `b` bind a project · `a` add extensions · `r` remove extensions · `o` this project's options · `f` filter this place, or a chart's project |
 | `␣m` this view | decision: `n` note on current or selected blocks · `w` note on the whole basis. project: `s` save option drafts (`:w`) · `r` reset field to default. metrics: `n` new chart. chart: `p` pin · `m` metric · `r` range · `g` split · `f` keep only · `t` plot |
 | `␣r` recover | `u` outbox · `t` retry the call, same body · `c` reconnect now · `p` pair again |
@@ -162,6 +162,7 @@ Home is `␣oh` and the sidebar's Home row; there is no other key for it.
 - **List:** `list_motions` (§2); `⏎`/`l` open; `]g [g`; `K`; `x` (failures, outbox entries); `␣pf` filter (Conversations, Timeline, Faults).
 - **Sidebar:** the list's keys over its rows; `x` closes an open item; `C-l`, `Esc`, `q` back to the stage.
 - **Conversation:** `reader_motions` (§2); copy blocks or messages (§4); `gx` opens the block's first eligible external link; `i a o` compose; `]m [m ]M [M ]t [t`; `za zo zc zR zM` fold tool rows and thinking; `G` on the last entry resumes follow; `␣c…`; `␣td`.
+- **Tau Assistant:** `Q` opens the temporary **History** index from the reader. `C-o` returns to the prior workspace. See the [Assistant screen](../spec.md#511-tau-assistant) for focus, composer and History behaviour.
 - **Decision:** `reader_motions` (§2); `y` copies original block source; `gx` opens the block's first eligible external link; `c{motion}`, `gc{motion}`, `␣mn`, `␣mw` write notes (§4); `]n [n`; `i` edits the note under the cursor; `dd`, `u`, `C-r`; `⏎` on a choice moves the cursor there; `␣ad`, `␣ar`; `␣td`.
 - **Project:** `j k gg G C-d C-u` move by row. `/` searches row labels forward, `?` backward, `n` repeats in the same direction, and `N` in the opposite direction. Search moves the cursor without opening or filtering rows. `⏎` opens a Work row; `⏎` or `i` edits an option. `K` shows the schema; `dd` or `␣mr` resets; `:w` or `␣ms` saves.
 - **Metrics board** (`metrics`): the list's keys over its pins; `⏎`/`l` open the pin's chart; `x` unpins; `u` puts the last unpinned pin back in its place; `␣mn` new chart; `␣pf` filter.
@@ -198,7 +199,7 @@ Every bottom float is one component (`../spec.md` §6), and one that takes the k
 
 ## 9. Printed keys
 
-**A key printed as an invitation is a chip and works where it is printed.** It is lit only while its key resolves for the region and mode that have the keys, and muted otherwise (`../spec.md` §4.6). At first sight a view prints at most 3 chips in the stage (its header included), 1 in the bottom bar, and none in the echo. The sidebar always prints its two (`␣cn` on `+ New`, `␣.` on `Find`). Floats, composer and note footers, the start line and form footers print their own keys as hints and are exempt from the budget, not from resolving. Printed:
+**A key printed as an invitation is a chip and works where it is printed.** It is lit only while its key resolves for the region and mode that have the keys, and muted otherwise (`../spec.md` §4.6). At first sight a view prints at most 3 chips in the stage (its header included), 1 in the bottom bar, and none in the echo. When drawn, the desktop sidebar prints exactly the three chips listed below. Floats, composer and note footers, the start line and form footers print their own keys as hints and are exempt from the budget, not from resolving. Printed:
 
 - `⏎` on the Needs you cursor head;
 - the header's segments: `◆ ␣ad Answer`, `␣ar send again`, `␣cx stop`, `␣cc continue`, and a chart's `␣mp pin` or `␣mp update pin`;
@@ -210,7 +211,7 @@ Every bottom float is one component (`../spec.md` §6), and one that takes the k
 - `␣pb` on Home and the Projects place with no projects, pressable (the start page's composer says `⌘⏎ bind a project` instead, since it is in Insert);
 - `␣th` on a place whose filtered rows are all hidden on this device (`2 faulted tasks hidden on this device ␣th show hidden`);
 - `⏎ connect` in the Connect form's footer; over plain HTTP its `y` is in the Confirm float, never in the form, where `y` is a letter;
-- in the sidebar, `␣cn` and `␣.`;
+- in the desktop sidebar, top to bottom: Tau Assistant (`␣oa`), New (`␣cn`), Find (`␣.`);
 - as hints: `M-p` and `M-w` on the start line (lit in Insert and Normal), `⌘⏎ start` or `starting…` in the start composer, the composer's and the note's Insert keys, the float hints. The start line's two parts and the start composer's hint take a press too, as their keys do and only while lit.
 
 A chip or hint prints Option as `⌥` with the key in capitals (`⌥P`, `⌥⏎`), as it prints Command (`⌘K`); `keymap.toml` and this file write it `M-`. Assistive technology reads a printed key in words, from the keys this device types: `Space c n`, `Command-Return`, `Option-P`, `Control-H`, `Escape`, in a chip, a hint, which-key, the palette and `␣hk` alike; a list of keys reads `Space Semicolon or Command-K`; a control of words and a key reads as one name, `start, Command-Return`. A disabled action prints no chip (`stop · off`). Server text never names a client key. The one plain-word key is the echo after a click on the readback's `y` hint, `press y to send this answer` (`press y to send it again` in send-again). which-key, the palette and `␣hk` carry the rest.
@@ -272,7 +273,7 @@ KL0–KL16 run on the file; KL17 and KL20 run on rendered views, from a table ge
 ## 13. Hint mode and jumps
 
 - **Hint mode** (`gs`) labels every target visible in the region that has the keys (rows, notes, choices, links, the details panel's links, segments, a chart's facts-line parts) with home-row labels `a s d f g h j k l`, two letters when there are more than nine. Labels are chrome chips placed at the start of each target's text after its state mark, shifted right to avoid overlaps, frozen when `gs` is pressed. A label only moves the cursor and records a jump. Opening an earlier request link, a note, or a chart picker is a separate action. In a decision, `gs` from the note editor's Normal mode can move the reader cursor without closing or retargeting the note. `Esc` cancels.
-- **Jumplist:** one per device, 100 entries of `{object, anchor}`; `C-o C-i` move through it; `:jumps` lists it. Landing on a decision that is no longer open shows it as it is, with its state in the facts line. A jump to an object that isn't an open item opens it.
+- **Jumplist:** one per device, 100 entries of `{object, anchor}`; `C-o C-i` move through it; `:jumps` lists it. Landing on a decision that is no longer open shows it as it is, with its state in the facts line. A jump to a closed project, project conversation, or decision opens it as an item. Tau Assistant is not an open item.
 
 ## 14. Terminal mapping
 

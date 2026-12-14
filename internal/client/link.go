@@ -48,6 +48,16 @@ func (m *Model) disconnect(at Stamp, fx *[]effect, terminal bool) {
 	cancel(m.session.handshake)
 	m.stopActivityWork(at, fx)
 	m.session.ready, m.session.handshake, m.session.handshakeDue = false, 0, Stamp{}
+	if m.session.serverChat {
+		// Reopen only after rediscovery on the new authenticated session.
+		m.show(Stage, ConvRef{}, at, fx)
+		m.invalidateRead(readKey{kind: serverChatRead}, fx)
+		if terminal {
+			m.serverChatPhase(ServerChatDormant, "", Refusal{})
+		} else {
+			m.refreshServerChat(at, fx)
+		}
+	}
 	if !m.session.downSince.Present {
 		m.session.downSince = at
 	}

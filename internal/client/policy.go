@@ -64,8 +64,10 @@ func metricStart(q Query, at Stamp) int64 {
 	return at.Millis - local + width - span
 }
 
-func validConv(ref ConvRef) bool         { return ref.Project != "" && ref.ID != 0 }
-func validDecision(ref DecisionRef) bool { return ref.Project != "" && ref.ID != "" }
+func validConv(ref ConvRef) bool { return ref.Project != "" && ref.ID != 0 }
+func validDecision(ref DecisionRef) bool {
+	return ref.Project != "" && ref.Project != serverChatProject && ref.ID != ""
+}
 
 func indexBy[T any, K comparable](rows []T, key K, get func(T) K) int {
 	return slices.IndexFunc(rows, func(row T) bool { return get(row) == key })

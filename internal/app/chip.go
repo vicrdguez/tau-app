@@ -99,12 +99,18 @@ func (a *App) chip(id keys.CommandID, o ChipOptions, sidebar *sidebarAction) ui.
 			}).Style(Type("ui.small").Style(), style.TextColor(fg)).AccessHidden(true)
 		})
 		if sidebar != nil {
-			sidebarIcon(a, sidebar.icon, sidebarIconSize).Style(style.TextColor(func() style.Color {
-				if state.Get().lit && sidebarOn(a, sidebar.target) {
-					return a.Color("fg.alt")
-				}
-				return a.Color("fg.muted")
-			}))
+			if sidebar.target.Place == RouteAssistant {
+				ui.Box().Style(style.Size(sidebarIconSize), style.Shrink(0)).AccessHidden(true).Children(func() {
+					assistantMark(a.theme.Get, sidebarIconSize, func() bool { return false })
+				})
+			} else {
+				sidebarIcon(a, sidebar.icon, sidebarIconSize).Style(style.TextColor(func() style.Color {
+					if state.Get().lit && sidebarOn(a, sidebar.target) {
+						return a.Color("fg.alt")
+					}
+					return a.Color("fg.muted")
+				}))
+			}
 			caption().Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…")).AccessHidden(true)
 		}
 		ui.Show(func() bool { c := state.Get(); return c.key != "" && !c.off }, func() {

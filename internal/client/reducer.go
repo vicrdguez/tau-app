@@ -27,6 +27,7 @@ const (
 	refreshConversations
 	watchEvents
 	loadEntry
+	showServerChat
 )
 
 type command struct {
@@ -68,6 +69,7 @@ type sessionState struct {
 	compactEntries          bool // this transport can try compact entries
 	liveOnlyRefused         bool // initialEntryLimit refusal kept across handshakes
 	compactRefused          bool // entryView refusal kept across handshakes
+	serverChat              bool // Stage is owned by ShowServerChat, even before resolution
 	decision                DecisionRef
 	endReason               string
 }
@@ -118,6 +120,13 @@ func (m *Model) apply(f fact) []effect {
 			return nil
 		}
 		m.handshaken(e, f.at)
+		if m.session.serverChat {
+			if e.ready {
+				m.refreshServerChat(f.at, &fx)
+			} else {
+				m.serverChatError(e.message, e.refusal)
+			}
+		}
 		if e.ready {
 			m.syncActivity(f.at, &fx)
 			m.syncTimelines(f.at, &fx)
@@ -181,7 +190,21 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 		}
 		m.session.closed = true
 	case show:
+		if c.conv.IsServerChat() {
+			return // only a resolved serverChat summary can mount this address
+		}
+		if c.slot == Stage && m.session.serverChat {
+			m.session.serverChat = false
+			m.invalidateRead(readKey{kind: serverChatRead}, fx)
+			m.serverChatPhase(ServerChatDormant, "", Refusal{})
+		}
 		m.show(c.slot, c.conv, at, fx)
+	case showServerChat:
+		if !m.session.serverChat {
+			m.session.serverChat = true
+			m.show(Stage, ConvRef{}, at, fx)
+		}
+		m.refreshServerChat(at, fx)
 	case watchDecision:
 		if c.decision != m.session.decision {
 			m.session.decision = c.decision
@@ -211,8 +234,9 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 			m.invalidateRead(key, fx) // explicit catalogue refresh can supply its own receipt
 		}
 		m.queueCatalogue(at)
+		m.refreshServerChat(at, fx)
 	case optionsNow:
-		if c.project != "" {
+		if c.project != "" && c.project != serverChatProject {
 			m.queue(readKey{kind: optionsCall, project: c.project}, at)
 		}
 	case focus:
@@ -224,6 +248,7 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 		if c.focused && !was {
 			m.queuePolls(at)
 			m.queueMetrics(at)
+			m.refreshServerChat(at, fx)
 		}
 	}
 }
@@ -252,6 +277,9 @@ func (m *Model) updateProject(id ProjectID, edit func(*Project)) {
 func (m *Model) projectList(in []Project, at Stamp, fx *[]effect) {
 	rows := make([]Project, 0, len(in))
 	for _, p := range in {
+		if p.ID == serverChatProject {
+			continue
+		}
 		if i := m.projectIndex(p.ID); i >= 0 {
 			old := m.Projects[i]
 			old.Workdir, old.Extensions = p.Workdir, p.Extensions

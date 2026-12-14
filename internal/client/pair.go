@@ -226,5 +226,6 @@ func dialWire(ctx context.Context, s local.Server) (*wireTransport, handshakeRes
 	return w, handshakeResult{ready: true, projectActivity: slices.Contains(calls, "projectActivity"), probeOpen: open, compactOpen: open && slices.Contains(calls, "history"), capabilities: Capabilities{
 		PutAttachment: slices.Contains(calls, "putAttachment"),
 		GetAttachment: slices.Contains(calls, "getAttachment"),
+		ServerChat:    slices.Contains(calls, "serverChat"),
 	}}
 }

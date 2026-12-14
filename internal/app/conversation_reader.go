@@ -130,7 +130,8 @@ func MountConversationReader(store *ui.Store[client.Model], ref client.ConvRef, 
 	r := &ConversationReader{ref: ref, store: store, nav: nav, position: p, visual: ui.NewSignal(ReaderStop{}), options: options}
 	structure := store.SelectFunc(func(m *client.Model) shown {
 		c := r.conv(m)
-		s := shown{Entries: c.Entries, Blocks: c.Blocks, Tools: c.Tools, Gap: c.Gap, State: c.Live.State, Writing: c.Live.Writing}
+		s := shown{Entries: c.Entries, Blocks: c.Blocks, Tools: c.Tools, Gap: c.Gap,
+			State: c.Live.State, Writing: c.Live.Writing, Assistant: ref.IsServerChat()}
 		if s.State == client.Failed || s.State == client.Stopped {
 			s.Task, s.Reason, s.Detail = c.Live.Task, c.Live.Reason, c.Live.Detail
 		}
@@ -244,6 +245,9 @@ func readerTranscript(s shown, f folds) []item {
 				cuts[ReaderStop{Entry: row.Key.Entry, Block: row.Key.Block}] = c
 			}
 		}
+	}
+	if s.Assistant {
+		shapeAssistantInputs(rows)
 	}
 	return rows
 }
@@ -531,7 +535,11 @@ func (r *ConversationReader) ScrollPages(count int) {
 }
 
 func (r *ConversationReader) ScrollLines(count int) {
-	r.list.ScrollBy(Type("prose").Line * float32(count))
+	line := Type("prose").Line
+	if r.ref.IsServerChat() {
+		line = markdownBody(MarkdownAssistant).Line
+	}
+	r.list.ScrollBy(line * float32(count))
 }
 
 // Activate uses the pinned stop, not the row's current index or cursor. A
@@ -578,6 +586,11 @@ func (r *ConversationReader) SetFold(p ReaderPin, open bool) bool {
 		}
 		if !row.Hidden {
 			r.Select(p.Stop)
+			if r.ref.IsServerChat() && open && !row.Open && p.Stop.Kind == ReaderTool {
+				// Measure the opened row next layout. For long evidence, show
+				// the header and start of the details rather than its end.
+				r.list.ScrollTo(r.index(p.Stop), style.Start)
+			}
 		}
 		return true
 	}

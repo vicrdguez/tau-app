@@ -99,6 +99,8 @@ func (a *App) jumpLabel(at spot) (string, string) {
 		return content.Escape(string(r.Metric)), content.Escape(string(r.Project))
 	case RouteStart:
 		return "New conversation", ""
+	case RouteAssistant:
+		return assistantTitle, ""
 	case RouteConnect:
 		return "Connect", ""
 	}

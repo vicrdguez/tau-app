@@ -20,6 +20,16 @@ func (v *conversationView) markdown(row ReaderMarkdown) *MarkdownSurface {
 	case row.Muted:
 		kind = MarkdownThinking
 	}
+	width := v.measure
+	if row.Pin.Ref.IsServerChat() {
+		width = nil // measure the element, not the wider conversation frame
+		switch {
+		case row.EntryKind == client.Input:
+			kind = MarkdownAssistantInput
+		case row.EntryKind == client.Agent && (!row.Muted || row.Streaming):
+			kind = MarkdownAssistant
+		}
+	}
 	source := row.Read
 	if source == nil {
 		src := row.Source
@@ -30,7 +40,7 @@ func (v *conversationView) markdown(row ReaderMarkdown) *MarkdownSurface {
 		}
 		source = func() string { return src }
 	}
-	surface := MountMarkdown(source, MarkdownOptions{Kind: kind, Variant: v.variant, ColumnWidth: v.measure, Done: row.Done, Clipped: row.ClipEnd != 0,
+	surface := MountMarkdown(source, MarkdownOptions{Kind: kind, Variant: v.variant, ColumnWidth: width, Done: row.Done, Clipped: row.ClipEnd != 0,
 		ConfirmLink: func(dest string) { v.confirmLink(row.Pin.Stop, dest) }, display: row.display,
 	})
 	if row.extraGap != nil {

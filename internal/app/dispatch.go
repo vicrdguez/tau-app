@@ -348,12 +348,17 @@ func (a *App) chipCommand(id keys.CommandID, o ChipOptions) (read func() chipSta
 			return commandCall{}, c
 		}
 		s, active := owner, a.active()
-		// Sidebar's + New and Find advertise global keys even while the
-		// stage owns them. They never advertise another region's local keys.
+		// Sidebar actions advertise global keys even while the stage owns
+		// them. They never advertise another region's local keys.
 		if s.region == SidebarRegion && active.region == StageRegion && slices.Contains(e.Contexts, keys.Global) {
 			s = active
 		}
 		scope := s.scope.Get()
+		if o.Region == SidebarRegion && id == "open.assistant" && scope.mode == keys.Insert {
+			// The native entry is clickable while an editor has focus. Its
+			// advertised shortcut still belongs to Normal, not Insert.
+			scope.mode = keys.Normal
+		}
 		activeBindings := catalog.keymap.ActiveBindings(scope.ctx, scope.mode)
 		binding, live := chipBinding(e, activeBindings, scope, design)
 		target := s.target.Get()

@@ -32,6 +32,7 @@ const (
 	failureProbe
 	homeModelProbe
 	entryLoadCall
+	serverChatRead
 )
 
 func (k readKind) isProbe() bool { return k == failureProbe || k == homeModelProbe }
@@ -105,6 +106,8 @@ func (r request) name() string {
 			return "history"
 		case failureProbe, homeModelProbe:
 			return "open"
+		case serverChatRead:
+			return "serverChat"
 		}
 	}
 	panic("invalid client request")
@@ -228,6 +231,8 @@ func fetchRead(r request, call func(request) wireReply) readResult {
 	switch r.key.kind {
 	case projectsRead:
 		return decoded(decodeProjects(reply.result))
+	case serverChatRead:
+		return decoded(decodeServerChat(reply.result))
 	case extensionsRead:
 		return decoded(decodeExtensions(reply.result))
 	case modelsRead:
@@ -575,7 +580,7 @@ func (m *Model) labelCovered(c Conv) bool {
 }
 
 func (m *Model) wantLabel(ref ConvRef, at Stamp) {
-	if !validConv(ref) || m.hasLabel(ref) || !m.session.ready {
+	if !validConv(ref) || ref.IsServerChat() || m.hasLabel(ref) || !m.session.ready {
 		return
 	}
 	for _, r := range m.Conversations {
@@ -626,6 +631,11 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 	}
 	if v.value != nil && key.kind != labelCall && !r.passive {
 		m.authorized()
+	}
+	if key.kind == serverChatRead {
+		m.reads = without(m.reads, i)
+		m.serverChatResult(v, at, fx)
+		return
 	}
 	if key.kind == olderCall {
 		m.reads = without(m.reads, i)
@@ -824,7 +834,7 @@ func (m *Model) labelSlotAvailable() bool {
 const maxBackgroundProbes = 3
 
 func (m *Model) startReads(at Stamp, fx *[]effect) {
-	if !m.session.ready || m.Link.State == Offline || m.Link.State == Revoked {
+	if !m.session.ready || m.Link.State == Revoked {
 		return
 	}
 	free := maxBackgroundProbes
@@ -833,9 +843,11 @@ func (m *Model) startReads(at Stamp, fx *[]effect) {
 			free--
 		}
 	}
+	offline := m.Link.State == Offline
 	labelSlot := m.labelSlotAvailable()
 	for i, r := range m.reads {
-		if r.id != 0 || !due(r.due, at) || !m.readEnabled(r, labelSlot) {
+		// Authenticated Assistant discovery can bring up the first usable stream.
+		if offline && r.key.kind != serverChatRead || r.id != 0 || !due(r.due, at) || !m.readEnabled(r, labelSlot) {
 			continue
 		}
 		if r.key.kind.isProbe() {
@@ -884,7 +896,7 @@ func (m *Model) startReads(at Stamp, fx *[]effect) {
 		m.reads = withRow(m.reads, i, r)
 		*fx = append(*fx, effect{run: req})
 	}
-	if m.activity.enabled {
+	if !offline && m.activity.enabled {
 		m.startProjectRefreshes(at, fx)
 		m.startEventSnapshots(at, fx)
 	}

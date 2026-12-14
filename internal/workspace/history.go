@@ -42,7 +42,7 @@ func DecodeHistory[T comparable](raw []byte) (History[T], bool) {
 		return History[T]{}, false
 	}
 	for _, e := range s.Entries {
-		if e.Route.Kind <= RouteConnect || e.Route.Kind > RouteChart || e.Region > SidebarRegion {
+		if e.Route.Kind <= RouteConnect || e.Route.Kind > RouteAssistant || e.Region > SidebarRegion {
 			return History[T]{}, false
 		}
 	}
@@ -69,27 +69,46 @@ func (j *History[T]) Record(from, here Spot[T]) bool {
 	return true
 }
 
-// Step reports whether to save after landing. If the destination is not
-// mounted, the newly captured live stop remains in memory but is not saved.
-func (j *History[T]) Step(here Spot[T], count int, backward bool, land func(Spot[T]) bool) bool {
+// Step walks the history, optionally skipping a route kind (RouteConnect
+// skips nothing). If the destination cannot land, the newly captured live
+// stop remains in memory but is not saved.
+func (j *History[T]) Step(here Spot[T], count int, backward bool, skip RouteKind, land func(Spot[T]) bool) bool {
 	n := max(1, count)
-	if backward && j.next == len(j.spots) {
-		room := len(j.spots)
-		if slices.Contains(j.spots, here) || room == jumpLimit {
-			room--
+	dir := 1
+	if backward {
+		dir = -1
+		if j.next == len(j.spots) {
+			// Don't capture the live stop if the requested move won't fit.
+			// append will either remove the duplicate stop or evict the oldest.
+			first := 0
+			if len(j.spots) == jumpLimit && !slices.Contains(j.spots, here) {
+				first = 1
+			}
+			room := 0
+			for _, at := range j.spots[first:] {
+				if at != here && at.Route.Kind != skip {
+					room++
+				}
+			}
+			if n > room {
+				return false
+			}
+			j.append(here)
+			j.next--
 		}
-		if n > room {
+	}
+	for i := j.next + dir; i >= 0 && i < len(j.spots); i += dir {
+		if j.spots[i].Route.Kind == skip {
+			continue
+		}
+		n--
+		if n == 0 {
+			if land(j.spots[i]) {
+				j.next = i
+				return true
+			}
 			return false
 		}
-		j.append(here)
-		j.next--
-	}
-	if backward {
-		n = -n
-	}
-	if i := j.next + n; i >= 0 && i < len(j.spots) && land(j.spots[i]) {
-		j.next = i
-		return true
 	}
 	return false
 }

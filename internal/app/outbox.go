@@ -91,6 +91,8 @@ func outboxRoute(p client.Pending) Route {
 	switch {
 	case p.Decision.ID != "":
 		return Route{Kind: RouteDecision, Decision: p.Decision}
+	case p.Conv.IsServerChat():
+		return Route{Kind: RouteAssistant}
 	case p.Kind == "create":
 		if p.Started.ID != 0 {
 			return Route{Kind: RouteConversation, Conversation: p.Started}
@@ -217,19 +219,27 @@ func (a *App) outboxBody(details *ui.Signal[bool]) {
 func (a *App) outboxRow(s *regionState, row *ui.Store[client.Pending]) {
 	id := row.Get().ID
 	selected := func() bool { return s.target.Get().Write == id }
-	project := func(p client.Pending) client.ProjectID {
-		if p.Decision.Project != "" {
-			return p.Decision.Project
+	destination := func(p client.Pending) (string, client.ConversationID) {
+		if p.Conv.IsServerChat() {
+			return assistantTitle, 0
 		}
-		return p.Conv.Project
+		project, id := p.Conv.Project, p.Conv.ID
+		if p.Decision.Project != "" {
+			project = p.Decision.Project
+		}
+		if p.Decision.ID != "" {
+			id = 0
+		}
+		return content.Plain(string(project)), id
 	}
 	name := func() string {
 		p := row.Get()
-		label := strings.Join(nonempty(p.Kind, content.Plain(string(project(p)))), " · ")
-		if p.Decision.ID == "" && p.Conv.ID != 0 {
-			label += fmt.Sprintf(" #%d", p.Conv.ID)
+		label, id := destination(p)
+		name := strings.Join(nonempty(p.Kind, label), " · ")
+		if id != 0 {
+			name += fmt.Sprintf(" #%d", id)
 		}
-		return label
+		return name
 	}
 	el := ui.Row().Role(ui.RoleButton).Label(name).TabStop(false).
 		OnClick(func() {
@@ -248,13 +258,13 @@ func (a *App) outboxRow(s *regionState, row *ui.Store[client.Pending]) {
 		})
 		ui.Row().Style(style.Align(style.Center), style.Gap(6), style.Grow(1), style.MinWidth(0)).Children(func() {
 			ui.Text(func() string { return row.Get().Kind }).Style(Type("ui").Style(), style.TextColor(a.paint("fg.default")))
-			ui.Show(func() bool { return project(row.Get()) != "" }, func() {
+			ui.Show(func() bool { label, _ := destination(row.Get()); return label != "" }, func() {
 				a.text("·", "ui", "fg.muted")
-				ui.Text(func() string { return content.Plain(string(project(row.Get()))) }).
+				ui.Text(func() string { label, _ := destination(row.Get()); return label }).
 					Style(Type("ui").Style(), style.TextColor(a.paint("kind.worker")), style.MinWidth(0), style.SingleLine(true))
 			})
-			ui.Show(func() bool { p := row.Get(); return p.Decision.ID == "" && p.Conv.ID != 0 }, func() {
-				ui.Text(func() string { return fmt.Sprintf("#%d", row.Get().Conv.ID) }).
+			ui.Show(func() bool { _, id := destination(row.Get()); return id != 0 }, func() {
+				ui.Text(func() string { _, id := destination(row.Get()); return fmt.Sprintf("#%d", id) }).
 					Style(Type("mono.small").Style(), style.TextColor(a.paint("kind.literal")), style.Shrink(0))
 			})
 			a.outboxSubject(row)

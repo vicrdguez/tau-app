@@ -26,6 +26,7 @@ const (
 	RouteDecision      = workspace.RouteDecision
 	RouteProject       = workspace.RouteProject
 	RouteChart         = workspace.RouteChart
+	RouteAssistant     = workspace.RouteAssistant
 	SidebarFind        = workspace.SidebarFind
 	SidebarServer      = workspace.SidebarServer
 	SidebarGroup       = workspace.SidebarGroup
@@ -55,7 +56,7 @@ type Target struct {
 
 func defaultTarget(r Route) Target {
 	switch r.Kind {
-	case RouteStart, RouteHome, RouteConversations, RouteTimeline, RouteFaults, RouteProjects, RouteMetrics:
+	case RouteStart, RouteHome, RouteConversations, RouteTimeline, RouteFaults, RouteProjects, RouteMetrics, RouteAssistant:
 		return Target{Place: r.Kind}
 	default:
 		return Target{Project: r.Project, Conv: r.Conversation, Decision: r.Decision, Metric: r.Metric, Source: r.Source}
@@ -66,7 +67,7 @@ func defaultTarget(r Route) Target {
 // Adding a route means adding a case here, not registering a screen at runtime.
 type Pages struct {
 	Connect, Start, Home, Conversations, Timeline, Faults, Projects, Metrics Screen
-	Conversation, Decision, Project, Chart                                   Screen
+	Conversation, Decision, Project, Chart, Assistant                        Screen
 }
 
 func (p Pages) screen(k RouteKind) Screen {
@@ -95,6 +96,8 @@ func (p Pages) screen(k RouteKind) Screen {
 		return p.Project
 	case RouteChart:
 		return p.Chart
+	case RouteAssistant:
+		return p.Assistant
 	}
 	return Screen{}
 }
@@ -171,6 +174,11 @@ func (a *App) land(to spot, restore bool) bool {
 func (a *App) landJump(to spot) bool { return a.land(to, true) }
 
 func (a *App) left(from spot) {
+	// Reader motions and History selections in the Assistant belong to
+	// that screen, not to the workspace's Back destination.
+	if from.Region == workspace.StageRegion && from.Route.Kind == RouteAssistant && a.Route().Kind == RouteAssistant {
+		return
+	}
 	region := StageRegion
 	if from.Region == workspace.SidebarRegion {
 		region = SidebarRegion
@@ -181,7 +189,11 @@ func (a *App) left(from spot) {
 }
 
 func (a *App) jump(r Run, backward bool) {
-	if a.jumps.Step(a.jumpHere(a.Focus()), int(r.Count), backward, a.landJump) && a.workspace != nil {
+	skip := RouteConnect
+	if backward && a.Route().Kind == RouteAssistant {
+		skip = RouteAssistant
+	}
+	if a.jumps.Step(a.jumpHere(a.Focus()), int(r.Count), backward, skip, a.landJump) && a.workspace != nil {
 		a.workspace.saveJumps(a.jumps)
 	}
 }
@@ -221,6 +233,7 @@ func (a *App) shellHandlers() map[keys.CommandID]Handler {
 	for id, kind := range map[keys.CommandID]RouteKind{
 		"open.home": RouteHome, "open.conversations": RouteConversations, "open.timeline": RouteTimeline,
 		"open.faults": RouteFaults, "open.projects": RouteProjects, "open.metrics": RouteMetrics,
+		"open.assistant": RouteAssistant,
 	} {
 		if a.pages.screen(kind).View != nil {
 			handlers[id] = show(kind)

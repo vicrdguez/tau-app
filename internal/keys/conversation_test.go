@@ -42,6 +42,31 @@ func TestBlockReaderScopes(t *testing.T) {
 	command(t, press(t, m, keys.Conversation, keys.Normal, "gs"), "hint.pane")
 }
 
+func TestAssistantHistoryKeys(t *testing.T) {
+	m := load(t)
+	command(t, press(t, m, keys.Conversation, keys.Normal, "Q"), "assistant.history")
+	for _, scope := range []struct {
+		ctx  keys.Context
+		mode keys.Mode
+	}{{keys.Conversation, keys.Visual}, {keys.Composer, keys.Normal}, {keys.Composer, keys.Insert}, {keys.Decision, keys.Normal}} {
+		if got := press(t, m, scope.ctx, scope.mode, "Q"); got.Kind != keys.Unbound {
+			t.Errorf("Q intercepted in %s/%s: %+v", scope.ctx, scope.mode, got)
+		}
+	}
+	history := keys.Context("assistant_history")
+	command(t, press(t, m, history, keys.Normal, "j"), "assistant.history_move")
+	if got := press(t, m, history, keys.Normal, "<Down>"); got.Kind != keys.Builtin {
+		t.Errorf("native Down Arrow is not a History motion: %+v", got)
+	}
+	command(t, press(t, m, history, keys.Normal, "<CR>"), "assistant.history_jump")
+	command(t, press(t, m, history, keys.Normal, "<Esc>"), "float.close")
+	for _, seq := range []string{"i", "G", "<leader>cx", "<D-CR>"} {
+		if got := press(t, m, history, keys.Normal, seq); got.Kind == keys.Command || got.Kind == keys.Builtin {
+			t.Errorf("reader/composer key %s leaked into History: %+v", seq, got)
+		}
+	}
+}
+
 func TestConversationKeyYankPrefixes(t *testing.T) {
 	m := load(t)
 	for _, seq := range []string{"yy", "yip", "yap", "yim", "yam"} {
