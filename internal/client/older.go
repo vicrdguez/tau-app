@@ -25,6 +25,10 @@ func (c Conv) LatestKnownEntry() EntryID {
 	return max(c.newest(), c.older.before)
 }
 
+func (c Conv) waitingForGapAnchor() bool {
+	return c.Gap.Pending && c.Gap.After == 0 && c.older.before != 0
+}
+
 type olderPage struct {
 	historyRead
 	max, oldest EntryID
@@ -112,6 +116,17 @@ func (m *Model) olderResult(task readTask, v readResult, at Stamp, fx *[]effect)
 	if page, ok := v.value.(olderPage); ok {
 		m.updateConv(ref, func(c *Conv) {
 			c.merge(page.Entries, page.Blocks)
+			if c.waitingForGapAnchor() {
+				var held EntryID
+				for _, e := range page.Entries {
+					held = max(held, e.ID)
+				}
+				if held != 0 {
+					before := c.Gap.Before
+					c.Gap = Gap{}
+					m.queueGap(c, held, before, at)
+				}
+			}
 			c.OlderPending, c.OlderDone, c.OlderError = false, page.Next == "", ""
 			c.older.max, c.older.oldest, c.older.cursor = page.max, page.oldest, page.Next
 			if task.limit != 0 {

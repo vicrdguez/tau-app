@@ -42,11 +42,13 @@ func TestFM8_PolledAbortUsesAuthenticatedFirstOpenFrame(t *testing.T) {
 			// The authenticated real server returned failed even with no run and reason aborted.
 			fmt.Fprint(w, `{"result":{"items":[{"conversation":8,"state":"failed"},{"conversation":7,"state":"failed"}]}}`)
 		case "/v1/open":
+			raw := requestJSON(t, r)
 			var body readBody
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Project != "p" || body.After != 9007199254740990 || (body.Conversation != 7 && body.Conversation != 8) {
-				t.Errorf("unexpected open body: %+v (%v)", body, err)
+			if err := json.Unmarshal(raw, &body); err != nil || (body.Conversation != 7 && body.Conversation != 8) {
+				t.Errorf("unexpected open body: %s (%v)", raw, err)
 				return
 			}
+			checkOpenJSON(t, raw, ConvRef{"p", body.Conversation}, `,"initialEntryLimit":0`)
 			first, later := "aborted", "error"
 			if body.Conversation == 8 {
 				first, later = later, first
@@ -299,14 +301,19 @@ func TestFM8_InconclusiveProbeRetriesOnlyOnCompletePoll(t *testing.T) {
 
 func TestFM8_ChangedOrRemovedRawRowInvalidatesFailure(t *testing.T) {
 	s := sessionHarness(t)
-	s.ready()
+	inbox := s.ready()
+	inbox.frame(t, []byte(`{"ops":[["r",{}]]}`))
 	s.take("projects").reply([]byte(`{"result":{"items":[{"project":"p"}]}}`))
 	poll := func(row string) {
+		t.Helper()
+		inbox.emit(streamHeartbeat{})
 		s.take("conversations").reply([]byte(`{"result":{"items":[` + row + `]}}`))
 	}
 	const initial = `{"conversation":1,"state":"failed","name":"original"}`
 	const renamed = `{"conversation":1,"state":"failed","name":"renamed"}`
 	const reowned = `{"conversation":1,"state":"failed","name":"renamed","owner":{"conversationId":2,"taskId":3}}`
+	const assigned = `{"conversation":1,"state":"failed","name":"renamed","owner":{"conversationId":2,"taskId":3},"model":"provider/one"}`
+	const reassigned = `{"conversation":1,"state":"failed","name":"renamed","owner":{"conversationId":2,"taskId":3},"model":"provider/two"}`
 	ref := ConvRef{"p", 1}
 	poll(initial)
 	s.take("open").emit(readResult{value: Stopped})
@@ -325,9 +332,23 @@ func TestFM8_ChangedOrRemovedRawRowInvalidatesFailure(t *testing.T) {
 	}
 	current.emit(readResult{value: Stopped})
 	s.advance(10 * time.Second)
+	poll(assigned)
+	if polledState(&s.model, ref) != Failed {
+		t.Fatal("new model assignment inherited the old stop")
+	}
+	old = s.take("open")
+	s.advance(10 * time.Second)
+	poll(reassigned)
+	current = s.take("open")
+	old.emit(readResult{value: Stopped})
+	if !old.cancelled || current.cancelled || polledState(&s.model, ref) != Failed {
+		t.Fatal("stale probe overwrote the new model assignment or canceled its probe")
+	}
+	current.emit(readResult{value: Stopped})
+	s.advance(10 * time.Second)
 	poll("")
 	s.advance(10 * time.Second)
-	poll(reowned)
+	poll(reassigned)
 	s.take("open").emit(readResult{value: Failed})
 	if polledState(&s.model, ref) != Failed {
 		t.Fatal("reappearing row inherited the previous stop")

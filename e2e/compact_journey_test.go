@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"tau/internal/client"
@@ -82,11 +83,11 @@ func TestLiveClientCompactWindow(t *testing.T) {
 		t.Fatalf("first compact SSE window = %+v, want %+v", first, wantFirst)
 	}
 	wantCalls := []observedCall{
-		{name: "open", Project: ref.Project, Conversation: ref.ID, After: compactOpenAfter},
+		{name: "open", Project: ref.Project, Conversation: ref.ID, InitialEntryLimit: "0"},
 		{name: "history", Project: ref.Project, Conversation: ref.ID, Order: "descending", Max: first.before, Limit: pageSize},
 	}
 	if !slices.Equal(calls, wantCalls) {
-		t.Fatalf("requests before explicit Older = %+v, want %+v", calls, wantCalls)
+		t.Errorf("requests before explicit Older = %+v, want %+v", calls, wantCalls)
 	}
 
 	reader.Older(ref)
@@ -109,12 +110,12 @@ func TestLiveClientCompactWindow(t *testing.T) {
 		t.Fatal("reopening lost or replaced retained history")
 	}
 	_, calls = wire.compactTrace()
-	resume := observedCall{name: "open", Project: ref.Project, Conversation: ref.ID, After: latest}
+	resume := observedCall{name: "open", Project: ref.Project, Conversation: ref.ID, After: jsonToken(strconv.FormatUint(uint64(latest), 10))}
 	if len(calls) != 4 || calls[3] != resume {
 		t.Fatalf("reopening did not resume from real entry %d without rereading history: %+v", latest, calls)
 	}
-	t.Logf("first open sent zero entries, then streamed through %d with history held; descending %d at before=%d, Older continued with a cursor at the same bound, reopen after=%d",
-		latest, pageSize, before, latest)
+	t.Logf("cold open: after=%q initialEntryLimit=%q (empty means absent); zero entries in the first frame, then live through %d with history held; descending %d at before=%d, Older continued at the same bound, reopen after=%s initialEntryLimit=%q",
+		calls[0].After, calls[0].InitialEntryLimit, latest, pageSize, before, calls[3].After, calls[3].InitialEntryLimit)
 }
 
 // Keep only the host frame's boundary and count, not its transcript or docs.

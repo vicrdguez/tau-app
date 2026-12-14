@@ -109,17 +109,26 @@ func TestLiveClientReconnect(t *testing.T) {
 
 	wire.cut.Store(false)
 	a.Reconnect()
-	a.until("reopen exposes a genuine middle gap before history is released", func(m *client.Model) bool {
+	gapVisible := func(m *client.Model) bool {
 		c := conversation(m, ref)
-		return c.Gap.Pending && c.Gap.After == last && c.Gap.Before > last &&
+		return c.StreamLive && c.Gap.Pending && c.Gap.After == last && c.Gap.Before > last &&
 			agentTextID(c, newest) == latest && agentTextID(c, middle) == 0
-	})
+	}
+	a.until("reopen exposes a genuine middle gap before history is released", gapVisible)
+	gap := conversation(&a.model, ref).Gap
+	wire.waitGapHistory(t, ref, gap)
+
+	// Reconnect again with the newer window held but the gap still unfilled.
+	// The next open must use the same contiguous checkpoint, not latest.
+	a.Reconnect()
+	a.until("the replacement stream is live with the gap still held", gapVisible)
+	wire.waitGapHistory(t, ref, gap)
+	wire.assertReopens(t, ref, last, 2)
 	wire.allowHistory()
 	a.until("backfilled middle and newest entries coexist on the original ref", func(m *client.Model) bool {
 		c := conversation(m, ref)
 		return m.InboxLive() && c.StreamLive && !c.Gap.Pending && agentTextID(c, middle) == middleID && agentTextID(c, newest) == latest
 	})
-	wire.assertReconnect(t, ref, last)
 	wire.requireCalls(t, "pair", "inbox", "bind", "create", "input", "stop")
 
 	// Let the retired Stage stream receive genuine entries, but leave its

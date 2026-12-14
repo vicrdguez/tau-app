@@ -101,15 +101,14 @@ func (m *Model) maintainLink(at Stamp, fx *[]effect) {
 			}
 			s.id, s.activity, s.due = m.nextID(), at, Stamp{}
 			c, _ := m.conv(s.ref())
-			after := c.newest()
-			s.compact = s.key.kind == openStream && m.session.compactOpen && after == 0 &&
-				!c.older.fallback && (!c.ReceivedAt.Present || c.older.before != 0)
-			if c.older.fallback {
-				after = 0 // only an ordinary replacement can recover the missing window
+			s.after = c.resumeAfter()
+			s.liveOnly = s.key.kind == openStream && m.session.compactOpen && !m.session.liveOnlyRefused &&
+				s.after == 0 && (!c.ReceivedAt.Present || c.older.before != 0)
+			if s.retryOrdinary || c.older.fallback {
+				s.after, s.liveOnly, s.retryOrdinary = 0, false, false
 			}
-			s.after = after
 			m.streams = withRow(m.streams, i, s)
-			*fx = append(*fx, effect{run: request{id: s.id, at: at, op: streamOp, stream: s.key, after: after, compact: s.compact}})
+			*fx = append(*fx, effect{run: request{id: s.id, at: at, op: streamOp, stream: s.key, after: s.after, liveOnly: s.liveOnly}})
 		}
 	}
 	last := m.Link.LastReceived

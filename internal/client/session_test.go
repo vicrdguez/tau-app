@@ -812,7 +812,7 @@ func TestFirstOpenCanBeRefusedWithoutFabricatingReceipt(t *testing.T) {
 
 func TestEmptyCataloguesAndTimelineHaveFirstReceipt(t *testing.T) {
 	s := sessionHarness(t)
-	s.ready()
+	readyRecent(s)
 	if s.model.ProjectsAt.Present || s.model.ExtensionsAt.Present || s.model.ModelsAt.Present {
 		t.Fatal("claimed catalogue results before a reply")
 	}
@@ -830,6 +830,7 @@ func TestEmptyCataloguesAndTimelineHaveFirstReceipt(t *testing.T) {
 		t.Fatal("project list claimed a timeline result")
 	}
 	log := s.take("timeline")
+	checkOpenJSON(t, log.req.encode(), ConvRef{Project: "p"}, "")
 	log.frame(t, []byte(`{"ops":[["r",{"conversation":{"id":4},"entries":[]}]]}`))
 	c := s.model.Projects[0].Timeline
 	if !c.ReceivedAt.Present || c.Ref != (ConvRef{"p", 4}) || len(c.Entries) != 0 {

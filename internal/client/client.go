@@ -67,8 +67,8 @@ func (c *Client) SetFocused(focused bool) {
 	c.dispatch(command{kind: focus, focused: focused})
 }
 
-// Reconnect also handles wake from sleep. All streams reopen with the newest
-// entry ID held, and posted facts from the previous attempts are invalidated.
+// Reconnect also handles wake from sleep. Streams resume from the newest held
+// entry before any unrepaired gap. Facts from previous attempts are invalidated.
 func (c *Client) Reconnect() { c.dispatch(command{kind: reconnect}) }
 
 func (c *Client) Close() {

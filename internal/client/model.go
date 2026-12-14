@@ -113,14 +113,25 @@ type Owner struct {
 	Present bool
 }
 
+type failureReason string
+
 type ConvRow struct {
 	Ref   ConvRef
 	Name  string
 	Owner Owner
-	State RunState // includes FM8 classification of ambiguous polled failures
+	State RunState // includes the classification of polled failures
 
-	polledFailed     bool // raw poll state, before applying open state
-	failureConfirmed bool // State is a conclusive Failed or Stopped for that observation
+	assignedModel    ModelID       // complete poll only; empty when omitted
+	runFailureReason failureReason // complete poll only; empty when omitted
+	polledFailed     bool          // raw poll state, before classification
+	failureConfirmed bool          // State came from a conclusive open, not the poll
+}
+
+func polledRow(rows []ConvRow, ref ConvRef) ConvRow {
+	if i := indexBy(rows, ref, func(r ConvRow) ConvRef { return r.Ref }); i >= 0 {
+		return rows[i]
+	}
+	return ConvRow{}
 }
 
 // Label is the immutable first line of the first input (even if that line is empty).

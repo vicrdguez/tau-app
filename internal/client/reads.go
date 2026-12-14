@@ -50,7 +50,7 @@ type request struct {
 	key             readKey
 	stream          streamKey
 	after, min, max EntryID
-	compact         bool
+	liveOnly        bool
 	recentFirst     bool // this history request is backed by a real omitted entry
 	olderOldest     EntryID
 	limit           int
@@ -104,26 +104,34 @@ func (r request) name() string {
 }
 
 type readBody struct {
-	Project      ProjectID      `json:"project,omitempty"`
-	Conversation ConversationID `json:"conversation,omitempty"`
-	Decision     DecisionID     `json:"decision,omitempty"`
-	After        EntryID        `json:"after,omitempty"`
-	Min          EntryID        `json:"minEntryId,omitempty"`
-	Max          EntryID        `json:"maxEntryId,omitempty"`
-	Order        string         `json:"order,omitempty"`
-	Limit        int            `json:"limit,omitempty"`
-	Cursor       string         `json:"cursor,omitempty"`
-	Metric       MetricName     `json:"name,omitempty"`
-	StartMin     *int64         `json:"startMin,omitempty"`
+	Project           ProjectID      `json:"project,omitempty"`
+	Conversation      ConversationID `json:"conversation,omitempty"`
+	Decision          DecisionID     `json:"decision,omitempty"`
+	After             EntryID        `json:"after,omitempty"`
+	InitialEntryLimit *int           `json:"initialEntryLimit,omitempty"`
+	Min               EntryID        `json:"minEntryId,omitempty"`
+	Max               EntryID        `json:"maxEntryId,omitempty"`
+	Order             string         `json:"order,omitempty"`
+	Limit             int            `json:"limit,omitempty"`
+	Cursor            string         `json:"cursor,omitempty"`
+	Metric            MetricName     `json:"name,omitempty"`
+	StartMin          *int64         `json:"startMin,omitempty"`
 }
 
 func (r request) body() readBody {
-	if r.op == streamOp {
-		after := r.after
-		if r.compact {
-			after = emptyWindowAfter
+	if r.op == streamOp || r.key.kind.isProbe() {
+		ref := ConvRef{r.stream.project, r.stream.conv}
+		if r.op == readOp {
+			ref = r.key.conv
 		}
-		return readBody{Project: r.stream.project, Conversation: r.stream.conv, After: after}
+		b := readBody{Project: ref.Project, Conversation: ref.ID}
+		if r.liveOnly {
+			zero := 0
+			b.InitialEntryLimit = &zero
+		} else {
+			b.After = r.after
+		}
+		return b
 	}
 	b := readBody{Project: r.key.project, Cursor: r.cursor}
 	switch r.key.kind {
@@ -131,8 +139,6 @@ func (r request) body() readBody {
 		b.Limit = 500
 	case decisionCall:
 		b.Project, b.Decision = r.key.decision.Project, r.key.decision.ID
-	case failureProbe, homeModelProbe:
-		b.Project, b.Conversation, b.After = r.key.conv.Project, r.key.conv.ID, emptyWindowAfter
 	case metricsCall:
 		q := r.key.query
 		start := metricStart(q, r.at)
@@ -161,10 +167,9 @@ func (r request) encode() []byte {
 
 type readResult struct {
 	eventTag
-	value         any // domain values only, as produced by fetchRead
-	refusal       Refusal
-	message       string
-	authenticated bool // the probe received a valid but inconclusive first frame
+	value   any // domain values only, as produced by fetchRead
+	refusal Refusal
+	message string
 }
 
 func failedRead(reply wireReply) readResult {
@@ -337,6 +342,7 @@ type readTask struct {
 	watched    bool // metrics only; retain an in-flight reply even when unwatched
 	once       bool // independent decision request, kept across canceled attempts
 	limit      int  // nonzero only for an automatic Older page
+	liveOnly   bool // this probe attempt sent initialEntryLimit
 }
 
 func (m *Model) queue(key readKey, at Stamp) {
@@ -423,19 +429,22 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 	r := m.reads[i]
 	key := r.key
 	r.id, r.due, r.once = 0, Stamp{}, false
-	if v.value != nil || v.authenticated {
-		// A display hint cannot lift a write fence. FM8 retains its existing
-		// authorization semantics for authenticated failure classification.
-		if key.kind != homeModelProbe {
-			m.authorized()
-		}
-	} else if v.refusal.Code == "unauthorized" {
+	if v.refusal.Code == "unauthorized" {
 		m.unauthorized(v.refusal, at)
 	}
 	if key.kind.isProbe() {
+		if r.liveOnly && v.refusal.Code == "bad_request" {
+			m.session.liveOnlyRefused = true
+			r.due = at
+			m.reads = withRow(m.reads, i, r)
+			return
+		}
 		m.reads = without(m.reads, i)
 		m.probeResult(key, v)
-		return
+		return // a display-only probe cannot lift a write fence
+	}
+	if v.value != nil {
+		m.authorized()
 	}
 	if key.kind == olderCall {
 		m.reads = without(m.reads, i)
@@ -592,9 +601,15 @@ func (m *Model) startReads(at Stamp, fx *[]effect) {
 		}
 		req := request{op: readOp, key: r.key, at: at}
 		switch r.key.kind {
+		case failureProbe, homeModelProbe:
+			req.liveOnly = !m.session.liveOnlyRefused
+			r.liveOnly = req.liveOnly
 		case gapCall:
 			g := m.gaps[m.findGap(r.key.conv)]
-			req.min, req.max = g.after+1, g.before
+			req.max = g.before
+			if g.after != 0 {
+				req.min = g.after + 1
+			}
 		case olderCall:
 			c, _ := m.conv(r.key.conv)
 			req.max, req.cursor, req.olderOldest, req.limit = c.older.max, c.older.cursor, c.older.oldest, r.limit

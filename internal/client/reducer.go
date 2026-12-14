@@ -59,6 +59,7 @@ type sessionState struct {
 	ready, closed, focused  bool
 	labelsDirty, probeOpen  bool
 	compactOpen             bool
+	liveOnlyRefused         bool // kept across handshakes for this client session
 	decision                DecisionRef
 	endReason               string
 }

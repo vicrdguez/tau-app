@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 func decodeConversations(project ProjectID, data []byte) (page[ConvRow], error) {
@@ -18,6 +19,13 @@ func decodeConversations(project ProjectID, data []byte) (page[ConvRow], error) 
 		switch state {
 		case Idle, Running, Failed, Stopped:
 			row.State = state
+		}
+		model := str(o["model"])
+		if provider, id, _ := strings.Cut(model, "/"); provider != "" && id != "" {
+			row.assignedModel = ModelID(model)
+		}
+		if state == Failed {
+			row.runFailureReason = failureReason(str(o["runFailureReason"]))
 		}
 		x := obj(o["owner"])
 		if conv, task := ConversationID(unsigned(x["conversationId"])), TaskID(unsigned(x["taskId"])); conv != 0 && task != 0 {

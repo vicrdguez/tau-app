@@ -22,7 +22,8 @@ type streamState struct {
 	due, activity        Stamp
 	live, recover        bool
 	after                EntryID // the real resume point used for this attempt
-	compact              bool    // this attempt used the empty-first-window filter
+	liveOnly             bool    // this attempt sent initialEntryLimit
+	retryOrdinary        bool    // the immediate retry after an option refusal
 	failures, failedEnds uint8
 }
 
@@ -174,11 +175,9 @@ func (m *Model) ended(i int, e streamEnd, at Stamp, fx *[]effect) {
 		m.revoked(at, fx)
 		return
 	}
-	if s.compact && !s.live && e.refusal.Code == "bad_request" {
-		// An older host can reject the filter. Downgrade once, not on an
-		// authentication/conversation refusal or a terminal stream end.
-		m.session.compactOpen = false
-		s.id, s.due = 0, at
+	if s.liveOnly && !s.live && e.refusal.Code == "bad_request" {
+		m.session.liveOnlyRefused = true
+		s.id, s.due, s.retryOrdinary = 0, at, true
 		m.streams = withRow(m.streams, i, s)
 		return
 	}
@@ -240,6 +239,13 @@ type gapRead struct {
 	after, before EntryID
 }
 
+func (c Conv) resumeAfter() EntryID {
+	if c.Gap.Pending {
+		return c.Gap.After // held before the oldest unresolved gap, or zero
+	}
+	return c.newest()
+}
+
 func (m *Model) findGap(ref ConvRef) int {
 	return indexBy(m.gaps, ref, func(g gapRead) ConvRef { return g.ref })
 }
@@ -247,26 +253,37 @@ func (m *Model) findGap(ref ConvRef) int {
 func (m *Model) window(s streamState, f streamFrame, at Stamp, fx *[]effect) {
 	ref := s.ref()
 	c, _ := m.conv(ref)
-	// The original bound belongs to descending history. If another compact
-	// replacement omits newer entries too, only that newer range is an FC5 gap.
-	held := max(c.newest(), c.older.before)
+	// Use the held suffix to detect a new gap, but the oldest unresolved
+	// gap limits what we can use to resume.
+	held, hadWindow := c.newest(), c.ReceivedAt.Present
 	c.Ref = ref
 	c.project(f)
 	c.StreamLive, c.ReceivedAt, c.StreamRefusal = true, at, Refusal{}
 	if f.parts&partBefore != 0 {
 		before := f.window.Before
 		switch {
-		case c.older.fallback && f.first && !s.compact && s.after == 0 && len(f.window.Conv.Entries) != 0:
+		case c.older.fallback && f.first && !s.liveOnly && s.after == 0 && len(f.window.Conv.Entries) != 0:
 			m.cancelOlder(ref, false, fx)
+			if c.waitingForGapAnchor() {
+				c.Gap = Gap{}
+			}
 			c.older = olderWalk{}
 			c.OlderPending, c.OlderDone, c.OlderError = false, before == 0, ""
-		case s.compact && f.first && held == 0 && before != 0 && len(f.window.Conv.Entries) == 0:
+		case s.liveOnly && f.first && !hadWindow && before != 0 && len(f.window.Conv.Entries) == 0:
 			c.older.before, c.older.max, c.older.left = before, before, recentBudget
 			c.OlderDone = false
-		case held == 0 && before == 0:
+		case !hadWindow && before == 0:
 			c.OlderDone = true
-		case held != 0 && before > held:
-			m.queueGap(&c, held, before, at)
+		case hadWindow && before > held:
+			if c.waitingForGapAnchor() || held == 0 && c.older.before != 0 {
+				// Never use the first before as a held entry or scan back
+				// through the pre-open transcript to repair a newer gap.
+				if before > max(c.older.before, c.Gap.Before) {
+					c.Gap = Gap{Before: before, Pending: true}
+				}
+			} else {
+				m.queueGap(&c, held, before, at)
+			}
 		}
 	}
 	m.setConv(c, s.key.kind == timelineStream)
@@ -342,6 +359,10 @@ func (m *Model) setStreamLive(ref ConvRef) {
 		}
 	}
 	m.updateConv(ref, func(c *Conv) { c.StreamLive = false })
+	// A complete poll may have changed while the watch covered its state.
+	if state := polledRow(m.Conversations, ref).summaryFailure(); state != UnknownRunState {
+		m.setPolledFailure(ref, state, false)
+	}
 }
 
 func (m *Model) refreshStreamFlags() {
@@ -360,6 +381,8 @@ func (m *Model) gapHistory(ref ConvRef, h historyRead) {
 		c.Gap = Gap{}
 		if j := m.findGap(ref); j >= 0 {
 			g := m.gaps[j]
+			// A queued lower bound came from a held entry or the visible
+			// upper bound of the gap just filled.
 			c.Gap = Gap{After: g.after, Before: g.before, Pending: true}
 		}
 		m.labelFromConv(*c)
