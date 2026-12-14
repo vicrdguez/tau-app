@@ -37,6 +37,7 @@ type Client struct {
 	fetchAttachments map[uint64]func(AttachmentData, error)
 	// Ingress deduplication, not server truth.
 	declaredMetrics    map[Query]bool
+	declaredHomeModels map[ConvRef]bool
 	requestedDecisions map[DecisionRef]bool
 }
 
@@ -226,7 +227,7 @@ func liveTransport(env Env) effectTransport {
 		case readOp:
 			w := wire
 			go func() {
-				if r.key.kind == failureProbe {
+				if r.key.kind.isProbe() {
 					post(probeRun(ctx, w, r))
 					return
 				}

@@ -179,10 +179,10 @@ func (w *WorkspaceState) openServer(a *App, _ Run) {
 		Body: func() {
 			// floatStage owns the actual scrolling viewport. Keyboard scrolling
 			// uses its nearest scroll ancestor, not a second nested viewport.
-			ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Column().Style(style.PaddingX(24), style.PaddingY(8), style.Gap(4)).Children(func() {
 				workspaceServerRow(a, "Device", func() string { return content.Plain(w.server.Device()) })
 				workspaceServerRow(a, "Protocol", func() string { return "protocol " + client.ProtocolVersion() })
-				workspaceServerRow(a, "Connected since", func() string {
+				workspaceServerRow(a, "Connected at", func() string {
 					if l := info.Get(); l.State == client.LiveLink {
 						return workspaceTime(l.At)
 					}
@@ -206,7 +206,9 @@ func (w *WorkspaceState) openServer(a *App, _ Run) {
 				a.text("Type :forget-server after closing this float.", "ui.small", "fg.muted")
 			})
 		},
-		Foot: func() { a.Chip("server.keys", ChipOptions{Region: FloatRegion, Design: "<Esc>", Label: "closes"}) },
+		Foot: func() {
+			a.Chip("server.keys", ChipOptions{Region: FloatRegion, Design: "<Esc>", Label: "closes"}).Style(style.AlignSelf(style.End))
+		},
 		Run: map[keys.CommandID]Handler{"server.keys": func(a *App, r Run) {
 			if cancelBinding(r) {
 				a.CloseFloat()

@@ -10,6 +10,11 @@ import (
 
 const wireProtocol = "1"
 
+// The host sets from=after+1. The largest safe JS from is past all real
+// entries, suppressing the first window without filtering subsequent commits.
+// This is a wire filter, never a held entry ID or a cursor.
+const emptyWindowAfter EntryID = 1<<53 - 2
+
 type wireOutcome uint8
 
 const (

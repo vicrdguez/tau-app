@@ -55,6 +55,27 @@ var sidebarPlaces = [...]struct {
 	{RouteMetrics, "Metrics", "chart"},
 }
 
+func (g *openGroup) visibleItems() []openItem {
+	if g == nil || g.folded {
+		return nil
+	}
+	return g.items
+}
+
+func groupHeading(project client.ProjectID) Target {
+	return Target{Sidebar: SidebarGroup, Project: project}
+}
+
+func (w *WorkspaceState) visibleSidebarItem(t Target) Route {
+	w.changed.Get()
+	r := workspaceItem(t)
+	g := w.group(workspaceProject(r))
+	if len(g.visibleItems()) != 0 && g.find(r) != nil {
+		return r
+	}
+	return Route{}
+}
+
 func (w *WorkspaceState) rows() []sidebarRow {
 	w.changed.Get()
 	var rows []sidebarRow
@@ -64,8 +85,13 @@ func (w *WorkspaceState) rows() []sidebarRow {
 	for _, p := range sidebarPlaces {
 		rows = append(rows, sidebarRow{Target{Place: p.place}, 1, p.label})
 	}
-	for i, g := range w.groups {
-		for _, item := range g.items {
+	for i := range w.groups {
+		g := &w.groups[i]
+		items := g.visibleItems()
+		if len(items) == 0 {
+			rows = append(rows, sidebarRow{groupHeading(g.project), i + 2, content.Plain(string(g.project))})
+		}
+		for _, item := range items {
 			rows = append(rows, sidebarRow{item.route.target(), i + 2, ""})
 		}
 	}
@@ -76,6 +102,7 @@ func (w *WorkspaceState) sidebarScreen() Screen {
 	p := w.opts.Places
 	commands := map[keys.CommandID]Handler{
 		"list.open":           w.activateSidebar,
+		"fold.toggle":         w.toggleGroup,
 		"list.filter_project": func(a *App, r Run) { p.filterPicker(a, r.Target.Place, r.Target) },
 		"toggle.hidden":       func(a *App, r Run) { p.togglePlaceHidden(a, r.Target.Place) },
 		"row.hide": func(a *App, r Run) {
@@ -141,6 +168,10 @@ func (w *WorkspaceState) sidebarSearchStops(m *client.Model) []rowSearchStop {
 
 func (w *WorkspaceState) sidebarWhy(a *App, r Run) string {
 	switch r.Command {
+	case "fold.toggle":
+		if w.foldGroup(r.Target) == nil {
+			return "select an open item or project heading"
+		}
 	case "list.filter_project":
 		switch r.Target.Place {
 		case RouteConversations, RouteTimeline, RouteMetrics:
@@ -169,9 +200,8 @@ func (w *WorkspaceState) sidebarWhy(a *App, r Run) string {
 }
 
 func (w *WorkspaceState) sidebarFailure(a *App, t Target) Target {
-	r := workspaceItem(t)
-	w.changed.Get()
-	if w.find(r) == nil {
+	r := w.visibleSidebarItem(t)
+	if r.Kind == RouteConnect {
 		return Target{}
 	}
 	face := a.Model.Select(func(m *client.Model) itemFace { return workspaceFace(m, r) }).Get()
@@ -196,9 +226,58 @@ func sidebarIndex(rows []sidebarRow, target Target) int {
 	return max(0, slices.IndexFunc(rows, func(r sidebarRow) bool { return r.target == target }))
 }
 
+func (w *WorkspaceState) foldGroup(t Target) *openGroup {
+	if t.Sidebar == SidebarGroup {
+		w.changed.Get()
+		return w.group(t.Project)
+	}
+	return w.group(workspaceProject(w.visibleSidebarItem(t)))
+}
+
+func (w *WorkspaceState) toggleGroup(a *App, r Run) {
+	if g := w.foldGroup(r.Target); g != nil {
+		g.folded = !g.folded
+		w.changed.Set(w.changed.Peek() + 1)
+		w.restoreSidebarTarget(a, a.sidebar.target.Peek())
+		w.saveWorkspace()
+	}
+}
+
+// Restore a cursor even if its old stop is now hidden, expanded or closed.
+func (w *WorkspaceState) restoreSidebarTarget(a *App, t Target) {
+	switch r := workspaceItem(t); {
+	case t.Sidebar == SidebarGroup:
+		if g := w.group(t.Project); g != nil {
+			if items := g.visibleItems(); len(items) != 0 {
+				if current, ok := workspaceRoute(a.Route()); ok && g.find(current) != nil {
+					t = current.target()
+				} else {
+					t = items[0].route.target()
+				}
+			}
+		} else {
+			t = w.sidebarCurrent(a.Route())
+		}
+	case r.Kind != RouteConnect:
+		if w.find(r) != nil {
+			t = w.sidebarCurrent(r)
+		} else {
+			t = w.sidebarCurrent(a.Route())
+		}
+	case t == (Target{}):
+		t = w.sidebarCurrent(a.Route())
+	}
+	a.SetTarget(SidebarRegion, t)
+}
+
 func (w *WorkspaceState) activateSidebar(a *App, r Run) {
 	var command keys.CommandID
 	switch {
+	case r.Target.Sidebar == SidebarGroup:
+		if g := w.group(r.Target.Project); g != nil && g.folded {
+			w.toggleGroup(a, r)
+		}
+		return
 	case r.Target.Sidebar == SidebarFind:
 		command = "find.object"
 	case r.Target.Sidebar == SidebarServer:
@@ -206,7 +285,7 @@ func (w *WorkspaceState) activateSidebar(a *App, r Run) {
 	case r.Target.Place == RouteStart:
 		command = "conv.new"
 	default:
-		if to, ok := workspaceTargetRoute(r.Target); ok && (r.Target.Place != 0 || w.find(to) != nil) {
+		if to, ok := workspaceTargetRoute(r.Target); ok && (r.Target.Place != 0 || to == w.visibleSidebarItem(r.Target)) {
 			a.Show(to)
 		}
 		return
@@ -279,23 +358,13 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 				}
 				return ids
 			}, func(id client.ProjectID) client.ProjectID { return id }, func(project client.ProjectID) {
-				ui.Row().Style(style.MarginTop(10), style.Height(22), style.Shrink(0), style.Align(style.Center), style.PaddingX(sidebarRowPadding)).Children(func() {
-					ui.Show(a.inkPaper, func() {
-						sidebarIcon(a, "folder", 16).Style(style.MarginRight(8))
-					})
-					a.text(content.Plain(string(project)), "sidebar.group", "kind.worker").Style(a.inkPaperStyle(style.FontSize(14)), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
-				})
+				w.sidebarHeading(a, project)
 				ui.Column().Style(style.Shrink(0), a.inkPaperStyle(style.PaddingLeft(24))).Draw(a.drawBranches).Children(func() {
 					ui.For(func() []Route {
 						w.changed.Get()
 						var routes []Route
-						for _, g := range w.groups {
-							if g.project == project {
-								for _, i := range g.items {
-									routes = append(routes, i.route)
-								}
-								break
-							}
+						for _, i := range w.group(project).visibleItems() {
+							routes = append(routes, i.route)
 						}
 						return routes
 					}, func(r Route) Route { return r }, func(r Route) { w.sidebarItem(a, r) })
@@ -314,13 +383,47 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 	})
 }
 
-// The group owns the whole guide, ending at the middle of its last row.
+func (w *WorkspaceState) sidebarHeading(a *App, project client.ProjectID) {
+	t := groupHeading(project)
+	title := content.Plain(string(project))
+	folded := func() bool {
+		w.changed.Get()
+		g := w.group(project)
+		return g != nil && g.folded
+	}
+	// mygo's Expanded doesn't mark the button as expandable, so describe both states.
+	heading := w.sidebarBand(a, t).Style(style.Height(22), style.MarginTop(10), style.Gap(sidebarItemGap)).
+		Role(ui.RoleButton).Label("Open items for " + title).Focusable().KeepFocus().Expanded(func() bool { return !folded() }).
+		Description(func() string {
+			if folded() {
+				return "Collapsed"
+			}
+			return "Expanded"
+		}).
+		OnClick(func() {
+			a.dispatch(a.sidebar, Run{Run: keys.Run{Command: "fold.toggle"}, Route: a.Route(), Target: t, Click: true})
+		})
+	ui.Show(folded, func() {
+		a.hintTargetAt(SidebarRegion, t, heading, sidebarRowPadding+sidebarItemIconSize+sidebarItemGap)
+	})
+	heading.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if folded() {
+				return sidebarIcons()["chevron-right"]
+			}
+			return sidebarIcons()["chevron-down"]
+		}).Style(style.Size(sidebarItemIconSize), style.Shrink(0), style.TextColor(a.paint("fg.muted"))).AccessHidden(true)
+		a.text(title, "sidebar.group", "kind.worker").Style(a.inkPaperStyle(style.FontSize(14)), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+	})
+}
+
+// The group owns the whole guide, ending at the middle of its last visible row.
 func (a *App) drawBranches(p *ui.Painter, box ui.Rect) {
 	if !a.theme.Peek().inkPaper() || box.H < sidebarRowHeight {
 		return
 	}
 	line := p.Theme().Border
-	x := box.X + sidebarRowPadding + sidebarIconSize/2 + .5
+	x := box.X + sidebarRowPadding + sidebarItemIconSize/2 + .5
 	last := box.Y + box.H - sidebarRowHeight/2
 	p.Line(x, box.Y, x, last, 1, line)
 	for y := box.Y + sidebarRowHeight/2; y <= last; y += sidebarRowHeight {
@@ -329,7 +432,7 @@ func (a *App) drawBranches(p *ui.Painter, box ui.Rect) {
 }
 
 func sidebarOn(a *App, t Target) bool {
-	return sidebarCurrent(a.Route()) == t || a.Target(SidebarRegion) == t && a.focusSidebar.Get()
+	return a.workspace.sidebarCurrent(a.Route()) == t || a.Target(SidebarRegion) == t && a.focusSidebar.Get()
 }
 
 func (w *WorkspaceState) sidebarBand(a *App, t Target) ui.Element {
@@ -359,7 +462,7 @@ func (w *WorkspaceState) sidebarBand(a *App, t Target) ui.Element {
 }
 
 func sidebarTextToken(a *App, t Target) string {
-	if sidebarCurrent(a.Route()) == t {
+	if a.workspace.sidebarCurrent(a.Route()) == t {
 		return "fg.default"
 	}
 	return "fg.alt"
@@ -485,15 +588,17 @@ func (w *WorkspaceState) countTag(a *App, mark, token, singular, plural string, 
 
 var sidebarIcons = sync.OnceValue(func() map[string]*ui.SVG {
 	paths := map[string]string{
-		"sun":      `M11.25 8a3.25 3.25 0 1 1-6.5 0 3.25 3.25 0 1 1 6.5 0ZM8 0v2.5M8 13.5V16M0 8h2.5M13.5 8H16M2.4 2.4l1.7 1.7m7.8 7.8 1.7 1.7M2.4 13.6l1.7-1.7m7.8-7.8 1.7-1.7`,
-		"moon":     `M6.3 1.9A6.3 6.3 0 1 0 14.1 9.7a6.3 6.3 0 0 1-7.8-7.8Z`,
-		"home":     `M2 7 8 2l6 5v7h-4v-4H6v4H2z`,
-		"chat":     `M2 2h12v9H7l-3 3v-3H2z`,
-		"time":     `M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM8 4v4l3 2`,
-		"folder":   `M1.5 4h5l1.5 2h6.5v7h-13z`,
-		"chart":    `M2 2v12h12M5 12V8h2v4zm4 0V4h2v8z`,
-		"server":   `M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4M7 10v4`,
-		"decision": `M8 2l6 6-6 6-6-6z`,
+		"sun":           `M11.25 8a3.25 3.25 0 1 1-6.5 0 3.25 3.25 0 1 1 6.5 0ZM8 0v2.5M8 13.5V16M0 8h2.5M13.5 8H16M2.4 2.4l1.7 1.7m7.8 7.8 1.7 1.7M2.4 13.6l1.7-1.7m7.8-7.8 1.7-1.7`,
+		"moon":          `M6.3 1.9A6.3 6.3 0 1 0 14.1 9.7a6.3 6.3 0 0 1-7.8-7.8Z`,
+		"home":          `M2 7 8 2l6 5v7h-4v-4H6v4H2z`,
+		"chat":          `M2 2h12v9H7l-3 3v-3H2z`,
+		"time":          `M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM8 4v4l3 2`,
+		"folder":        `M1.5 4h5l1.5 2h6.5v7h-13z`,
+		"chart":         `M2 2v12h12M5 12V8h2v4zm4 0V4h2v8z`,
+		"server":        `M2 4h12M2 8h12M2 12h12M5 2v4m6 0v4M7 10v4`,
+		"decision":      `M8 2l6 6-6 6-6-6z`,
+		"chevron-down":  `M4 6l4 4 4-4`,
+		"chevron-right": `M6 4l4 4-4 4`,
 	}
 	icons := make(map[string]*ui.SVG, len(paths))
 	for k, path := range paths {

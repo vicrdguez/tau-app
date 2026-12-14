@@ -42,6 +42,7 @@ type SidebarTarget uint8
 const (
 	SidebarFind SidebarTarget = iota + 1
 	SidebarServer
+	SidebarGroup // Project scopes the OPEN disclosure, distinct from a project row
 )
 
 // Target is the stable identity of a cursor stop. Entry, Call and Choice can
@@ -153,7 +154,11 @@ func (a *App) land(to spot, restore bool) bool {
 			return false
 		}
 		a.FocusSidebar()
-		a.SetTarget(SidebarRegion, to.target)
+		if a.workspace != nil {
+			a.workspace.restoreSidebarTarget(a, to.target)
+		} else {
+			a.SetTarget(SidebarRegion, to.target)
+		}
 		return true
 	}
 	s := a.pages.screen(to.route.Kind)
@@ -259,6 +264,8 @@ func (a *App) shellHandlers() map[keys.CommandID]Handler {
 		"jump.forward":   func(a *App, r Run) { a.jump(r, false) },
 		"sidebar.focus":  func(a *App, _ Run) { a.FocusSidebar() },
 		"sidebar.leave":  func(a *App, _ Run) { a.FocusStage() },
+		"sidebar.narrow": func(a *App, _ Run) { a.resizeSidebarBy(-sidebarStep) },
+		"sidebar.widen":  func(a *App, _ Run) { a.resizeSidebarBy(sidebarStep) },
 		"float.close":    func(a *App, _ Run) { a.leaveFieldOrSidebar() },
 		"toggle.sidebar": func(a *App, _ Run) { a.toggleSidebar() },
 	}

@@ -42,6 +42,15 @@
           };
         in
         {
+          android = import ./nix/android.nix {
+            inherit
+              nixpkgs
+              pkgs
+              go
+              release
+              root
+              ;
+          };
           inherit
             pkgs
             go
@@ -64,7 +73,15 @@
           default = app "${s.release.package}/bin/tau";
         }
       ) perSystem;
-      devShells = lib.mapAttrs (_: s: { default = s.commands.shell; }) perSystem;
+      devShells = lib.mapAttrs (
+        system: s:
+        {
+          default = s.commands.shell;
+        }
+        // lib.optionalAttrs (system == "aarch64-darwin") {
+          android = s.android.shell;
+        }
+      ) perSystem;
       packages = lib.mapAttrs (
         _: s:
         {
@@ -73,6 +90,7 @@
         }
         // lib.optionalAttrs s.pkgs.stdenv.isDarwin {
           app = s.release.bundle;
+          inherit (s.android) apk;
         }
       ) perSystem;
       checks = lib.mapAttrs (

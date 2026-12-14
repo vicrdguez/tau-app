@@ -28,6 +28,8 @@ func (w *WorkspaceState) itemRoutes() []Route {
 
 func workspaceItem(t Target) Route {
 	switch {
+	case t.Sidebar != 0:
+		return Route{}
 	case t.Conv.ID != 0 && t.Conv.Project != "":
 		return Route{Kind: RouteConversation, Conversation: t.Conv}
 	case t.Decision.ID != "" && t.Decision.Project != "":
@@ -38,8 +40,13 @@ func workspaceItem(t Target) Route {
 	return Route{}
 }
 
-func sidebarCurrent(r Route) Target {
+func (w *WorkspaceState) sidebarCurrent(r Route) Target {
 	if item, ok := workspaceRoute(r); ok {
+		w.changed.Get()
+		project := workspaceProject(item)
+		if g := w.group(project); g != nil && g.folded {
+			return groupHeading(project)
+		}
 		return item.target()
 	}
 	switch r.Kind {
@@ -79,7 +86,7 @@ func (w *WorkspaceState) close(a *App, r Run) {
 	toClose, _ := workspaceRoute(a.Route())
 	fromSidebar := a.Focus() == SidebarRegion && len(r.Keys) == 1 && r.Keys[0] == "x"
 	if fromSidebar {
-		toClose = workspaceItem(r.Target)
+		toClose = w.visibleSidebarItem(r.Target)
 	}
 	routes := w.itemRoutes()
 	i := slices.Index(routes, toClose)
@@ -94,7 +101,7 @@ func (w *WorkspaceState) close(a *App, r Run) {
 	} else if i > 0 {
 		next = routes[i-1]
 	}
-	gi := slices.IndexFunc(w.groups, func(g openGroup) bool { return g.project == workspaceProject(toClose) })
+	gi := w.groupIndex(workspaceProject(toClose))
 	g := &w.groups[gi]
 	j := slices.IndexFunc(g.items, func(item openItem) bool { return item.route == toClose })
 	g.items = slices.Delete(g.items, j, j+1)
@@ -108,8 +115,11 @@ func (w *WorkspaceState) close(a *App, r Run) {
 	}
 	if shown, _ := workspaceRoute(a.Route()); shown == toClose {
 		a.Show(next)
-	} else if fromSidebar {
-		a.SetTarget(SidebarRegion, sidebarCurrent(next))
+	}
+	if fromSidebar {
+		w.restoreSidebarTarget(a, next.target())
+	} else {
+		w.restoreSidebarTarget(a, a.sidebar.target.Peek())
 	}
 }
 
@@ -371,12 +381,11 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 		return
 	}
 	item := func(t Target) (Route, bool) {
-		to, ok := workspaceRoute(workspaceItem(t))
+		to := workspaceItem(t)
 		if from == SidebarRegion {
-			w.changed.Get()
-			ok = ok && w.find(to) != nil
+			to = w.visibleSidebarItem(t)
 		}
-		return to, ok && t == to.target()
+		return to, to.Kind != RouteConnect && t == to.target()
 	}
 	if _, ok := item(r.Target); !ok {
 		a.Say("No item to peek")
@@ -429,20 +438,25 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 			if from != SidebarRegion {
 				return // a standalone Start stop has no neighbours
 			}
-			routes := w.itemRoutes()
-			i := slices.Index(routes, workspaceItem(a.sidebar.drawn))
-			if i < 0 {
-				return
-			}
+			dir := 1
 			switch r.Keys[0] {
 			case "j":
-				i = min(i+1, len(routes)-1)
 			case "k":
-				i = max(i-1, 0)
+				dir = -1
 			default:
 				return
 			}
-			a.SetTarget(SidebarRegion, routes[i].target())
+			rows := w.rows()
+			i := slices.IndexFunc(rows, func(row sidebarRow) bool { return row.target == a.sidebar.drawn })
+			if i < 0 {
+				return
+			}
+			for i += dir; i >= 0 && i < len(rows); i += dir {
+				if workspaceItem(rows[i].target).Kind != RouteConnect {
+					a.SetTarget(SidebarRegion, rows[i].target)
+					break
+				}
+			}
 		}},
 	})
 }

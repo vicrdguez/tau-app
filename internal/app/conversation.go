@@ -310,7 +310,10 @@ func (v *conversationView) registerHint(t Target, el ui.Element) {
 func (v *conversationView) title(name func() label) {
 	a := v.a
 	ui.Column().Style(style.PaddingLeft(40), style.PaddingRight(16), style.PaddingTop(28), style.PaddingBottom(24), style.Gap(4), style.Shrink(0)).Children(func() {
-		ui.Text(func() string { return name().Text }).Style(textStyle("title.page", a.theme.Get), style.SingleLine(true), style.TextColor(func() style.Color {
+		ui.Text(func() string {
+			l := name()
+			return readerConversationTitle(l.Text, l.Muted)
+		}).Style(textStyle("title.page", a.theme.Get), style.SingleLine(true), style.TextColor(func() style.Color {
 			if name().Muted {
 				return a.Color("fg.muted")
 			}
@@ -343,15 +346,15 @@ func (v *conversationView) title(name func() label) {
 
 func (v *conversationView) stateCopy() string {
 	f := v.facts.Get()
+	if f.refusal.Code != "" {
+		return "conversation unavailable · " + content.Plain(f.refusal.Code)
+	}
 	if !f.seen.Present {
-		if f.refusal.Code != "" {
-			return "conversation unavailable · " + content.Plain(f.refusal.Code)
-		}
 		return "Nothing received from this conversation yet"
 	}
 	state := string(f.run.State)
 	if state == "" {
-		state = "idle"
+		state = "Run state unknown"
 	}
 	if f.run.State == client.Failed {
 		state = "run failed"

@@ -254,6 +254,7 @@ type placeGrid struct {
 	ext, detail, time  bool
 	stamp, after, kind float32
 	project, id        float32
+	model              bool // a Home model slot fits, even before it has content
 	label, headRoom    float32
 	day                time.Time
 }
@@ -351,6 +352,7 @@ func (g *placeGrid) fitHomeWork(width float32, rows []placeRow) {
 	// short prefix even after the member indent, not a full reading column.
 	// When the facts really don't fit, drop time, then extension, then detail.
 	const labelMin = 40
+	g.model = base-conversationModel-conversationGap-indent >= labelMin
 	if label()-indent < labelMin {
 		g.time = false
 	}

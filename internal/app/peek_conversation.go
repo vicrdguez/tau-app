@@ -17,9 +17,12 @@ func peekConversation(a *App, ref client.ConvRef, read func() PlacePeek) {
 	face := a.Model.Select(func(m *client.Model) itemFace { return workspaceConvFace(m, ref) })
 	peekHeading(a, func() string {
 		if read != nil {
-			return cmp.Or(read().Title, face.Get().text, "empty conversation")
+			if title := read().Title; title != "" && title != emptyConversationLabel {
+				return title
+			}
 		}
-		return cmp.Or(face.Get().text, "empty conversation")
+		f := face.Get()
+		return readerConversationTitle(f.text, f.muted)
 	}).Style(style.TextColor(func() style.Color {
 		if face.Get().muted {
 			return a.Color("fg.muted")
@@ -41,6 +44,9 @@ func peekConversation(a *App, ref client.ConvRef, read func() PlacePeek) {
 	peekFacts(a, facts.Get)
 	state := a.Model.Select(func(m *client.Model) string {
 		c := heldPeekConv(m, ref)
+		if c.StreamRefusal.Code != "" {
+			return cmp.Or(content.Plain(c.StreamRefusal.Message), "conversation unavailable · "+content.Plain(c.StreamRefusal.Code))
+		}
 		var text string
 		switch c.Live.State {
 		case client.Running:
@@ -50,11 +56,16 @@ func peekConversation(a *App, ref client.ConvRef, read func() PlacePeek) {
 		case client.Idle, client.Stopped:
 			text = string(c.Live.State)
 		default:
-			text = cmp.Or(content.Plain(c.StreamRefusal.Message), nothingReceived)
+			text = nothingReceived
+			if c.ReceivedAt.Present {
+				text = "Run state unknown"
+			}
 		}
 		return strings.Join(nonempty(text, peekFreshness(c.StreamLive, c.ReceivedAt)), " · ")
 	})
 	peekFacts(a, state.Get).Style(style.MarginTop(10))
+	history := a.Model.Select(func(m *client.Model) string { return conversationHistory(heldPeekConv(m, ref)) })
+	ui.Show(func() bool { return history.Get() != "" }, func() { peekFacts(a, history.Get).Role(ui.RoleStatus) })
 	failure := a.Model.Select(func(m *client.Model) string { return heldPeekConv(m, ref).Live.Detail })
 	ui.Show(func() bool { return failure.Get() != "" }, func() {
 		ui.Text(func() string { return peekLiteral(failure.Get()) }).Style(Type("mono.small").Style(), style.TextColor(a.paint("fg.alt")), style.MarginTop(12))

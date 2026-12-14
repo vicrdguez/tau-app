@@ -30,7 +30,10 @@ const (
 	olderCall
 	labelCall
 	failureProbe
+	homeModelProbe
 )
+
+func (k readKind) isProbe() bool { return k == failureProbe || k == homeModelProbe }
 
 type readKey struct {
 	kind     readKind
@@ -47,6 +50,10 @@ type request struct {
 	key             readKey
 	stream          streamKey
 	after, min, max EntryID
+	compact         bool
+	recentFirst     bool // this history request is backed by a real omitted entry
+	olderOldest     EntryID
+	limit           int
 	cursor          string
 	write           writeCall
 	check           answerCheck
@@ -89,7 +96,7 @@ func (r request) name() string {
 			return "metrics"
 		case gapCall, olderCall, labelCall:
 			return "history"
-		case failureProbe:
+		case failureProbe, homeModelProbe:
 			return "open"
 		}
 	}
@@ -112,7 +119,11 @@ type readBody struct {
 
 func (r request) body() readBody {
 	if r.op == streamOp {
-		return readBody{Project: r.stream.project, Conversation: r.stream.conv, After: r.after}
+		after := r.after
+		if r.compact {
+			after = emptyWindowAfter
+		}
+		return readBody{Project: r.stream.project, Conversation: r.stream.conv, After: after}
 	}
 	b := readBody{Project: r.key.project, Cursor: r.cursor}
 	switch r.key.kind {
@@ -120,8 +131,8 @@ func (r request) body() readBody {
 		b.Limit = 500
 	case decisionCall:
 		b.Project, b.Decision = r.key.decision.Project, r.key.decision.ID
-	case failureProbe:
-		b.Project, b.Conversation = r.key.conv.Project, r.key.conv.ID
+	case failureProbe, homeModelProbe:
+		b.Project, b.Conversation, b.After = r.key.conv.Project, r.key.conv.ID, emptyWindowAfter
 	case metricsCall:
 		q := r.key.query
 		start := metricStart(q, r.at)
@@ -132,6 +143,9 @@ func (r request) body() readBody {
 		b.Order, b.Limit = "ascending", 100
 		if r.key.kind == olderCall {
 			b.Order = "descending"
+			if r.limit != 0 {
+				b.Limit = r.limit
+			}
 		}
 		if r.key.kind == labelCall {
 			b.Limit = 10
@@ -248,6 +262,10 @@ func fetchHistory(r request, call func(request) wireReply) readResult {
 	for {
 		reply := call(p.request)
 		if p.restart(reply) {
+			if r.key.kind == olderCall {
+				// The old cursor is gone, but its already loaded entries are not.
+				p.request.max = r.olderOldest - 1
+			}
 			out, pages = historyRead{}, 0
 			continue
 		}
@@ -260,13 +278,13 @@ func fetchHistory(r request, call func(request) wireReply) readResult {
 		}
 		for _, e := range part.Entries {
 			// A fork can hold inherited entries with their original conversation IDs.
-			if r.min != 0 && e.ID < r.min || r.max != 0 && e.ID > r.max {
+			if r.min != 0 && e.ID < r.min || p.request.max != 0 && e.ID > p.request.max {
 				return readResult{message: "The server returned entries outside the history request."}
 			}
 		}
 		switch r.key.kind {
 		case olderCall:
-			return readResult{value: part}
+			return decodeOlderPage(p.request, part)
 		case labelCall:
 			pages++
 			text, found := firstInput(part.Entries, part.Blocks)
@@ -318,6 +336,7 @@ type readTask struct {
 	due, tried Stamp
 	watched    bool // metrics only; retain an in-flight reply even when unwatched
 	once       bool // independent decision request, kept across canceled attempts
+	limit      int  // nonzero only for an automatic Older page
 }
 
 func (m *Model) queue(key readKey, at Stamp) {
@@ -405,9 +424,23 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 	key := r.key
 	r.id, r.due, r.once = 0, Stamp{}, false
 	if v.value != nil || v.authenticated {
-		m.authorized()
+		// A display hint cannot lift a write fence. FM8 retains its existing
+		// authorization semantics for authenticated failure classification.
+		if key.kind != homeModelProbe {
+			m.authorized()
+		}
 	} else if v.refusal.Code == "unauthorized" {
 		m.unauthorized(v.refusal, at)
+	}
+	if key.kind.isProbe() {
+		m.reads = without(m.reads, i)
+		m.probeResult(key, v)
+		return
+	}
+	if key.kind == olderCall {
+		m.reads = without(m.reads, i)
+		m.olderResult(r, v, at, fx)
+		return
 	}
 	switch key.kind {
 	case conversationsRead:
@@ -444,20 +477,11 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 			r.due = Stamp{}
 		}
 	case historyRead:
-		m.history(key, data)
+		m.gapHistory(key.conv, data)
 	case labelResult:
 		if data.found {
 			m.saveLabel(key.conv, data.text)
 		}
-	}
-
-	if key.kind == failureProbe {
-		state, _ := v.value.(RunState)
-		if state == Failed || state == Stopped {
-			m.setPolledFailure(key.conv, state, true)
-		}
-		// Inconclusive: drop this attempt without scheduling a retry. The next
-		// complete poll can try again if the row still needs classification.
 	}
 
 	// Result handlers can change the task list. Re-find this slot before replacing it.
@@ -476,8 +500,6 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 		switch key.kind {
 		case gapCall:
 			r.due = later(at, conversationsMS)
-		case olderCall:
-			m.updateConv(key.conv, func(c *Conv) { c.OlderPending = false })
 		case optionsCall:
 			m.updateProject(key.project, func(p *Project) { p.OptionsRefusal = v.refusal })
 		case telemetryCall:
@@ -549,10 +571,24 @@ func (m *Model) readEnabled(r readTask) bool {
 	}
 }
 
+const maxBackgroundProbes = 3
+
 func (m *Model) startReads(at Stamp, fx *[]effect) {
+	free := maxBackgroundProbes
+	for _, r := range m.reads {
+		if r.id != 0 && r.key.kind.isProbe() {
+			free--
+		}
+	}
 	for i, r := range m.reads {
 		if r.id != 0 || !due(r.due, at) || !m.readEnabled(r) {
 			continue
+		}
+		if r.key.kind.isProbe() {
+			if free == 0 {
+				continue
+			}
+			free--
 		}
 		req := request{op: readOp, key: r.key, at: at}
 		switch r.key.kind {
@@ -561,7 +597,8 @@ func (m *Model) startReads(at Stamp, fx *[]effect) {
 			req.min, req.max = g.after+1, g.before
 		case olderCall:
 			c, _ := m.conv(r.key.conv)
-			req.max, req.cursor = c.olderMax, c.olderCursor
+			req.max, req.cursor, req.olderOldest, req.limit = c.older.max, c.older.cursor, c.older.oldest, r.limit
+			req.recentFirst = c.older.before != 0 && c.older.oldest == 0
 		}
 		req.id = m.nextID()
 		r.id, r.tried, r.due = req.id, at, Stamp{}

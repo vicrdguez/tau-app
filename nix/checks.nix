@@ -15,6 +15,7 @@
           inherit root;
           fileset = pkgs.lib.fileset.unions [
             release.sourceFiles
+            (root + /mobile)
             (root + /design/failure-catalogue.md)
             (root + /design/tools/keymap-mutants.toml)
           ];

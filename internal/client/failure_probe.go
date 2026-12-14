@@ -14,22 +14,28 @@ func probeRun(ctx context.Context, w *wireTransport, r request) event {
 	defer cancel()
 	ref := r.key.conv
 	r.stream = streamKey{kind: openStream, project: ref.Project, conv: ref.ID}
-	var state RunState
+	var result readResult
 	end := w.stream(ctx, r.name(), r.encode(), func(u wireUpdate) error {
 		f, err := projectFrame(r, u)
 		if err != nil {
 			return err
 		}
-		if live := f.window.Conv.Live; conclusiveFailure(live) {
-			state = live.State
+		c := f.window.Conv
+		result.authenticated = true
+		switch r.key.kind {
+		case failureProbe:
+			if conclusiveFailure(c.Live) {
+				result.value = c.Live.State
+			}
+		case homeModelProbe:
+			if c.Live.State == Running && c.Agent.Model != "" {
+				result.value = c.Agent.Model
+			}
 		}
 		return errProbeComplete // exits the wire loop and closes the body before posting
 	}, nil)
 	if end.err == errProbeComplete {
-		if state == UnknownRunState {
-			return readResult{authenticated: true}
-		}
-		return readResult{value: state}
+		return result
 	}
 	if end.reason == wireEndRevoked {
 		return streamEnd{reason: end.reason}
@@ -71,7 +77,7 @@ func (m *Model) reconcileFailureProbes(project ProjectID, rows []ConvRow, at Sta
 			probes[r.Ref] = unchanged
 		}
 	}
-	m.dropFailureProbes(fx, func(ref ConvRef) bool { return ref.Project == project && !probes[ref] })
+	m.dropProbes(failureProbe, fx, func(ref ConvRef) bool { return ref.Project == project && !probes[ref] })
 	for _, row := range rows {
 		if _, needed := probes[row.Ref]; needed {
 			m.queue(readKey{kind: failureProbe, conv: row.Ref}, at)
@@ -79,9 +85,9 @@ func (m *Model) reconcileFailureProbes(project ProjectID, rows []ConvRow, at Sta
 	}
 }
 
-func (m *Model) dropFailureProbes(fx *[]effect, drop func(ConvRef) bool) {
+func (m *Model) dropProbes(kind readKind, fx *[]effect, drop func(ConvRef) bool) {
 	m.reads = filterRows(m.reads, func(r readTask) bool {
-		if r.key.kind != failureProbe || !drop(r.key.conv) {
+		if r.key.kind != kind || !drop(r.key.conv) {
 			return true
 		}
 		if r.id != 0 {

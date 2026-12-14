@@ -84,15 +84,69 @@ func (r *ConversationReader) body() {
 		padding = 0
 	}
 	ui.Column().Style(style.Grow(1), style.MinHeight(0), style.PaddingX(padding), r.bg("surface.read"), r.fg("fg.default")).Children(func() {
-		ui.Column().Style(style.Width(style.Percent(100)), maxWidth, style.AlignSelf(style.Center), style.Grow(1), style.MinHeight(0)).Children(func() {
+		scroll := ui.NewScrollState()
+		column := ui.Column().Style(style.Width(style.Percent(100)), maxWidth, style.AlignSelf(style.Center), style.Grow(1), style.MinHeight(0))
+		column.OnScroll(func(e ui.ScrollEvent) bool {
+			// Observe the upward input before the list moves, even with no
+			// scroll room. Inertia must not start another history read.
+			if !e.Momentum && e.DY < 0 && e.Y >= 0 && e.Y < r.list.LayoutBounds().H && scroll.Y()+e.DY <= 0 {
+				r.requestOlder(false)
+			}
+			return false // Keep the list's native scrolling and anchor.
+		}).Children(func() {
 			ui.Box().Style(style.Grow(1), style.MinHeight(0)).Placer(readerViewport{r}).Children(func() {
 				r.list = ui.List(func() []item {
 					r.holdIfPaused()
 					return r.visible.Get()
 				}, func(i item) ReaderStop { return i.Key }, r.drawRow).FollowEnd()
-				r.list.Label("Conversation transcript").Style(style.PaddingLeft(readerGutter), style.PaddingBottom(8))
+				r.list.Label("Conversation transcript").Style(style.PaddingLeft(readerGutter), style.PaddingBottom(8)).TrackScroll(scroll)
 			})
+			r.historyLine()
 			r.workingLine(ctx)
+		})
+	})
+}
+
+// Transcript availability is independent of first-input labels and the
+// streaming tail. A retry may retain the last error while its page is pending.
+func conversationHistory(c client.Conv) string {
+	switch {
+	case c.StreamRefusal.Code != "" || !c.ReceivedAt.Present:
+		return ""
+	case c.OlderPending:
+		return "Loading conversation history…"
+	case c.OlderError != "":
+		return "Could not load conversation history · " + content.Plain(c.OlderError)
+	case len(c.Entries) != 0:
+		return ""
+	case !c.OlderDone:
+		return "Conversation history not loaded"
+	case !c.Live.Writing && len(c.Tail) == 0:
+		return "No messages yet"
+	default:
+		return ""
+	}
+}
+
+func (r *ConversationReader) historyLine() {
+	type line struct {
+		text  string
+		retry bool
+	}
+	status := r.store.Select(func(m *client.Model) line {
+		c := r.conv(m)
+		return line{conversationHistory(c), c.OlderError != "" && canRequestOlder(m, c)}
+	})
+	ui.Show(func() bool { return status.Get().text != "" }, func() {
+		ui.Row().Style(style.Align(style.Center), style.PaddingLeft(readerGutter+readerLane), style.PaddingRight(readerLane),
+			style.PaddingBottom(8), style.Gap(8), style.Shrink(0)).Children(func() {
+			ui.Text(func() string { return status.Get().text }).Role(ui.RoleStatus).
+				Style(Type("ui.small").Style(), r.fg("fg.alt"), style.MinWidth(0), style.Shrink(1)).Unselectable()
+			if r.options.OnAction != nil {
+				ui.Show(func() bool { return status.Get().retry }, func() {
+					ui.Button("Retry history").Style(style.Shrink(0)).OnClick(func() { r.requestOlder(true) })
+				})
+			}
 		})
 	})
 }
@@ -611,19 +665,15 @@ func (r *ConversationReader) workingLine(ctx *ui.Context) {
 		})
 		ui.Spacer()
 		ui.Show(func() bool { return r.nav.paused.Get() || !r.list.AtEnd() }, func() {
-			newest := func(c client.Conv) client.EntryID {
-				if len(c.Entries) != 0 {
-					return c.Entries[len(c.Entries)-1].ID
-				}
-				return 0
-			}
-			stamp := r.store.Select(func(m *client.Model) bool { return r.conv(m).ReceivedAt.Present })
-			baseline := ui.NewSignal(newest(r.convModel()))
-			if !stamp.Peek() {
-				// History received on first open is not activity since pause.
-				ui.Watch(stamp.Get, func(present, _ bool) {
+			c := r.convModel()
+			baseline := ui.NewSignal(c.LatestKnownEntry())
+			if !c.ReceivedAt.Present {
+				// If we paused before the first frame, its history is also
+				// part of the baseline, even when it hasn't arrived yet.
+				received := r.store.Select(func(m *client.Model) bool { return r.conv(m).ReceivedAt.Present })
+				ui.Watch(received.Get, func(present, _ bool) {
 					if present {
-						baseline.Set(newest(r.convModel()))
+						baseline.Set(r.convModel().LatestKnownEntry())
 					}
 				})
 			}

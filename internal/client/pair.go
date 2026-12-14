@@ -222,7 +222,8 @@ func dialWire(ctx context.Context, s local.Server) (*wireTransport, handshakeRes
 			incompatible: errors.As(reply.err, &protocol),
 		}
 	}
-	return w, handshakeResult{ready: true, probeOpen: slices.Contains(calls, "open"), capabilities: Capabilities{
+	open := slices.Contains(calls, "open")
+	return w, handshakeResult{ready: true, probeOpen: open, compactOpen: open && slices.Contains(calls, "history"), capabilities: Capabilities{
 		PutAttachment: slices.Contains(calls, "putAttachment"),
 		GetAttachment: slices.Contains(calls, "getAttachment"),
 	}}

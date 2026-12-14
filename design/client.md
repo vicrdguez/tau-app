@@ -1,6 +1,6 @@
 # Connection truth
 
-How the desktop client talks to a tau server, and what it tells the user when the link or the server does not cooperate. `spec.md` says where each of these shows on screen. The protocol itself is `docs/core/protocol.md`; the server's behaviour is `packages/host/src`. Where this file and those disagree, those win, and this file is wrong.
+How the client talks to a tau server, and what it tells the user when the link or the server does not cooperate. `spec.md` says where each of these shows on screen. The protocol itself is `docs/core/protocol.md`; the server's behaviour is `packages/host/src`. Where this file and those disagree, those win, and this file is wrong.
 
 Citations are `file:line` in the tau core at `render-core` `b6bc814` (2026-11-14); `README.md` says where those files live now.
 
@@ -105,15 +105,21 @@ The start page's draft clears, and this device records the project and workflow 
 |---|---|---|
 | `inbox` | always, while connected | `{}` |
 | `timeline` | always, one per project | `{project, after?}` |
-| `open` | one, for the conversation the stage shows. An open item that isn't shown holds no stream: it keeps its entries, reopens with `after` when shown again (§3.4), and its sidebar mark comes from the poll (§5) | `{project, conversation, after?}` |
-| `open` | one more for the peek, while the cursor rests on a conversation, event or running row | as above |
+| `open` | one, for the conversation the stage shows. A hidden open item keeps its entries but holds no stream of its own. It resumes when shown again (§3.4); its sidebar mark comes from the poll (§5). | `{project, conversation, after?}` |
+| `open` | one more for the desktop peek, while the cursor rests on a conversation, event or running row | as above |
+
+The one-shot `open` probes in §5.3 are reads, not held streams.
 
 ### 3.2 Frames and ops
 
 - The first frame is `{"ops":[["r", value]]}` and **replaces the value** (`streams.ts:58`, `protocol.md:127`). That is the state now.
 - Later frames are `{"ops": [ … ]}`. Apply them in order: `r` replace, `s` set, `d` delete, `a` append text, `t` drop leading text, `p` splice an array, `m` reorder (`protocol.md:131-139`). Refuse the path segments `__proto__`, `constructor`, `prototype`. Apply ops generically: a change to an inbox entry may come as one `s` on the subject or as field-level ops.
 - `inbox`'s value is `{ "<project>": { "<subject>": {id, title, requestedAt, conversation} } }`. A project bound while the stream is open arrives as an `s` op on `[project]` (`inbox.ts:69-77`). One store's failed watch ends the whole stream with `failed` (`inbox.ts:59-66`).
-- `open`'s and `timeline`'s value is pi-durable 1.5.2's `ConversationView`: `conversation`, `entries` (a window: the newest 50, growing to 100, then dropping its oldest), `before`, and `docs` (`pi.agent`, `pi.inbox`, `pi.live`, `pi.provider`, `pi.usage`) (`protocol.md:146-150`).
+- `open` and `timeline` return a `ConversationView`: `conversation`, `entries`, `before`, and `docs` (`pi.agent`, `pi.inbox`, `pi.live`, `pi.provider`, `pi.usage`) (`protocol.md:146-150`). An ordinary first window holds up to the newest 50 entries. The window can grow to 100 and then drop its oldest. An `after` filter can narrow or deliberately empty the first window.
+
+**Compact cold open.** On desktop and phone, a cold live `open` with no held entries uses an `after` filter past all real entry IDs when the server supports `open` and `history`. The filter suppresses only the initial entries, not later commits. It is never a held ID, a history bound, or a cursor. Show current state and live text as soon as the authenticated, matching frame arrives. Do not wait for history or the label lookup.
+
+Only a deliberately empty first window with a real `before` starts recent history. Request descending `history` with `maxEntryId` equal to that `before` and show up to six entries as soon as they arrive. While the conversation is shown, follow `next` in pages of up to six. Stop when the latest `pi.user` prompt is present, the start of history is reached, or 50 entries in total have arrived through automatic paging. The final request must fit the remaining budget. With no real `before` in an empty first window, there is no older history to fetch. An ordinary first window, including a timeline or Demo fixture window, starts no automatic descending history.
 
 ### 3.3 Entries are kept by ID; the gap rule
 
@@ -122,16 +128,22 @@ The client keeps every entry it has seen, by ID. The window dropping its oldest 
 **Gap rule** (`protocol.md:152`, as the host's own test client does it, `packages/host/test/helpers.ts:235-243`): for each frame of `open` or `timeline`,
 
 1. take `held`, the newest entry ID of that conversation the client held **before** applying the frame;
-2. if nothing of that conversation was held (`held` is none), **skip**: a first open shows the window and pages older entries only when the user scrolls back;
+2. if nothing of that conversation was held (`held` is none), skip the ordinary gap read. See §3.4 for the case of a retried compact open;
 3. otherwise, if the frame's `before` is newer than `held`, call `history {project, conversation, minEntryId: held + 1, maxEntryId: before, order: "ascending", limit: 100}` and follow `next` until it is absent.
 
 While it runs, the view shows one chrome line where the gap is: `fetching entries missed while away…`. For `timeline` the conversation is the log's, named by the value's `conversation.id` (`protocol.md:158`).
 
-**Scrolling back** past the oldest held entry pages `history` with `order: "descending"`, `maxEntryId` the oldest held minus one, and the cursor `next`. A cursor is opaque; send it back unchanged to the same call (`protocol.md` "A cursor is an opaque string").
+**Explicit Older.** After automatic paging stops, moving to the top of the transcript on desktop or tapping **Older messages** on the phone requests the next descending page. For an ordinary window, start with `maxEntryId` one below the oldest held entry. For a compact window, continue at the saved bound and cursor. Send an opaque `next` back unchanged with the same bounds and order. If the server rejects a cursor as `bad_cursor`, retry once just below the oldest entry from earlier pages.
+
+Allow one pending descending page per conversation, shared by automatic and explicit Older even when both stage and peek show it. Show loading without hiding held entries or live text. Merge each page by ID without replacing current documents or moving a reader who isn't following the live tail. If a page fails, clear pending and show the error while keeping the live stream and held entries. Offer explicit Older to retry even if no entries are held. A successful retry clears the error. Pending or failed history is not an empty transcript, and reaching the automatic limit does not mark the start of history.
 
 ### 3.4 Reopening: state, not replay
 
-A stream is reopened with `after` = the newest entry ID held (`protocol.md:154`). The first frame then carries only newer entries (at most 100, else the gap rule fills in) and the documents as they are now. Nothing is replayed, and the client never pretends otherwise: a generation that a restart cut off begins again, so its partial text can get shorter.
+A real resume uses `after` = the newest entry ID held (`protocol.md:154`). The first frame then carries only newer entries (at most 100, else the gap rule fills in) and the documents as they are now. Nothing is replayed. A generation that a restart cut off begins again, so its partial text can get shorter.
+
+Keep loaded entries and the original compact paging bound across hides and reconnects. Cancel automatic work when the last view leaves or the session reconnects. Ignore replies from canceled requests. Resume unfinished paging after a matching live frame without resetting the budget. If no entries are held and a retry still uses the compact filter, a newer `before` repairs only the range above the original bound with the ascending gap rule. It does not move the descending bound.
+
+**Compatibility.** Without `history` support, use the ordinary first window. If the server refuses the compact filter with `bad_request` before the first frame, or refuses the initial `history` request with `unknown_call`, fall back to an ordinary first window with no `after` filter. Do not downgrade for transport errors, authorization or conversation refusals, or stream ends. The normal refusal and revocation rules still apply.
 
 ### 3.5 Silence, sleep, backoff
 
@@ -176,8 +188,8 @@ All calls of protocol 1 (`packages/host/src/calls.ts:162-616`), with what this c
 | `setOptions` | `extension`, `patch` (`null` resets a key, `options.ts:93`) | `{value}` | Project view `:w` |
 | `create` | `workflow` or `model` | `{conversation}` (`calls.ts:249-305`) | the start page (§2.4) |
 | `conversations` | `limit: 500`, `cursor?` | page of `{conversation, owner?, state}`, **oldest first**; `owner` is `{conversationId, taskId}`; state from `pi.live` (`calls.ts:308-346`) | Home, Conversations, the sidebar's marks, the Project view's counts (polled, §5) |
-| `open` | `conversation`, `after?` | stream of `ConversationView` | the conversation the stage shows, peek |
-| `history` | `conversation`, `cursor?`, `limit?`, `minEntryId?`, `maxEntryId?`, `order?` | page of `EntryRecord` | labels, gap rule, scrolling back, older events |
+| `open` | `conversation`, `after?` | stream of `ConversationView` | the conversation the stage shows, peek (§3), one-shot Home and FM8 probes (§5.3) |
+| `history` | `conversation`, `cursor?`, `limit?`, `minEntryId?`, `maxEntryId?`, `order?` | page of `EntryRecord` | labels, recent history, explicit Older, gap repair, older events |
 | `input` | `conversation`, `text`, `requestId`, `whenBusy?` | `{submission}` | composer, the start page (§2.4) |
 | `continue` | `conversation`, `requestId` | `{submission}` | `␣cc` |
 | `stop` | `conversation` | `{}` | `␣cx` |
@@ -224,7 +236,7 @@ The `open` stream of the conversation the stage shows, and the peek's, are live,
 
 ### 5.1 Labels
 
-A conversation's label is the first line of its first `pi.user` entry. The client asks `history {project, conversation, order: "ascending", limit: 10}` and follows `next` until it finds a `pi.user` entry, at most 5 pages (50 entries). **Only a found label is cached**, and then for good, because entries never change. A conversation with no `pi.user` yet (just created) is asked again the next time its row is drawn, at most once a minute, and reads `empty conversation` meanwhile. A conversation whose `open` stream shows a first `pi.user` takes its label from there.
+A conversation's label is the first line of its first `pi.user` entry. The client asks `history {project, conversation, order: "ascending", limit: 10}` and follows `next` until it finds a `pi.user` entry, at most 5 pages (50 entries). **Only a found label is cached**, and then for good, because entries never change. A conversation with no `pi.user` yet (just created) is asked again the next time its row is drawn, at most once a minute, and reads `empty conversation` meanwhile. The client can also use held entries when they establish the first input, with the start of history held and no intervening gap. A prompt from a recent page alone is not a label.
 
 ### 5.2 Charts
 
@@ -254,6 +266,16 @@ A successful reply schedules the next refresh on the range's cadence. The client
 **The reply's size.** The server imposes no limit on `metrics` replies. The client caps the call at 20 s (`internal/client/http.go`) and the reply at 64 MiB (`internal/client/wire.go`). A busy metric over 90 days could pass either, and its size is unmeasured, so ranges stop at 7 days. `open-questions.md` §3.1 says how to measure it, the rule that lets a longer range ship, and what a reply too large looks like.
 
 **A metric no schema lists now** keeps its pins and charts: the client draws the rows `metrics` returns and says `not in the server's schemas now`.
+
+### 5.3 One-shot probes
+
+`conversations` reports which conversations are running, not their assigned models. When desktop Home is shown and the window is focused, look up the model for visible individual Running rows without waiting for the cursor or peek. Do not probe group heads, hidden rows, all projects in the background, phone Home, or Demo. Keep the existing responsive columns, group counts, and peek.
+
+Reuse the authenticated FM8 `open` probe with the compact first-window filter. Read only the first matching frame, then close the response without fetching history. Home takes the model from `pi.agent`. Home and FM8 share a small concurrency limit that does not hold up foreground watches, writes, or unrelated reads.
+
+Deduplicate Home demand by project and conversation. Cancel it when the row leaves view or stops running, the user leaves Home, or the window loses focus. Refresh as needed on fresh polls and discard late or mismatched replies. Prefer `pi.agent` from a matching live watch over any hint, even if the watch lacks a model. Without a model for the current run, leave the slot blank.
+
+Probes do not supply transcript entries, stream liveness, or write authority. For FM8, an inconclusive probe leaves the polled failure unchanged and can retry on a fresh complete poll. Authorization refusals and terminal `revoked` still follow the normal rules.
 
 ---
 
@@ -318,9 +340,10 @@ Kept on this device per server URL, beside the outbox. It survives a restart, is
 
 | State | Shape | Rules |
 |---|---|---|
-| Sidebar visible | a boolean, `true` at first | the only sidebar state: `␣tb` sets it above 1000 px. Under a 1000 px window the sidebar is drawn only while it has the keys, and nothing changes the choice (`spec.md` §4.7) |
+| Sidebar visible | a boolean, `true` at first | `␣tb` sets it at 1000 px and wider. Under 1000 px, the sidebar overlays while it or a float opened from it has the keys, without changing the choice (`spec.md` §4.7) |
+| Sidebar width | `sidebarWidth` in the workspace, a number in logical px | 248 if absent, limited to 216–480. Resizing saves the choice. Fitting the sidebar to the window does not overwrite it (`spec.md` §4.7) |
 | Details panel visible | a boolean, `false` at first | `␣td` sets it, for every view |
-| Open items | groups in order, each `{project, items}`; an item is `{kind, id, cursor?}`: a conversation and its number, a decision and its ID, or the project itself; `cursor` is where this device left the view's cursor | groups in the order of each project's first item, items in the order opened (`spec.md` §4.1). Added when the stage shows the object; removed only by `x` in the sidebar or `:q` |
+| Open items | workspace groups in order, each `{project, items, folded?}`; `folded` is an optional boolean (absent or `false` means expanded). An item is `{kind, id, cursor?}`: a conversation and its number, a decision and its ID, or the project itself; `cursor` is where this device left the view's cursor | groups in the order of each project's first item, items in the order opened (`spec.md` §4.1). Showing an object adds its item; only `x` in the sidebar or `:q` removes it. Folding hides rows without changing the items or their order. Closing the last item removes its group and fold preference |
 | Places | in `places.json`: per place, its `filter` (Conversations `{project, state}`; Timeline, Faults and Metrics `{project}`; Home and Projects none) and its `cursor` (an object ID; on the Metrics board, a pin) | kept when you leave the place and across launches. A cursor whose object is gone moves to the nearest row |
 | Metrics pins | in `metrics.json`, beside `places.json`: `{"pins": [Chart…], "unpinned": Chart \| null}`. A Chart is `{"project", "metric", "filters"?: {attr: value}, "by"?: attr, "range": "1h" \| "24h" \| "7d", "plot"?: {"stat": "total" \| "count" \| "mean" \| "min" \| "max", "mark": "bars" \| "line" \| "band"}}`; an absent `plot` means the kind's default | pins in the order pinned, and never two equal charts; `unpinned` is the one chart left unpinned (`spec.md` §5.10). Optional fields take their defaults. The file is read with a read that can fail: one that exists but can't be read is left untouched, never overwritten, and Metrics says `Pinned charts on this device couldn't be read.` In `--demo`, pins last for the session |
 | Last project | a project name | set when `create` from the start page succeeds |
@@ -343,7 +366,7 @@ The client also keeps composer and note drafts, the outbox (§2), the label cach
 | `refusals."unauthorized (revoked)"` on a call, with no `end` | the refused band of §6.1, writes held, streams still retrying; **not** the revoked state |
 | `streams.ends.stopping` | backoff from 1 s; the server line `◷ server stopped · retrying` |
 | `examples."gap rule"`: a reopen whose first frame has `before` above the newest held entry | exactly one `history` sequence for the gap, then no duplicate entries |
-| `examples."gap rule, first open"`: a first frame with `before` set and nothing of that conversation held | **no** `history` call |
+| `examples."gap rule, first open"`: an ordinary nonempty first window with `before` set and no held entries | show the window with no automatic transcript `history` call. Explicit Older can page back. |
 | `calls."conversations render-core (two pages)"` | both pages read; rows newest first; `#8`'s facts line ends `owned by #3` |
 | `refusals.*` | the copy of §6 for each code, with no doubled full stop |
 | an `answer` that times out, then `streams.inbox` without that decision and `calls."answer forecasts/w2:2:pi-durable-2#1 (resent after no reply)"`'s record from `decision` | `? 1`, then settled as landed with no `␣rt`: `? ` gone, drafts cleared |
@@ -368,5 +391,7 @@ The client also keeps composer and note drafts, the outbox (§2), the label cach
 | a chart of a metric with no entry for its project | `No measurements of <metric> in <project> in the last 7 days.` |
 | `calls.telemetry` answered `unknown_call` | `This server has no telemetry. It may be older than this client.` |
 | a refresh with no reply after rows arrived | the chart kept, the summary ending `as of <time>` |
+
+Demo replays ordinary windows. Check live compact loading separately from the fixture: updates during a delayed first page, six-entry paging through the prompt, start, or cap, explicit Older, failure and fallback, and real held-ID resume and gap repair. Check that visible Running rows on focused desktop Home gain known models without opening a peek.
 
 **The fixture's telemetry.** `calls.telemetry.result.items` is the `telemetry` reply. `calls."metrics <project> <name>".result.items` holds the `StoredMetric` rows of that metric in that project. `calls."metrics scratch"` is `{"refused": {"code": "telemetry_unavailable", …}}`, the reply envelope the other entries mirror with `result`, and makes every metric of `scratch` refuse. A project with no entry for a metric answers `items: []`. `local.metrics` holds what `metrics.json` would (§8). The rows carry fixed dates, so a client fed the fixture reads them on a clock set to the fixture's `now`; `--demo` shifts each row's `intervalMs` by the gap between its own clock and the fixture's `now`, so its charts are not empty.

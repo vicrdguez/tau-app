@@ -472,9 +472,7 @@ func (v *conversationView) builtin(r Run) bool {
 		}
 		v.moveTo(count, ReaderAllStops, r.Target.Stop)
 	case "gg":
-		if stops := v.reader.Stops(); len(stops) > 0 {
-			v.reader.Select(stops[0])
-		}
+		v.reader.moveToTop()
 	case "G":
 		v.reader.ScrollToEnd()
 	case "H", "M", "L":

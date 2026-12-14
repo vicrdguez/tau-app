@@ -12,6 +12,69 @@ import (
 	"tau/internal/client"
 )
 
+func TestMountedServerFloatLayout(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		width       float32
+		sidebarLine string
+	}{
+		{"640x800-shortcut", 640, ""},
+		{"1280x800-sidebar", 1280, "laptop → tau.tail4e2f.ts.net ⌄"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tt := catalogueMount(t, design.Fixture, client.DemoNormal, tc.width, func(o *ShellOptions) {
+				o.Initial = Route{Kind: RouteHome}
+			})
+			tt.Advance(160 * time.Millisecond)
+			if tc.sidebarLine != "" {
+				workspaceClick(t, tt, tc.sidebarLine)
+			} else {
+				workspacePress(tt, ui.KeySpace, ui.KeyO, ui.KeyS)
+			}
+			tt.Advance(80 * time.Millisecond)
+			workspaceText(t, tt, "SERVER")
+
+			const forget = "Type :forget-server after closing this float."
+			title := convBounds(t, tt, "Server")
+			device := convBounds(t, tt, "Device")
+			last := convBounds(t, tt, forget)
+			for _, label := range []string{"Device", "Protocol", "Inbox",
+				"Devices are listed and revoked on the server: tau device list, tau device revoke <name>.", forget} {
+				if x := convBounds(t, tt, label).X; x != title.X {
+					t.Errorf("%q starts at x=%g, want title's x=%g", label, x, title.X)
+				}
+			}
+			if gap := device.Y - (title.Y + title.H); gap != 8 {
+				t.Errorf("title-to-body gap = %g, want 8", gap)
+			}
+			if at, ok := tt.Find("Connected at"); !ok || at.H != device.H || at.X != title.X {
+				t.Errorf("want a single-line Connected at under the title: found=%t, bounds=%+v, single-line height=%g", ok, at, device.H)
+			}
+			valueX := convBounds(t, tt, "laptop").X
+			for _, value := range []string{"protocol 1", "live"} {
+				if x := convBounds(t, tt, value).X; x != valueX {
+					t.Errorf("%q starts at x=%g, want value column x=%g", value, x, valueX)
+				}
+			}
+
+			b := convBounds(t, tt, "closes")
+			// The 8px body inset precedes the divider (6px above, 1px rule, 8px below).
+			if gap := b.Y - (last.Y + last.H); gap != 8+6+1+8 {
+				t.Errorf("last instruction to close button gap = %g, want 23", gap)
+			}
+			// Body text and the footer divider share the right inset: 12px to the frame, then 24px in.
+			stage := convBounds(t, tt, "Stage")
+			right := stage.X + stage.W - 12 - 24
+			if x := last.X + last.W; x != right {
+				t.Errorf("instruction box ends at x=%g, want inset x=%g", x, right)
+			}
+			if b.W > 96 || b.X+b.W != right {
+				t.Errorf("want compact close button ending at x=%g, got %+v", right, b)
+			}
+		})
+	}
+}
+
 func TestFK5FK13FM14UnknownOutcomeLiftsComposerAndKeepsStaleStage(t *testing.T) {
 	tt := catalogueMount(t, design.Fixture, client.DemoUnknownOutcome, 1280, func(o *ShellOptions) {
 		o.Initial = Route{Kind: RouteConversation, Conversation: convFixtureRunning}

@@ -86,10 +86,14 @@ func changeRows(m *client.Model, list convListing, pref placePreference, h homeL
 		if i := slices.IndexFunc(m.Conversations, func(c client.ConvRow) bool { return c.Ref == item.Ref }); i >= 0 {
 			r.extension = convExtension(m, m.Conversations[i])
 		}
-		if i := slices.IndexFunc(m.Open, func(c client.Conv) bool { return c.Ref == item.Ref }); i >= 0 {
-			model := string(m.Open[i].Agent.Model)
-			r.detail = placePlain(model[strings.LastIndex(model, "/")+1:])
+		var model client.ModelID
+		if r.homeModelSlot() {
+			model = m.HomeModel(r.conv)
+		} else if i := slices.IndexFunc(m.Open, func(c client.Conv) bool { return c.Ref == item.Ref }); i >= 0 {
+			model = m.Open[i].Agent.Model
 		}
+		name := string(model)
+		r.detail = placePlain(name[strings.LastIndex(name, "/")+1:])
 		rows = append(rows, r)
 	}
 	return rows
