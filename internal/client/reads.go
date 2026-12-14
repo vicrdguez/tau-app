@@ -429,7 +429,8 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 	r := m.reads[i]
 	key := r.key
 	r.id, r.due, r.once = 0, Stamp{}, false
-	if v.refusal.Code == "unauthorized" {
+	unauthorized := v.refusal.Code == "unauthorized"
+	if unauthorized {
 		m.unauthorized(v.refusal, at)
 	}
 	if key.kind.isProbe() {
@@ -507,6 +508,14 @@ func (m *Model) readResult(i int, v readResult, at Stamp, fx *[]effect) {
 	}
 	if v.value == nil {
 		switch key.kind {
+		case projectsRead:
+			if !unauthorized {
+				m.ProjectsFailed = true
+			}
+		case conversationsRead:
+			if !unauthorized {
+				m.updateProject(key.project, func(p *Project) { p.ConversationsFailed = true })
+			}
 		case gapCall:
 			r.due = later(at, conversationsMS)
 		case optionsCall:

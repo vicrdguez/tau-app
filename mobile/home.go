@@ -196,24 +196,61 @@ func (a *app) conversations() {
 		ui.DynamicOn(a.project.Get, func(project client.ProjectID) {
 			if project == "" {
 				titleText("Projects")
-				ui.DynamicOn(func() bool { return a.model.Get().ProjectsAt.Present }, func(loaded bool) {
-					if loaded {
-						noticeText("No projects on this server yet.")
-					} else {
-						noticeText("Waiting for projects…")
-					}
+			} else {
+				phoneButton("Switch project", func() { a.showPicker(projectPicker) }).
+					Description("Current project: "+string(project)).
+					Style(style.Width(style.Fill), style.Justify(style.Start)).Children(func() {
+					ui.Text(string(project)).Style(style.FontSize(24), style.FontWeight(style.Light), style.SingleLine(true), style.MinWidth(0))
+					ui.Text("⌄").Style(metaText, style.NoShrink(true)).AccessHidden(true)
 				})
-				return
 			}
-			phoneButton("Switch project", func() { a.showPicker(projectPicker) }).
-				Description("Current project: "+string(project)).
-				Style(style.Width(style.Fill), style.Justify(style.Start)).Children(func() {
-				ui.Text(string(project)).Style(style.FontSize(24), style.FontWeight(style.Light), style.SingleLine(true), style.MinWidth(0))
-				ui.Text("⌄").Style(metaText, style.NoShrink(true)).AccessHidden(true)
-			})
-			a.projectRows(project)
+			a.projectsReadStatus(project == "")
+			if project != "" {
+				a.projectRows(project)
+			}
 		})
 	})
+}
+
+func showListFailure(m *client.Model) bool {
+	return m.Authorization.Code == "" && m.Link.State != client.Offline && m.Link.State != client.Revoked
+}
+
+func (a *app) projectsReadStatus(noProjects bool) {
+	ui.DynamicOn(func() bool {
+		m := a.model.Get()
+		return m.ProjectsFailed && showListFailure(&m)
+	}, func(failed bool) {
+		if !failed {
+			return
+		}
+		errorLine("Couldn't load projects.")
+		ready := ui.NewMemo(func() bool {
+			m := a.model.Get()
+			return a.active.Get() && m.Link.State == client.LiveLink && m.Authorization.Code == ""
+		})
+		ui.DynamicOn(ready.Get, func(enabled bool) {
+			if enabled {
+				phoneButton("Retry projects", func() {
+					if a.client != nil && ready.Peek() {
+						a.client.RefreshCatalogue()
+					}
+				}).Style(style.Width(style.Fill), style.Justify(style.Start)).Children(func() { ui.Text("Retry projects") })
+			}
+		})
+	})
+	if noProjects {
+		ui.Dynamic(func() {
+			m := a.model.Get()
+			switch {
+			case m.ProjectsFailed:
+			case m.ProjectsAt.Present:
+				noticeText("No projects on this server yet.")
+			default:
+				noticeText("Waiting for projects…")
+			}
+		})
+	}
 }
 
 type conversationSummary struct {
@@ -243,17 +280,22 @@ func (a *app) projectRows(project client.ProjectID) {
 		return result
 	}, slices.Equal)
 	ui.Dynamic(func() {
-		items := rows.Get()
-		if len(items) == 0 {
-			m := a.model.Get()
-			i := slices.IndexFunc(m.Projects, func(p client.Project) bool { return p.ID == project })
-			if i >= 0 && m.Projects[i].ConversationsAt.Present {
-				noticeText("No conversations in this project yet.")
-			} else {
-				noticeText("Waiting for conversations…")
+		m := a.model.Get()
+		i := slices.IndexFunc(m.Projects, func(p client.Project) bool { return p.ID == project })
+		switch {
+		case i >= 0 && m.Projects[i].ConversationsFailed:
+			if showListFailure(&m) {
+				errorLine("Couldn't load conversations. Asking again soon.")
 			}
+		case len(rows.Get()) != 0:
+		case i >= 0 && m.Projects[i].ConversationsAt.Present:
+			noticeText("No conversations in this project yet.")
+		default:
+			noticeText("Waiting for conversations…")
 		}
-		for i, row := range items {
+	})
+	ui.Dynamic(func() {
+		for i, row := range rows.Get() {
 			if i != 0 {
 				ui.Box().Style(line)
 			}

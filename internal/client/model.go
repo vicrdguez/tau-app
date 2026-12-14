@@ -9,6 +9,7 @@ type Model struct {
 	Link             Link
 	Projects         []Project
 	ProjectsAt       Stamp
+	ProjectsFailed   bool // non-auth failure since the last successful projects read
 	Inbox            []Decision
 	InboxAt          Stamp
 	Conversations    []ConvRow
@@ -306,18 +307,19 @@ type Problem struct {
 }
 
 type Project struct {
-	ID              ProjectID
-	Workdir         string
-	Extensions      []ProjectExtension
-	Options         []Option
-	OptionChoices   []OptionChoice
-	OptionErrors    []OptionError
-	Timeline        Conv
-	Faults          []Fault
-	ConversationsAt Stamp
-	FaultsAt        Stamp
-	OptionsAt       Stamp
-	OptionsRefusal  Refusal
+	ID                  ProjectID
+	Workdir             string
+	Extensions          []ProjectExtension
+	Options             []Option
+	OptionChoices       []OptionChoice
+	OptionErrors        []OptionError
+	Timeline            Conv
+	Faults              []Fault
+	ConversationsAt     Stamp
+	ConversationsFailed bool // non-auth failure since the last complete successful poll
+	FaultsAt            Stamp
+	OptionsAt           Stamp
+	OptionsRefusal      Refusal
 }
 
 // ProjectBinding is the existing binding supplied by a bind conflict.
