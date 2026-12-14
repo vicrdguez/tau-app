@@ -64,7 +64,18 @@
           default = app "${s.release.package}/bin/tau";
         }
       ) perSystem;
-      devShells = lib.mapAttrs (_: s: { default = s.commands.shell; }) perSystem;
+      devShells = lib.mapAttrs (
+        system: s:
+        {
+          default = s.commands.shell;
+        }
+        // lib.optionalAttrs (system == "aarch64-darwin") {
+          android = import ./nix/android-shell.nix {
+            inherit nixpkgs;
+            inherit (s) pkgs go;
+          };
+        }
+      ) perSystem;
       packages = lib.mapAttrs (
         _: s:
         {
