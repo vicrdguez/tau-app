@@ -158,15 +158,32 @@ func (a *App) changeSettings(prefs commandPreferences, edit local.SettingEdit) s
 
 func (a *App) cycleTheme(_ Run) { a.changePreference("theme", 1) }
 
+func (a *App) appearanceTarget() Variant {
+	switch a.theme.Get() {
+	case Paper:
+		return Ink
+	case Ember, EmberSoft:
+		return EmberLight
+	case EmberLight:
+		return Ember
+	default:
+		return Paper
+	}
+}
+
+func (a *App) changeTheme(v Variant) string {
+	p := a.commands.settings.prefs
+	p.variant = v
+	return a.changeSettings(p, local.SettingEdit{Path: []string{"theme"}, Value: string(v)})
+}
+
 func (a *App) changePreference(path string, by int) string {
-	s := a.commands.settings
-	p := s.prefs
+	p := a.commands.settings.prefs
 	var value any
 	switch path {
 	case "theme":
 		i := slices.Index(settingsVariants, p.variant)
-		p.variant = settingsVariants[(i+len(settingsVariants)+by)%len(settingsVariants)]
-		value = string(p.variant)
+		return a.changeTheme(settingsVariants[(i+len(settingsVariants)+by)%len(settingsVariants)])
 	case "reading_width":
 		p.width = max(readingWidths.Min, min(readingWidths.Max, p.width+by*readingWidths.Step))
 		value = p.width

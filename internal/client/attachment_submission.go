@@ -113,7 +113,7 @@ func (m *Model) ModelAcceptsImages(id ModelID) bool {
 	return id != "" && slices.ContainsFunc(m.Models, func(model ModelInfo) bool { return model.ID == id && model.ImageInput })
 }
 
-func (m *Model) prepareAttachmentInput(w InputWrite, model ModelID, live bool) (InputWrite, error) {
+func (m *Model) prepareAttachmentInput(w InputWrite, model ModelID, live, deferImageCheck bool) (InputWrite, error) {
 	if len(w.Snapshots) == 0 && len(w.Attachments) == 0 {
 		return w, nil
 	}
@@ -122,7 +122,7 @@ func (m *Model) prepareAttachmentInput(w InputWrite, model ModelID, live bool) (
 	}
 	hasImage := slices.ContainsFunc(w.Snapshots, func(f AttachmentSnapshot) bool { return f.Kind() == AttachmentPNG }) ||
 		slices.ContainsFunc(w.Attachments, func(ref SnapshotRef) bool { return strings.HasSuffix(string(ref.ID), ".png") })
-	if hasImage && (!live || !m.ModelAcceptsImages(model)) {
+	if hasImage && !deferImageCheck && (!live || !m.ModelAcceptsImages(model)) {
 		return w, errAttachmentImage
 	}
 	switch {
@@ -139,7 +139,7 @@ func (m *Model) prepareAttachmentWrite(w Write) (Write, error) {
 	switch v := w.(type) {
 	case InputWrite:
 		conv, _ := m.conv(v.Conv)
-		return m.prepareAttachmentInput(v, conv.Agent.Model, conv.StreamLive)
+		return m.prepareAttachmentInput(v, conv.Agent.Model, conv.StreamLive, false)
 	case Start:
 		hasAttachments := len(v.Snapshots) != 0 || len(v.Attachments) != 0
 		for _, p := range m.Outbox {
@@ -147,7 +147,8 @@ func (m *Model) prepareAttachmentWrite(w Write) (Write, error) {
 				return w, errAttachmentUnknownCreate
 			}
 		}
-		first, err := m.prepareAttachmentInput(v.input(ConvRef{Project: v.Project}), v.Model, true)
+		// The host selects a workflow's model at create and checks image support at input.
+		first, err := m.prepareAttachmentInput(v.input(ConvRef{Project: v.Project}), v.Model, true, v.Workflow != "")
 		v.inline = first.inline
 		return v, err
 	}

@@ -313,7 +313,7 @@ func (v *conversationView) title(name func() label) {
 		ui.Text(func() string {
 			l := name()
 			return readerConversationTitle(l.Text, l.Muted)
-		}).Style(textStyle("title.page", a.theme.Get), style.SingleLine(true), style.TextColor(func() style.Color {
+		}).Style(Type("title.page").Style(), style.SingleLine(true), style.TextColor(func() style.Color {
 			if name().Muted {
 				return a.Color("fg.muted")
 			}

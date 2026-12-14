@@ -210,47 +210,52 @@ func TestDiagramPixelsRepaintWithoutMoving(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			variant := ui.NewSignal(Ember)
 			tt := ui.NewTester(func() {
-				markdown.View(mermaidFence(tc.src), diagramOptions(variant.Get, func() float32 { return 840 }))
+				MountMarkdown(func() string { return mermaidFence(tc.src) }, MarkdownOptions{Variant: variant.Get})
 			}, 480, 360)
 			defer tt.Close()
-
+			tt.SetLocale("en-US")
+			assertDiagramCopy(t, tt, tc.src)
 			bounds := findDiagram(t, tt)
-			for _, palette := range []struct {
-				variant              Variant
-				text, arrow, surface color.RGBA
-			}{
-				{Ember, color.RGBA{0xd8, 0xd0, 0xc0, 255}, color.RGBA{0x90, 0x8a, 0x7e, 255}, color.RGBA{0x24, 0x23, 0x20, 255}},
-				{EmberSoft, color.RGBA{0xd8, 0xd0, 0xc0, 255}, color.RGBA{0x90, 0x8a, 0x7e, 255}, color.RGBA{0x2a, 0x29, 0x27, 255}},
-				{EmberLight, color.RGBA{0x28, 0x24, 0x18, 255}, color.RGBA{0x78, 0x70, 0x60, 255}, color.RGBA{0xe6, 0xda, 0xc4, 255}},
-			} {
-				variant.Set(palette.variant)
+			for _, v := range markdownPaletteSwitches {
+				before := tt.Stats()
+				variant.Set(v)
 				tt.Frame()
+				assertMarkdownPaintOnly(t, tt, before, v)
+				if !tt.HasExactText("Copied") {
+					t.Errorf("%s: lost diagram's Copy feedback", v)
+				}
 				if got := findDiagram(t, tt); got != bounds {
-					t.Fatalf("%s moved diagram: got %+v, was %+v", palette.variant, got, bounds)
+					t.Fatalf("%s moved diagram: got %+v, was %+v", v, got, bounds)
+				}
+				ink := func(token string) color.RGBA {
+					c := v.Color(token)
+					return color.RGBA{c.R, c.G, c.B, c.A}
 				}
 				img := tt.Image()
 				box := image.Rect(int(bounds.X), int(bounds.Y), int(bounds.X+bounds.W), int(bounds.Y+bounds.H))
 				label := diagramRegion(box, tc.label)
-				if n := matchingPixels(img, label, palette.text); n < 8 {
-					t.Errorf("%s: missing SVG label ink in %v (%d matching pixels)", palette.variant, label, n)
+				// Thin Aile strokes are antialiased; even the darkest pixels of
+				// a light-palette label can blend slightly with its background.
+				if n := matchingPixelsWithin(img, label, ink("fg.default"), 12); n < 8 {
+					t.Errorf("%s: missing SVG label ink in %v (%d matching pixels)", v, label, n)
 				}
-				if n := matchingPixels(img, box, palette.surface); n < 100 {
-					t.Errorf("%s: missing Ember node fill (%d matching pixels)", palette.variant, n)
+				if n := markdownInk(img, box, v, "surface.code"); n < 100 {
+					t.Errorf("%s: missing node fill (%d matching pixels)", v, n)
 				}
 				arrow := diagramRegion(box, tc.arrow)
 				// An arrowhead is thicker across the route than the straight shaft.
 				thick := 0
 				if tc.vertical {
 					for y := arrow.Min.Y; y < arrow.Max.Y; y++ {
-						thick = max(thick, matchingPixels(img, image.Rect(arrow.Min.X, y, arrow.Max.X, y+1), palette.arrow))
+						thick = max(thick, matchingPixels(img, image.Rect(arrow.Min.X, y, arrow.Max.X, y+1), ink("rule.focus")))
 					}
 				} else {
 					for x := arrow.Min.X; x < arrow.Max.X; x++ {
-						thick = max(thick, matchingPixels(img, image.Rect(x, arrow.Min.Y, x+1, arrow.Max.Y), palette.arrow))
+						thick = max(thick, matchingPixels(img, image.Rect(x, arrow.Min.Y, x+1, arrow.Max.Y), ink("rule.focus")))
 					}
 				}
 				if thick < 4 {
-					t.Errorf("%s: missing coloured arrowhead in %v (cross section %d px)", palette.variant, arrow, thick)
+					t.Errorf("%s: missing coloured arrowhead in %v (cross section %d px)", v, arrow, thick)
 				}
 			}
 		})
@@ -272,11 +277,15 @@ func diagramRegion(box, percent image.Rectangle) image.Rectangle {
 }
 
 func matchingPixels(img *image.RGBA, r image.Rectangle, want color.RGBA) int {
+	return matchingPixelsWithin(img, r, want, 4)
+}
+
+func matchingPixelsWithin(img *image.RGBA, r image.Rectangle, want color.RGBA, tolerance uint8) int {
 	n := 0
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
 			p := img.RGBAAt(x, y)
-			if absChan(p.R, want.R) <= 4 && absChan(p.G, want.G) <= 4 && absChan(p.B, want.B) <= 4 && p.A == want.A {
+			if absChan(p.R, want.R) <= tolerance && absChan(p.G, want.G) <= tolerance && absChan(p.B, want.B) <= tolerance && p.A == want.A {
 				n++
 			}
 		}

@@ -141,9 +141,8 @@ func (a *App) frame(o ShellOptions) {
 					Open: func() bool { return a.top.Get() != nil || a.which.Get() }, Motion: a.motion,
 					Page: a.stagePage, Title: a.panelTitle, Body: a.panelBody, Foot: a.panelFoot,
 					PanelStyle: []style.Attr{style.Background(a.paint("surface.raised")), style.BorderWidth(1),
-						style.BorderColor(a.paint("border.hairline")), style.Radius(a.surfaceRadius),
-						style.Shadow(style.BoxShadow{Y: -8, Blur: 20, Color: style.RGBA(0, 0, 0, 0.28)}),
-						a.inkPaperStyle(style.Shadow(style.BoxShadow{Y: -2, Blur: 14, Color: style.RGBA(0, 0, 0, 0.12)}))},
+						style.BorderColor(a.paint("border.hairline")), style.Radius(themeTokens.surfaceRadius),
+						style.Shadow(style.BoxShadow{Y: -2, Blur: 14, Color: style.RGBA(0, 0, 0, 0.12)})},
 					Reveal: func(reserved float32) {
 						p, page := a.panel.Peek(), a.page.Peek()
 						if p.page == page && page.screen.Reveal != nil && (p.owner == nil || p.owner.region == StageRegion) {
@@ -190,12 +189,7 @@ func (a *App) sidebarFrame(left, width func() float32, settled func() bool) {
 		Disabled(func() bool { return leaving() || a.top.Get() != nil }).DimDisabled(false).
 		Style(style.Position(style.Absolute), style.Left(left), style.Top(0), style.Bottom(0), style.Width(width),
 			style.ZIndex(1), style.Background(a.paint("surface.side")), style.Overflow(style.Clip),
-			style.Dynamic(func() style.Attr {
-				if !a.docked() || a.inkPaper() {
-					return style.Of(style.BorderWidth(0, 1, 0, 0), style.BorderColor(a.Color("border.hairline")))
-				}
-				return style.Attr{}
-			}))
+			style.BorderWidth(0, 1, 0, 0), style.BorderColor(a.paint("border.hairline")))
 	if ui.Untrack(a.active) == s {
 		s.host.AutoFocus(ui.FocusOptions{PreventScroll: true})
 	}
@@ -265,7 +259,7 @@ func (a *App) header(inset func() float32) {
 				if a.sidebar.screen.View != nil {
 					a.sidebarToggle()
 					if a.commands.settings != nil {
-						ui.Show(a.inkPaper, a.appearanceToggle)
+						a.appearanceToggle()
 					}
 				}
 				ui.Row().Style(style.Align(style.Center), style.Gap(7), style.MinWidth(0)).Children(func() {
@@ -304,24 +298,15 @@ func (a *App) sidebarToggle() {
 
 func (a *App) appearanceToggle() {
 	label := func() string {
-		if a.theme.Get().dark() {
-			return "Switch to tau-paper"
-		}
-		return "Switch to tau-ink"
+		return "Switch to " + string(a.appearanceTarget())
 	}
 	ui.Box().Role(ui.RoleButton).Label(label).Tooltip(label).Focusable().KeepFocus().
 		Disabled(func() bool { return a.top.Get() != nil }).DimDisabled(false).
 		Style(style.Size(24), style.Shrink(0), style.Padding(5), style.Radius(4),
 			style.Hover(style.Background(style.Palette.SurfaceHover))).
-		OnClick(func() {
-			if a.theme.Peek().dark() {
-				a.changePreference("theme", 1)
-			} else {
-				a.changePreference("theme", -1)
-			}
-		}).Children(func() {
+		OnClick(func() { a.changeTheme(a.appearanceTarget()) }).Children(func() {
 		ui.Icon(func() *ui.SVG {
-			if a.theme.Get().dark() {
+			if !a.appearanceTarget().dark() {
 				return sidebarIcons()["sun"]
 			}
 			return sidebarIcons()["moon"]
@@ -458,8 +443,8 @@ func (s *regionState) visualLinewise(ctx keys.Context) bool {
 }
 
 func (a *App) panelTitle() {
-	ui.Box().Style(style.Position(style.Absolute), style.Left(1), style.Right(1), style.Top(0), style.Height(2),
-		style.Radius(4, 4, 0, 0), style.Background(a.paint("state.attn")), a.inkPaperStyle(style.Height(1)))
+	ui.Box().Style(style.Position(style.Absolute), style.Left(1), style.Right(1), style.Top(0), style.Height(1),
+		style.Radius(4, 4, 0, 0), style.Background(a.paint("state.attn")))
 	ui.DynamicOn(a.panel.Get, func(p panelContent) {
 		switch {
 		case p.modal != nil:
@@ -518,7 +503,7 @@ func (a *App) paint(token string) func() style.Color {
 }
 
 func (a *App) text(s, role, color string) ui.Element {
-	return ui.Text(s).Style(textStyle(role, a.theme.Get), style.TextColor(a.paint(color)))
+	return ui.Text(s).Style(Type(role).Style(), style.TextColor(a.paint(color)))
 }
 
 func (a *App) rule() ui.Element {

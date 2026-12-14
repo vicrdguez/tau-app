@@ -20,13 +20,13 @@ The app shows what needs you (open decisions), what broke (failed runs and fault
 
 ## Themes
 
-**`tau-ink`** is the default dark theme. **`tau-paper`** is its light companion. [Sanrok Studio](https://sanrok.studio/) inspired their warm paper, deep blue-green ink, thin dividers and simple navigation. Both use Iosevka Aile for the interface and prose, with monospaced Iosevka for code and shortcuts.
+**`tau-ink`** is the default dark palette. **`tau-paper`** is its light companion. All five palettes share one desktop layout: thin dividers, a foldable project tree, and Iosevka Aile for the interface and prose. Code, shortcuts, IDs, and fixed numeric columns use monospaced Iosevka. [Sanrok Studio](https://sanrok.studio/) inspired the Ink and Paper palettes and the tree layout.
 
 | `tau-ink` | `tau-paper` |
 | --- | --- |
 | ![Home in tau-ink](internal/app/testdata/golden/1280x800/home-tau-ink.png) | ![Home in tau-paper](internal/app/testdata/golden/1280x800/home-tau-paper.png) |
 
-Use the sun or moon in the header to switch between the two. [Settings](#local-settings) also offers the three [Ember](https://github.com/ember-theme) variants. See the [visual language guide](design/reference/ink-paper.md) for the palette and typography.
+The header sun or moon shows the target appearance. It switches Ink and Paper in either direction, takes Ember or Ember Soft to Ember Light, and takes Ember Light back to Ember. [Settings](#local-settings) offers all five palettes, including the three [Ember](https://github.com/ember-theme) variants. See the [visual language guide](design/reference/visual-language.md) for the shared layout.
 
 <details>
 <summary>More demo screens in Ember</summary>
@@ -114,7 +114,7 @@ go test ./internal/app -count=1 \
 
 The app stores `client.toml`, `settings.toml` and per-server state under `~/.config/tau`. Device tokens use the system secret store, with the service name `tau <server URL>`. Demo does not read or modify this profile.
 
-Open Settings with `␣hs`, `:settings` or `⌘,`. Choose `tau-ink`, `tau-paper`, `ember`, `ember-soft` or `ember-light` on the theme row. Changes save immediately. If you edit `settings.toml` by hand, restart the app to load it.
+Open Settings with `␣hs`, `:settings` or `⌘,`. The theme row and `␣ht` (`:theme`) cycle through `tau-ink`, `tau-paper`, `ember`, `ember-soft`, and `ember-light` in that order. The header switch and the cycle commands apply the palette and save it immediately. If saving fails, the palette stays active until you quit and the app reports that it was not saved. If you edit `settings.toml` by hand, restart the app to load it. The legacy values `ink` and `paper` still work.
 
 ```toml
 theme = "tau-ink"

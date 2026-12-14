@@ -181,6 +181,9 @@ func TestMarkdownUnsafeMermaidExplainsOnlyClosedFence(t *testing.T) {
 	assertDiagramCopy(t, tt, flowDiagram)
 }
 
+// Traverse same-dark switches in both directions, as well as all five palettes.
+var markdownPaletteSwitches = []Variant{Ink, Ember, Ink, Paper, EmberLight, EmberSoft, Ember}
+
 func TestMarkdownFirstStreamAppendKeepsNativeHeadingSelection(t *testing.T) {
 	const heading = "Heading"
 	const before = "# " + heading + "\n\nStreaming"
@@ -190,9 +193,12 @@ func TestMarkdownFirstStreamAppendKeepsNativeHeadingSelection(t *testing.T) {
 		Live: client.Live{State: client.Running, Task: 1, Writing: true, Generation: 1},
 		Tail: []client.Block{textBlock(0, 0, before)},
 	}}})
+	variant := ui.NewSignal(Ember)
+	var ctx *ui.Context
 	tt := ui.NewTester(func() {
-		ui.Current().SetTheme(Ember.UITheme())
-		view := &conversationView{variant: func() Variant { return Ember }}
+		ctx = ui.Current()
+		ctx.SetTheme(Ember.UITheme())
+		view := &conversationView{variant: variant.Get}
 		markdown := func(row ReaderMarkdown) { view.markdown(row) }
 		view.reader = MountConversationReader(store, readerRef, &ReaderNavigation{}, ReaderOptions{
 			Markdown: markdown, StreamMarkdown: markdown,
@@ -202,7 +208,7 @@ func TestMarkdownFirstStreamAppendKeepsNativeHeadingSelection(t *testing.T) {
 	conversationTexts(t, tt, heading, "Streaming")
 	box := convBounds(t, tt, heading)
 	highlight := func() int {
-		return markdownInk(tt.Image(), markdownPixelRect(box), Ember, "surface.selection")
+		return markdownInk(tt.Image(), markdownPixelRect(box), variant.Peek(), "surface.selection")
 	}
 	unselected := highlight()
 	y := box.Y + box.H/2
@@ -225,6 +231,16 @@ func TestMarkdownFirstStreamAppendKeepsNativeHeadingSelection(t *testing.T) {
 		return pixels
 	}
 	pixels := check("before first append", 0)
+	for _, v := range markdownPaletteSwitches {
+		before := tt.Stats()
+		variant.Set(v)
+		ctx.SetTheme(v.UITheme())
+		tt.Frame()
+		assertMarkdownPaintOnly(t, tt, before, v)
+		// The highlight is opaque; antialiasing can change how many edge
+		// pixels match each palette, so only require its presence here.
+		check(string(v), 0)
+	}
 	for _, next := range []string{after, after + " again", after + " again\nwith a new line"} {
 		updateReaderConv(store, 0, func(c *client.Conv) { c.Tail = []client.Block{textBlock(0, 0, next)} })
 		tt.Frame()
@@ -261,21 +277,16 @@ func TestMarkdownVariantSwitchKeepsNativeSelection(t *testing.T) {
 		bounds[i] = b.Element.LayoutBounds()
 	}
 	diagram := findDiagram(t, tt)
-	for _, v := range []Variant{Ember, EmberSoft, EmberLight, Ember} {
+	for _, v := range markdownPaletteSwitches {
 		before := tt.Stats()
-		if v != variant.Peek() {
-			variant.Set(v)
-			ctx.SetTheme(v.UITheme())
-		}
+		variant.Set(v)
+		ctx.SetTheme(v.UITheme())
 		tt.Frame()
-		after := tt.Stats()
-		t.Logf("%s: nodes made=%d, measured=%d, arranged=%d, shaped=%d", v, after.Made-before.Made, after.Measured-before.Measured, after.Arranged-before.Arranged, after.Shaped-before.Shaped)
-		if after.Made != before.Made || after.Measured != before.Measured || after.Arranged != before.Arranged || after.Shaped != before.Shaped {
-			t.Errorf("%s: color change rebuilt or laid out Markdown", v)
-		}
+		assertMarkdownPaintOnly(t, tt, before, v)
 		if got, ok := view.Selection(); !ok || got != want {
 			t.Errorf("%s: mouse selection = %+v (%v), want %+v", v, got, ok, want)
 		} else {
+			tt.SetClipboard("untouched")
 			tt.Key(ui.Cmd, ui.KeyC)
 			if got := tt.Clipboard(); got != "😀 alpha bold omega\nnext line" {
 				t.Errorf("%s: native Decision Copy = %q", v, got)
@@ -305,6 +316,7 @@ func TestMarkdownVariantSwitchKeepsNativeSelection(t *testing.T) {
 			token  string
 		}{
 			{convBounds(t, tt, "Heading"), "content.h1"},
+			{box, "surface.selection"},
 			{gotBlocks[2].Element.LayoutBounds(), "surface.bar"},
 			{gotBlocks[3].Element.LayoutBounds(), "surface.code"},
 			{gotBlocks[3].Element.LayoutBounds(), "syntax.constant"},
@@ -321,6 +333,16 @@ func TestMarkdownVariantSwitchKeepsNativeSelection(t *testing.T) {
 		return a.Element == b.Element && a.Range == b.Range
 	}) {
 		t.Error("the streaming append replaced finished blocks after a variant switch")
+	}
+}
+
+func assertMarkdownPaintOnly(t *testing.T, tt *ui.Tester, before ui.Stats, v Variant) {
+	t.Helper()
+	after := tt.Stats()
+	made, measured := after.Made-before.Made, after.Measured-before.Measured
+	arranged, shaped := after.Arranged-before.Arranged, after.Shaped-before.Shaped
+	if made != 0 || measured != 0 || arranged != 0 || shaped != 0 {
+		t.Errorf("%s: palette switch made %d nodes, measured %d, arranged %d, shaped %d", v, made, measured, arranged, shaped)
 	}
 }
 

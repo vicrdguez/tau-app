@@ -28,50 +28,7 @@ const (
 
 var settingsVariants = []Variant{Ink, Paper, Ember, EmberSoft, EmberLight}
 
-func (v Variant) dark() bool     { return v != EmberLight && v != Paper }
-func (v Variant) inkPaper() bool { return v == "" || v == Ink || v == Paper }
-
-func (v Variant) font() string {
-	if v.inkPaper() {
-		return "Iosevka Aile"
-	}
-	return Type("ui").Family
-}
-
-func (v Variant) radius() float32 {
-	if v.inkPaper() {
-		return themeTokens.pillRadius
-	}
-	return themeTokens.surfaceRadius
-}
-
-func (a *App) inkPaper() bool         { return a.theme.Get().inkPaper() }
-func (a *App) surfaceRadius() float32 { return a.theme.Get().radius() }
-
-func (a *App) inkPaperStyle(attrs ...style.Attr) style.Attr {
-	overrides := style.Of(attrs...)
-	return style.Dynamic(func() style.Attr {
-		if a.inkPaper() {
-			return overrides
-		}
-		return style.Attr{}
-	})
-}
-
-func (v Variant) titleWeight() style.Weight {
-	if v.inkPaper() {
-		return 300
-	}
-	return Type("title.page").Weight
-}
-
-func textStyle(role string, variant func() Variant) style.Attr {
-	face := Type(role).Style()
-	if role == "title.page" {
-		return style.Of(face, style.FontWeight(func() style.Weight { return variant().titleWeight() }))
-	}
-	return face
-}
+func (v Variant) dark() bool { return v != EmberLight && v != Paper }
 
 // Color returns a named theme token, including tau aliases and syntax colours.
 func (v Variant) Color(token string) style.Color {
@@ -90,6 +47,7 @@ func (v Variant) Color(token string) style.Color {
 // Context.SetTheme.
 func (v Variant) UITheme() *ui.Theme {
 	c := v.Color
+	face := Type("ui")
 
 	return &ui.Theme{
 		Dark:           v.dark(),
@@ -113,10 +71,10 @@ func (v Variant) UITheme() *ui.Theme {
 		Focus:          c("rule.focus"),
 		FocusRingWidth: 1,
 		Scrollbar:      c("rule.note_leader"),
-		Radius:         v.radius(),
+		Radius:         themeTokens.surfaceRadius,
 		Spacing:        themeTokens.spacing,
-		Font:           v.font(),
-		FontSize:       Type("ui").Size,
+		Font:           face.Family,
+		FontSize:       face.Size,
 	}
 }
 
@@ -128,13 +86,7 @@ type TypeStyle struct {
 }
 
 func (t TypeStyle) Style() style.Attr {
-	// Proportional text inherits the native theme's family, including when
-	// measuring a row with Context.ShapeText. Fixed columns keep Iosevka.
-	attrs := style.Of(style.FontSize(t.Size), style.LineHeight(t.Line/t.Size), style.FontWeight(t.Weight))
-	if t.Family == Type("mono").Family {
-		return style.Of(style.Font(t.Family), attrs)
-	}
-	return attrs
+	return style.Of(style.Font(t.Family), style.FontSize(t.Size), style.LineHeight(t.Line/t.Size), style.FontWeight(t.Weight))
 }
 
 // Type returns the typography for a role such as "prose", "ui.small" or "peek.h1".
@@ -235,7 +187,6 @@ func brandSVG(name string) func() *ui.SVG {
 }
 
 var (
-	sidebarAvatar = brandSVG("tau-icon-small-coral")
 	sidebarGlyph  = brandSVG("tau-mark-small")
 	wordmark      = brandSVG("tau-wordmark")
 	wordmarkDark  = brandSVG("tau-wordmark-on-dark-coral")
@@ -246,13 +197,13 @@ func (a *App) wordmark() ui.Element {
 	w, h := wordmark().Size()
 	return ui.Box().Style(style.Size(44*w/h, 44)).Role(ui.RoleImage).Label("tau").Children(func() {
 		ui.DynamicOn(a.theme.Get, func(v Variant) {
-			switch {
-			case v.inkPaper():
-				ui.Icon(wordmark()).Style(style.Size(style.Percent(100)), style.TextColor(v.Color("fg.default")))
-			case v.dark():
+			switch v {
+			case Ember, EmberSoft:
 				ui.Image(wordmarkDark()).Style(style.Size(style.Percent(100)))
-			default:
+			case EmberLight:
 				ui.Image(wordmarkLight()).Style(style.Size(style.Percent(100)))
+			default:
+				ui.Icon(wordmark()).Style(style.Size(style.Percent(100)), style.TextColor(v.Color("fg.default")))
 			}
 		})
 	})
@@ -270,8 +221,7 @@ func RegisterFonts() error {
 		family, prefix string
 		faces          []string
 	}{
-		{Type("prose").Family, "IosevkaEtoile", []string{"Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic"}},
-		{Ink.font(), "IosevkaAile", []string{"Light", "Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic"}},
+		{Type("ui").Family, "IosevkaAile", []string{"Light", "Regular", "Italic", "SemiBold", "SemiBoldItalic", "Bold", "BoldItalic"}},
 		{Type("mono").Family, "Iosevka", []string{"Regular", "Italic", "Medium", "SemiBold", "Bold"}},
 	} {
 		for _, face := range group.faces {

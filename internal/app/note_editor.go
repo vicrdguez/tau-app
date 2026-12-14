@@ -139,7 +139,7 @@ func (p *decisionPage) mountNoteEditor(page ui.Element, e *decisionNoteEditor) {
 			return min(p.textWidth(), MarkdownMarginWidth)
 		}),
 		style.Gap(6), style.PaddingX(14), style.PaddingY(10), style.MinWidth(0), style.BorderWidth(1),
-		style.Radius(a.surfaceRadius), style.Background(a.paint("surface.read")), style.BorderColor(func() style.Color {
+		style.Radius(themeTokens.surfaceRadius), style.Background(a.paint("surface.read")), style.BorderColor(func() style.Color {
 			if inserting() {
 				return a.Color("state.attn")
 			}

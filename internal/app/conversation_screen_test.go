@@ -849,8 +849,8 @@ func TestConversationMarkdownTableUsesNativeWheelNotKeys(t *testing.T) {
 	wheel := ui.Point{X: left.X + 10, Y: left.Center().Y}
 	m.Scroll(wheel, 55, 0)
 	shifted, shiftedInk := decisionTableHeader(t, m.Tester, name)
-	if shifted.X != left.X-55 || shiftedInk != leftInk-55 || shifted.Y != left.Y || m.app.Target(StageRegion).Stop != stop {
-		t.Fatalf("wheel did not move the native table at its pinned stop: before=%+v after=%+v", left, shifted)
+	if dx := left.X - shifted.X; dx < 54.99 || dx > 55.01 || shiftedInk != leftInk-55 || shifted.Y != left.Y || m.app.Target(StageRegion).Stop != stop {
+		t.Fatalf("wheel did not move the native table 55 DIP at its pinned stop: before=%+v after=%+v, ink=%d to %d", left, shifted, leftInk, shiftedInk)
 	}
 	m.Key(0, ui.KeyZ)
 	m.Key(0, ui.KeyH)

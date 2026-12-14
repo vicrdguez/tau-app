@@ -303,15 +303,9 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 		return false
 	})
 	ui.WatchFunc(stops.Get, func(_, _ []rowSearchStop) { frame.Start() }, slices.Equal)
-	ui.Column().Style(style.Grow(1), style.PaddingX(8), a.inkPaperStyle(style.PaddingX(14)), style.PaddingBottom(8), style.MinHeight(0)).Children(func() {
+	ui.Column().Style(style.Grow(1), style.PaddingX(14), style.PaddingBottom(8), style.MinHeight(0)).Children(func() {
 		ui.Row().Style(style.PaddingLeft(8), style.PaddingRight(4), style.MarginBottom(18), style.Align(style.Center), style.Gap(9), style.Shrink(0)).Children(func() {
-			ui.DynamicOn(a.inkPaper, func(mono bool) {
-				if mono {
-					ui.Icon(sidebarGlyph()).Style(style.Size(24), style.Shrink(0), style.TextColor(a.paint("fg.default"))).AccessHidden(true)
-				} else {
-					ui.Image(sidebarAvatar()).Style(style.Size(24), style.Shrink(0)).AccessHidden(true)
-				}
-			})
+			ui.Icon(sidebarGlyph()).Style(style.Size(24), style.Shrink(0), style.TextColor(a.paint("fg.default"))).AccessHidden(true)
 			ui.Column().Style(style.MinWidth(0), style.Grow(1), style.Gap(1)).Children(func() {
 				a.text("tau", "sidebar.brand", "fg.default")
 				ui.Show(a.sidebarDrawn, func() { w.serverLineButton(a, true) })
@@ -333,7 +327,7 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 			band.Children(func() {
 				w.sidebarButton(a, t, func() string { return p.label }).Style(style.Gap(sidebarCaptionGap)).Children(func() {
 					sidebarIcon(a, p.icon, sidebarIconSize)
-					ui.Text(p.label).Style(Type("ui").Style(), a.inkPaperStyle(style.FontSize(15)), style.TextColor(func() style.Color { return a.Color(sidebarTextToken(a, t)) }), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+					ui.Text(p.label).Style(Type("sidebar.caption").Style(), style.TextColor(func() style.Color { return a.Color(sidebarTextToken(a, t)) }), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 				})
 				if p.place == RouteHome {
 					ui.Show(a.sidebarDrawn, func() { w.countTags(a) })
@@ -341,13 +335,7 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 			})
 		}
 		ui.Show(func() bool { w.changed.Get(); return len(w.groups) != 0 }, func() {
-			ui.Text(func() string {
-				if a.inkPaper() {
-					return "Open"
-				}
-				return "OPEN"
-			}).Style(Type("sidebar.section").Style(), style.TextColor(a.paint("fg.muted")), style.MarginTop(24), style.PaddingX(sidebarRowPadding), style.Shrink(0),
-				a.inkPaperStyle(style.FontWeight(400), style.FontSize(13)))
+			a.text("Open", "sidebar.section", "fg.muted").Style(style.MarginTop(24), style.PaddingX(sidebarRowPadding), style.Shrink(0))
 		})
 		ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Overflow(style.Scroll)).Children(func() {
 			ui.For(func() []client.ProjectID {
@@ -359,7 +347,7 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 				return ids
 			}, func(id client.ProjectID) client.ProjectID { return id }, func(project client.ProjectID) {
 				w.sidebarHeading(a, project)
-				ui.Column().Style(style.Shrink(0), a.inkPaperStyle(style.PaddingLeft(24))).Draw(a.drawBranches).Children(func() {
+				ui.Column().Style(style.Shrink(0), style.PaddingLeft(24)).Draw(a.drawBranches).Children(func() {
 					ui.For(func() []Route {
 						w.changed.Get()
 						var routes []Route
@@ -377,7 +365,7 @@ func (w *WorkspaceState) sidebarView(a *App, _ Route) {
 		band.Children(func() {
 			w.sidebarButton(a, t, func() string { return "Server" }).Style(style.Gap(sidebarCaptionGap)).Children(func() {
 				sidebarIcon(a, "server", sidebarIconSize)
-				a.text("Server", "ui", "fg.alt").Style(a.inkPaperStyle(style.FontSize(15)))
+				a.text("Server", "sidebar.caption", "fg.alt")
 			})
 		})
 	})
@@ -413,13 +401,13 @@ func (w *WorkspaceState) sidebarHeading(a *App, project client.ProjectID) {
 			}
 			return sidebarIcons()["chevron-down"]
 		}).Style(style.Size(sidebarItemIconSize), style.Shrink(0), style.TextColor(a.paint("fg.muted"))).AccessHidden(true)
-		a.text(title, "sidebar.group", "kind.worker").Style(a.inkPaperStyle(style.FontSize(14)), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+		a.text(title, "sidebar.group", "kind.worker").Style(style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 	})
 }
 
 // The group owns the whole guide, ending at the middle of its last visible row.
 func (a *App) drawBranches(p *ui.Painter, box ui.Rect) {
-	if !a.theme.Peek().inkPaper() || box.H < sidebarRowHeight {
+	if box.H < sidebarRowHeight {
 		return
 	}
 	line := p.Theme().Border
@@ -438,13 +426,10 @@ func sidebarOn(a *App, t Target) bool {
 func (w *WorkspaceState) sidebarBand(a *App, t Target) ui.Element {
 	selected := func() bool { return a.Target(SidebarRegion) == t }
 	row := ui.Row().Style(style.Height(sidebarRowHeight), style.Shrink(0), style.Align(style.Center), style.MinWidth(0),
-		style.PaddingLeft(sidebarRowPadding-sidebarRailWidth), style.PaddingRight(sidebarRowPadding), a.inkPaperStyle(style.Radius(4)),
+		style.PaddingLeft(sidebarRowPadding-sidebarRailWidth), style.PaddingRight(sidebarRowPadding), style.Radius(4),
 		style.Background(func() style.Color {
 			if sidebarOn(a, t) {
-				if a.inkPaper() {
-					return a.Color("surface.current")
-				}
-				return a.Color("surface.cursor.side")
+				return a.Color("surface.current")
 			}
 			return style.Transparent
 		}), style.BorderWidth(0, 0, 0, sidebarRailWidth), style.BorderColor(func() style.Color {

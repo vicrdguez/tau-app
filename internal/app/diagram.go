@@ -125,7 +125,7 @@ func sketchTheme(v Variant) *sketch.Theme {
 			c("kind.you"), c("kind.literal"), c("text.ok"), c("text.failed"),
 			c("kind.worker"), c("kind.code"), c("kind.link"), c("fg.alt"),
 		},
-		Font:     v.font(),
+		Font:     Type("ui").Family,
 		FontMono: Type("mono").Family,
 	}
 }

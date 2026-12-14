@@ -15,6 +15,7 @@ import (
 
 	"tau/design"
 	"tau/internal/client"
+	"tau/internal/local"
 )
 
 func TestDefaultThemeAndSavedNames(t *testing.T) {
@@ -112,10 +113,68 @@ func TestInkPaperSwitchPreservesDraftAndSavesAppearance(t *testing.T) {
 	check("tau-ink")
 	cycle()
 	check("tau-paper")
-	cycle()
-	if got := loadCommandSettings(p).prefs.variant; got != Ember {
-		t.Fatalf("after tau-paper got %s, want ember", got)
+	for _, want := range []Variant{Ember, EmberSoft, EmberLight} {
+		cycle()
+		assertSavedAppearance(t, p, want)
 	}
+	cycle()
+	check(Ink)
+}
+
+func assertSavedAppearance(t *testing.T, p local.Profile, want Variant) {
+	t.Helper()
+	got, err := p.Settings()
+	if err != nil || got.Values["theme"] != string(want) {
+		t.Fatalf("saved theme = %v (%v), want %q", got.Values["theme"], err, want)
+	}
+}
+
+func TestAppearanceButtonKeepsInsertFocusAndIsInertUnderSettings(t *testing.T) {
+	p, _, _, err := client.DemoProfile(design.Fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := startTester(t, p, func(e client.Env) *client.Client { return client.Demo(design.Fixture, e) })
+	tt.Advance(150 * time.Millisecond)
+	tt.Type("draft")
+	tt.Key(0, ui.KeyLeft)
+	clickShell(t, tt, "Switch to tau-paper")
+	if !tt.Focused(startPrompt) || !tt.HasExactText("INSERT") {
+		t.Fatal("appearance switch stole the editor's focus or mode")
+	}
+	tt.Type("!")
+	assertStartField(t, tt, "draf!t")
+	assertSavedAppearance(t, p, Paper)
+
+	slot := convBounds(t, tt, "Switch to tau-ink")
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(ui.Cmd, ui.KeyComma)
+	if !tt.Focused("Filter settings") {
+		t.Fatal("Settings did not open from Normal")
+	}
+	tt.ClickAt(slot.Center())
+	if !tt.Focused("Filter settings") {
+		t.Fatal("header took focus from the open Settings modal")
+	}
+	assertSavedAppearance(t, p, Paper)
+	tt.Type("theme")
+	assertSettingsText(t, tt, "tau-paper")
+}
+
+func TestAppearanceButtonAppliesTargetWhenSettingsCannotBeSaved(t *testing.T) {
+	p, file := diskCommandProfile(t)
+	const valid = "theme = \"ember-soft\"\nmotion = false\n"
+	writeSettingsSource(t, file, valid)
+	tt, _, _ := workspaceTest(t, 1280, workspaceServer(t, foldWorkspace), workD, foldModel(), WorkspaceOptions{}, nil,
+		func(o *ShellOptions) { InstallCommands(o, p) })
+	const invalid = valid + "reading_width 760 # private\n"
+	writeSettingsSource(t, file, invalid)
+	clickShell(t, tt, "Switch to ember-light")
+	assertSettingsText(t, tt, "line 3: invalid settings TOML · not saved, so this lasts until you quit")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Switch to ember"); !ok {
+		t.Fatal("failed save did not apply the new appearance for the session")
+	}
+	assertSettingsSource(t, file, invalid)
 }
 
 func TestEmberVariantsShareTypeAndUseTheirOwnTokens(t *testing.T) {
@@ -132,7 +191,7 @@ func TestEmberVariantsShareTypeAndUseTheirOwnTokens(t *testing.T) {
 		if th.Background != style.Hex(tc.background) || th.Text != style.Hex(tc.foreground) || th.Dark != tc.dark {
 			t.Errorf("%s: wrong native window palette: %+v", tc.variant, th)
 		}
-		if th.Font != "Iosevka Etoile" || th.FontSize != 13 {
+		if th.Font != "Iosevka Aile" || th.FontSize != 13 {
 			t.Errorf("%s: native UI doesn't use the shared type scale: %s %g", tc.variant, th.Font, th.FontSize)
 		}
 		if got := tc.variant.Color("tint.input"); got != style.Hex(tc.inputTint) {
@@ -146,13 +205,23 @@ func TestEmberVariantsShareTypeAndUseTheirOwnTokens(t *testing.T) {
 		role string
 		want TypeStyle
 	}{
-		{"title.page", TypeStyle{"Iosevka Etoile", 24, 30, 700}},
-		{"prose", TypeStyle{"Iosevka Etoile", 14, 21, 400}},
+		{"title.page", TypeStyle{"Iosevka Aile", 24, 30, 300}},
+		{"prose", TypeStyle{"Iosevka Aile", 14, 21, 400}},
 		{"key", TypeStyle{"Iosevka", 11.5, 16, 500}},
-		{"peek.h1", TypeStyle{"Iosevka Etoile", 14, 20, 700}},
+		{"peek.h1", TypeStyle{"Iosevka Aile", 14, 20, 700}},
 	} {
 		if got := Type(tc.role); got != tc.want {
 			t.Errorf("%s = %+v, want %+v", tc.role, got, tc.want)
+		}
+	}
+}
+
+func TestDesktopControlMetricsDoNotFollowPalette(t *testing.T) {
+	for _, v := range append([]Variant{""}, settingsVariants...) {
+		th := v.UITheme()
+		if th.Radius != 4 || th.Space(1) != 4 || th.Font != "Iosevka Aile" || th.FontSize != 13 || th.FocusRingWidth != 1 {
+			t.Errorf("%s: control metrics = radius %g, spacing %g, font %s %g, focus %g; want Ink's 4, 4, Iosevka Aile 13, 1",
+				v, th.Radius, th.Space(1), th.Font, th.FontSize, th.FocusRingWidth)
 		}
 	}
 }
@@ -190,7 +259,7 @@ func TestRegisterExternalFontFamilies(t *testing.T) {
 	for _, f := range ui.FontFamilies() {
 		families[f.Name] = f.Registered
 	}
-	for _, family := range []string{"Iosevka Etoile", "Iosevka Aile", "Iosevka"} {
+	for _, family := range []string{"Iosevka Aile", "Iosevka"} {
 		if !families[family] {
 			t.Errorf("%s was not registered from TAU_ASSETS", family)
 		}

@@ -209,6 +209,82 @@ func TestFT15MetricsFreezesOpenerAndClickSelectsItsOwnPin(t *testing.T) {
 	}
 }
 
+func TestMetricsLivePaletteKeepsScrolledPin(t *testing.T) {
+	if os.Getenv("TAU_ASSETS") != "" {
+		if err := RegisterFonts(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, epoch := metricDemoProfile(t)
+	r := mountMetricDemo(t, server, epoch, 900, Ink)
+	r.Resize(900, 400) // make the existing demo board overflow
+	r.press(ui.KeySpace, ui.KeyO, ui.KeyM)
+	r.Advance(40 * time.Millisecond)
+	r.press(ui.KeyJ)
+
+	pin := func(prefix string) ui.AccessInfo {
+		t.Helper()
+		for _, row := range r.AccessAll() {
+			if row.Role == ui.RoleButton && strings.HasPrefix(row.Name, prefix) {
+				return row
+			}
+		}
+		t.Fatalf("no pin labeled %q", prefix)
+		return ui.AccessInfo{}
+	}
+	const cost = "pi.ai.cost,"
+	const tokens = "pi.ai.tokens · by model"
+	list := convBounds(t, r.Tester, "Pinned charts")
+	initial := pin(cost)
+	if !initial.Selected || initial.Offscreen {
+		t.Fatalf("j did not select and reveal the cost pin: %+v", initial)
+	}
+	r.Scroll(list.Center(), 0, initial.Bounds.Y-list.Y+16)
+	scrolled := pin(cost)
+	box := convBounds(t, r.Tester, scrolled.Name) // positioned box, before viewport clipping
+	if !scrolled.Selected || box.Y >= list.Y || scrolled.Bounds.Y != list.Y || scrolled.Bounds.H < 8 || scrolled.Bounds.H >= initial.Bounds.H {
+		t.Fatalf("wheel must clip the selected pin without deselecting it: before %v, box %v, visible %v, list %v", initial.Bounds, box, scrolled.Bounds, list)
+	}
+	target := r.app.Target(StageRegion)
+
+	for _, variant := range []Variant{Ink, Ember, Ink, Paper, EmberSoft, EmberLight} {
+		r.app.SetVariant(variant)
+		r.Frame()
+		row := pin(cost)
+		if !row.Selected || r.app.Target(StageRegion) != target || r.app.Focus() != StageRegion || r.app.Route().Kind != RouteMetrics {
+			t.Errorf("%s changed the board's selection, focus or route", variant)
+		}
+		if got := convBounds(t, r.Tester, row.Name); got != box || row.Bounds != scrolled.Bounds {
+			t.Fatalf("%s moved the scrolled pin: box %v, visible %v; want box %v, visible %v", variant, got, row.Bounds, box, scrolled.Bounds)
+		}
+		if got := convBounds(t, r.Tester, "Pinned charts"); got != list {
+			t.Errorf("%s moved the viewport: got %v, want %v", variant, got, list)
+		}
+		img := r.Image()
+		x, y := int(row.Bounds.X), int(row.Bounds.Center().Y)
+		for _, sample := range []struct {
+			x     int
+			token string
+		}{{x + 1, "state.attn"}, {x + 5, "surface.cursor.read"}, {int(list.X) - 6, "surface.read"}} {
+			if got, want := img.RGBAAt(sample.x, y), catalogueRGBA(variant.Color(sample.token)); got != want {
+				t.Errorf("%s pixel at (%d,%d) = %v, want %s (%v)", variant, sample.x, y, got, sample.token, want)
+			}
+		}
+	}
+
+	if row := pin(tokens); !row.Offscreen {
+		t.Errorf("previous pin must be outside the scrolled viewport before k: %v", row.Bounds)
+	}
+	r.press(ui.KeyK)
+	if row := pin(tokens); !row.Selected || row.Bounds != convBounds(t, r.Tester, row.Name) {
+		t.Errorf("k did not select and fully reveal the previous pin: %+v", row)
+	}
+	r.press(ui.KeyEnter)
+	if route := r.app.Route(); route.Kind != RouteChart || route.Project != "render-core" || route.Metric != "pi.ai.tokens" {
+		t.Fatalf("Enter did not open the newly revealed pin: %+v", route)
+	}
+}
+
 func TestMetricsListSearchRepeatsInBothDirections(t *testing.T) {
 	server, epoch := metricDemoProfile(t)
 	r := mountMetricDemo(t, server, epoch, 900, Ember)

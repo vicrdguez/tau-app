@@ -252,7 +252,7 @@ func (v *conversationView) sendInput(mode client.InputMode) {
 
 func (v *conversationView) composerView() {
 	a := v.a
-	ui.Column().Style(style.MarginLeft(readerGutter), style.MarginBottom(16), style.Shrink(0), style.MinWidth(0), style.Radius(8), a.inkPaperStyle(style.Radius(4)), style.Background(a.paint("surface.raised")),
+	ui.Column().Style(style.MarginLeft(readerGutter), style.MarginBottom(16), style.Shrink(0), style.MinWidth(0), style.Radius(themeTokens.surfaceRadius), style.Background(a.paint("surface.raised")),
 		style.BorderWidth(1), style.BorderColor(func() style.Color {
 			if v.composing.Get() && a.CursorActive(StageRegion) {
 				return a.Color("state.attn")

@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"image"
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -41,20 +42,17 @@ func TestSidebarActionAndGroupPaint(t *testing.T) {
 			if !tt.HasExactText("New") || tt.HasExactText("+ New") {
 				t.Error("want the New caption, not a plus in the text")
 			}
-			right := float32(230)
-			if width < 1000 {
-				right-- // overlay's right hairline
-			}
+			right := float32(223) // 248 DIP minus 14 padding, 10 row padding, 1 hairline
 			img := tt.Image()
 			for _, a := range []struct {
 				row ui.Rect
 				key string
 			}{{ui.Rect{Y: find.Y - 28, H: find.H}, "␣cn"}, {find, "␣."}} {
 				y := int(a.row.Center().Y)
-				if !sidebarInk(img, image.Rect(18, y-8, 34, y+8)) {
+				if !sidebarInk(img, image.Rect(24, y-8, 40, y+8)) {
 					t.Errorf("%s has no icon ink in its 16 DIP leading slot", a.key)
 				}
-				if !sidebarInk(img, image.Rect(44, y-8, 55, y+8)) || sidebarInk(img, image.Rect(34, y-8, 44, y+8)) {
+				if !sidebarInk(img, image.Rect(50, y-8, 61, y+8)) || sidebarInk(img, image.Rect(40, y-8, 50, y+8)) {
 					t.Errorf("%s caption does not start after the 10 DIP icon gap", a.key)
 				}
 				chip := convBounds(t, tt, a.key)
@@ -68,20 +66,20 @@ func TestSidebarActionAndGroupPaint(t *testing.T) {
 					t.Errorf("%s chip %v: want 5 DIP padding, native Space glyph, 1 DIP gap, then %v and 5 DIP padding", a.key, chip, letters)
 				}
 			}
-			open := convBounds(t, tt, "OPEN")
+			open := convBounds(t, tt, "Open")
 			alpha := foldHeading(t, tt, "alpha", true)
 			beta := foldHeading(t, tt, "beta", true)
 			// Full-width accessible buttons preserve the 22-DIP header,
 			// the 10-DIP gap, and the 28-DIP item between headings.
-			if alpha.Y != open.Y+open.H+10 || beta.Y-alpha.Y != 60 || alpha.H != 22 || beta.H != 22 {
-				t.Errorf("OPEN %v, alpha %v, beta %v: want 22-DIP headers with 10 DIP before each", open, alpha, beta)
+			if gap := alpha.Y - open.Y - open.H; gap < 9.99 || gap > 10.01 || beta.Y-alpha.Y != 60 || alpha.H != 22 || beta.H != 22 {
+				t.Errorf("Open %v, alpha %v, beta %v: want 22-DIP headers with 10 DIP before each", open, alpha, beta)
 			}
 			for _, heading := range []ui.Rect{alpha, beta} {
-				y := int(heading.Center().Y)
-				if !sidebarInk(img, image.Rect(18, y-8, 32, y+8)) ||
-					!sidebarInk(img, image.Rect(36, y-8, 80, y+8)) ||
-					sidebarInk(img, image.Rect(18, y-11, 80, y-8)) ||
-					sidebarInk(img, image.Rect(18, y+8, 80, y+11)) {
+				y := int(math.Round(float64(heading.Center().Y)))
+				if !sidebarInk(img, image.Rect(24, y-8, 38, y+8)) ||
+					!sidebarInk(img, image.Rect(44, y-8, 85, y+8)) ||
+					sidebarInk(img, image.Rect(24, y-11, 85, y-8)) ||
+					sidebarInk(img, image.Rect(24, y+8, 85, y+11)) {
 					t.Errorf("want centered chevron and title ink in %v", heading)
 				}
 			}
@@ -142,7 +140,7 @@ func TestSidebarActionsUseOneBoundButton(t *testing.T) {
 	}
 	// The leading icon and trailing chip aren't separate controls. A click
 	// on the leading glyph and on the trailing key must run the row action.
-	tt.ClickAt(ui.Point{X: 26, Y: newBox.Center().Y})
+	tt.ClickAt(ui.Point{X: 32, Y: newBox.Center().Y})
 	if a.Route().Kind != RouteStart || starts != 1 {
 		t.Fatal("clicking the New icon did not open Start once")
 	}

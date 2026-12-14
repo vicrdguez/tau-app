@@ -64,7 +64,6 @@ func (a *App) FieldView(region Region, field *ModalField, insertOnFocus bool) ui
 	// Connect has its own fixed-width fields and a masked pairing code.
 	if field.opts.Context != keys.Connect {
 		ui.Watch(a.theme.Get, func(v, _ Variant) {
-			field.state.Font.Family = v.font()
 			field.state.Theme = fieldTheme(v, field.opts.Context)
 			field.state.Refresh()
 		})

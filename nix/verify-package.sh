@@ -54,7 +54,7 @@ ldflags=$(nix eval --raw ".#packages.$system.default.ldflags" --apply 'builtins.
 for flag in -s -w -X=github.com/egoist/mygo.production=1 "-X=main.assetsDir=$assets"; do
   grep -Fx -- "$flag" <<< "$ldflags"
 done
-for font in IosevkaEtoile-{Regular,Italic,SemiBold,SemiBoldItalic,Bold,BoldItalic} Iosevka-{Regular,Italic,Medium,SemiBold,Bold}; do
+for font in IosevkaAile-{Light,Regular,Italic,SemiBold,SemiBoldItalic,Bold,BoldItalic} Iosevka-{Regular,Italic,Medium,SemiBold,Bold}; do
   test -s "$assets/fonts/$font.ttf"
 done
 test -s "$assets/icons/home.svg"

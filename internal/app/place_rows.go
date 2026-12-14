@@ -549,7 +549,7 @@ func (v *placeView) paintNeed(a *App, r placeRow, active func() bool, clock func
 			return a.Color(token)
 		}
 	}
-	ui.Row().Style(style.Height(26), style.PaddingX(12), style.Align(style.Center), style.Gap(10), a.inkPaperStyle(style.Radius(4)), style.Background(func() style.Color {
+	ui.Row().Style(style.Height(26), style.PaddingX(12), style.Align(style.Center), style.Gap(10), style.Radius(4), style.Background(func() style.Color {
 		if active() {
 			return a.Color("state.attn")
 		}
