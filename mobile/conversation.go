@@ -52,7 +52,10 @@ func (a *app) conversation(ref client.ConvRef, saved conversationReader) {
 	header := a.model.Select(func(m *client.Model) conversationHeading { return conversationTitle(m, ref, conv(m)) })
 	transcript := a.model.SelectFunc(func(m *client.Model) transcriptSnapshot {
 		c := conv(m)
-		return transcriptSnapshot{c.Entries, c.Blocks, c.Tail, c.Tools, c.Live, c.Gap, c.StreamLive, c.ReceivedAt.Present}
+		return transcriptSnapshot{
+			entries: c.Entries, blocks: c.Blocks, tail: c.Tail, tools: c.Tools, live: c.Live, gap: c.Gap, streamLive: c.StreamLive,
+			empty: c.ReceivedAt.Present && c.OlderDone && len(c.Entries) == 0,
+		}
 	}, transcriptSnapshot.equal)
 	messages := ui.NewMemoFunc(func() []transcriptRow { return transcript.Get().rows(ref) }, slices.Equal)
 	requests := a.model.SelectFunc(func(m *client.Model) []transcriptRow { return conversationRequests(m.Inbox, ref) }, slices.Equal)
@@ -122,9 +125,22 @@ func (a *app) conversation(ref client.ConvRef, saved conversationReader) {
 		list.TrackScroll(scroll)
 
 		older := a.model.Select(func(m *client.Model) historyControl {
+			if m.Link.State == client.Revoked || m.Authorization.Code != "" {
+				return historyHidden
+			}
 			c := conv(m)
-			return historyControl{canLoad: len(c.Entries) != 0 && !c.OlderDone && m.Link.State != client.Revoked && m.Authorization.Code == "",
-				pending: c.OlderPending, done: c.OlderDone}
+			switch {
+			case c.OlderPending:
+				return historyLoading
+			case c.OlderDone:
+				return historyLoaded
+			case c.OlderError != "":
+				return historyFailed
+			case len(c.Entries) != 0:
+				return historyAvailable
+			default:
+				return historyHidden
+			}
 		})
 		conversationHistory(older.Get, requested, func() {
 			if a.client != nil {

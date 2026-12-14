@@ -104,8 +104,13 @@ func (v *placeView) mount(a *App, _ Route) {
 				}
 				return 18
 			})).Label(placeName(k) + " list")
-			if k == RouteTimeline && p.Client != nil {
-				v.pageOlder(a)
+			if p.Client != nil {
+				switch k {
+				case RouteHome:
+					v.watchHomeModels(a, grid.Get)
+				case RouteTimeline:
+					v.pageOlder(a)
+				}
 			}
 		})
 		ui.Show(func() bool { return a.StageWidth() >= peekMin }, func() {

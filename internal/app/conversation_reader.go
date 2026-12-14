@@ -297,8 +297,8 @@ func (r *ConversationReader) selectRow(key ReaderStop) {
 	}
 }
 
-// Select reveals a real stop. Selecting one already in view does not interrupt
-// follow. Reaching the first stop asks the shell to page older history.
+// Select reveals a real stop without requesting history. Selecting a stop
+// already in view does not interrupt follow.
 func (r *ConversationReader) Select(key ReaderStop) bool {
 	i := r.index(key)
 	if !key.selectable() || i < 0 || !r.list.Valid() {
@@ -314,15 +314,37 @@ func (r *ConversationReader) Select(key ReaderStop) bool {
 		}
 		r.list.ScrollTo(i, align)
 	}
-	for _, row := range r.visible.Peek() {
-		if row.Key.selectable() {
-			if row.Key == key {
-				r.action(ReaderOlder, r.pin(key))
-			}
-			break
-		}
-	}
 	return true
+}
+
+// Only an explicit move to the top (or a retry) asks for older history.
+// Holding the top stop also keeps it in place when a delayed page arrives.
+func (r *ConversationReader) moveToTop() {
+	if !r.list.Valid() {
+		return
+	}
+	if keys := r.Stops(); len(keys) != 0 {
+		r.selectRow(keys[0])
+		r.list.HoldPlace()
+		r.list.ScrollTo(0, style.Start)
+	}
+	r.requestOlder(true)
+}
+
+func (r *ConversationReader) requestOlder(allowRetry bool) {
+	if !r.list.Valid() {
+		return
+	}
+	m := r.store.Peek()
+	c := r.conv(&m)
+	if (allowRetry || c.OlderError == "") && canRequestOlder(&m, c) {
+		r.action(ReaderOlder, r.Cursor())
+	}
+}
+
+func canRequestOlder(m *client.Model, c client.Conv) bool {
+	return c.ReceivedAt.Present && !c.OlderDone && !c.OlderPending && c.StreamRefusal.Code == "" &&
+		m.Authorization.Code == "" && m.Link.State != client.Revoked
 }
 
 // Move implements the transcript walk and message/tool jumps. Count can be
@@ -351,6 +373,10 @@ func (r *ConversationReader) Move(count int, jump ReaderJump) bool {
 		if count == 0 {
 			break
 		}
+	}
+	if dir < 0 && at == 0 {
+		r.moveToTop()
+		return at != from
 	}
 	if at < 0 || at == from {
 		return false

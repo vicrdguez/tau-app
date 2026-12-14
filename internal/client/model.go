@@ -26,10 +26,11 @@ type Model struct {
 	TelemetryRefusal Refusal
 
 	// Reducer bookkeeping. Like the visible rows, these slices are replaced on change.
-	session sessionState
-	streams []streamState
-	reads   []readTask
-	gaps    []gapRead
+	session    sessionState
+	streams    []streamState
+	reads      []readTask
+	gaps       []gapRead
+	homeModels []homeModel
 
 	writeDevice    DeviceID
 	bindExtensions []bindConflictExtension
@@ -134,10 +135,10 @@ type Conv struct {
 	StreamLive    bool
 	ReceivedAt    Stamp // first present even for an empty open or timeline frame
 	StreamRefusal Refusal
-	OlderDone     bool
-	OlderPending  bool
-	olderMax      EntryID
-	olderCursor   string
+	OlderDone     bool   // the start of the transcript is held (or it really is empty)
+	OlderPending  bool   // automatic recent history or explicit Older is outstanding
+	OlderError    string // the last history attempt failed; Older can retry even with no entries
+	older         olderWalk
 	Entries       []Entry
 	Blocks        []Block
 	Tail          []Block

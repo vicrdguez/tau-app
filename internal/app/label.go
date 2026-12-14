@@ -8,6 +8,17 @@ import (
 	"tau/internal/content"
 )
 
+const emptyConversationLabel = "empty conversation"
+
+// A missing name or first-input label does not tell a reader whether the
+// conversation has messages. Its transcript shows availability separately.
+func readerConversationTitle(text string, placeholder bool) string {
+	if placeholder || text == "" {
+		return "Untitled conversation"
+	}
+	return text
+}
+
 type label struct {
 	Text            string
 	Muted           bool
@@ -65,7 +76,7 @@ func conversationLabel(polled string, open *client.Conv, facts labelFacts) label
 			return label{Text: text}
 		}
 	}
-	return label{Text: "empty conversation", Muted: true, NeedsFirstInput: !known}
+	return label{Text: emptyConversationLabel, Muted: true, NeedsFirstInput: !known}
 }
 
 func inputLabel(text string) string {

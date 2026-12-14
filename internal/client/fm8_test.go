@@ -43,7 +43,7 @@ func TestFM8_PolledAbortUsesAuthenticatedFirstOpenFrame(t *testing.T) {
 			fmt.Fprint(w, `{"result":{"items":[{"conversation":8,"state":"failed"},{"conversation":7,"state":"failed"}]}}`)
 		case "/v1/open":
 			var body readBody
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Project != "p" || body.After != 0 || (body.Conversation != 7 && body.Conversation != 8) {
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Project != "p" || body.After != 9007199254740990 || (body.Conversation != 7 && body.Conversation != 8) {
 				t.Errorf("unexpected open body: %+v (%v)", body, err)
 				return
 			}

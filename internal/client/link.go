@@ -8,7 +8,7 @@ func (m *Model) handshaken(v handshakeResult, at Stamp) {
 		}
 	}
 	if v.ready {
-		m.session.ready, m.session.probeOpen = true, v.probeOpen
+		m.session.ready, m.session.probeOpen, m.session.compactOpen = true, v.probeOpen, v.compactOpen
 		m.Capabilities, m.HandshakeAt = v.capabilities, at
 		m.session.handshakeFailures = 0
 		m.authorized()
@@ -59,8 +59,17 @@ func (m *Model) disconnect(at Stamp, fx *[]effect, terminal bool) {
 		m.streams = withRow(m.streams, i, s)
 	}
 	m.refreshStreamFlags()
+	// Automatic reads wait for a matching replacement after reconnect. Explicit
+	// Older retains the usual reconnect behavior, unless the session is terminal.
+	for _, c := range m.Open {
+		if c.older.before != 0 {
+			m.cancelOlder(c.Ref, !terminal, fx)
+		}
+	}
 	// Don't replay probes from the old session; use the next complete poll.
-	m.dropFailureProbes(fx, func(ConvRef) bool { return true })
+	all := func(ConvRef) bool { return true }
+	m.dropProbes(failureProbe, fx, all)
+	m.resetHomeModels(fx, all)
 	for i, r := range m.reads {
 		cancel(r.id)
 		if r.id != 0 {
@@ -91,9 +100,16 @@ func (m *Model) maintainLink(at Stamp, fx *[]effect) {
 				continue
 			}
 			s.id, s.activity, s.due = m.nextID(), at, Stamp{}
-			m.streams = withRow(m.streams, i, s)
 			c, _ := m.conv(s.ref())
-			*fx = append(*fx, effect{run: request{id: s.id, at: at, op: streamOp, stream: s.key, after: c.newest()}})
+			after := c.newest()
+			s.compact = s.key.kind == openStream && m.session.compactOpen && after == 0 &&
+				!c.older.fallback && (!c.ReceivedAt.Present || c.older.before != 0)
+			if c.older.fallback {
+				after = 0 // only an ordinary replacement can recover the missing window
+			}
+			s.after = after
+			m.streams = withRow(m.streams, i, s)
+			*fx = append(*fx, effect{run: request{id: s.id, at: at, op: streamOp, stream: s.key, after: after, compact: s.compact}})
 		}
 	}
 	last := m.Link.LastReceived
@@ -137,7 +153,9 @@ func (m *Model) nextWake() Stamp {
 		}
 		if m.Link.State != Offline {
 			for _, r := range m.reads {
-				if r.id == 0 && m.readEnabled(r) {
+				// Probes are immediate when a slot frees; completion or cancellation
+				// will drain the backlog without arming a zero-delay wake.
+				if r.id == 0 && !r.key.kind.isProbe() && m.readEnabled(r) {
 					at = earlier(at, r.due)
 				}
 			}

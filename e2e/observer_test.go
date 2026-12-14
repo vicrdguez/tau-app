@@ -22,6 +22,8 @@ import (
 	"tau/internal/client"
 )
 
+const compactOpenAfter client.EntryID = 9007199254740990
+
 // The relay observes only the fields asserted by these journeys. It never
 // saves authorization headers, pairing codes, request bodies or server logs.
 // Only the reader goes through it; the peer writes directly to the real host.
@@ -31,21 +33,26 @@ type observedCall struct {
 	Conversation client.ConversationID
 	After        client.EntryID
 	Min          client.EntryID `json:"minEntryId"`
+	Max          client.EntryID `json:"maxEntryId"`
 	Order        string
+	Limit        int
+	Cursor       string
 	Decision     client.DecisionID
 	Basis        client.EntryID
 	Choice       client.ChoiceID
 }
 
 type observer struct {
-	URL     string
-	cut     atomic.Bool
-	mu      sync.Mutex
-	calls   []observedCall
-	frames  map[client.ConvRef]int
-	probe   string
-	seen    chan struct{}
-	history chan struct{}
+	URL          string
+	cut          atomic.Bool
+	mu           sync.Mutex
+	calls        []observedCall
+	frames       map[client.ConvRef]int
+	probe        string
+	seen         chan struct{}
+	history      chan struct{}
+	compactRef   client.ConvRef // when set, also hold this ref's descending history
+	compactFirst observedWindow
 }
 
 func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *observer {
@@ -81,6 +88,9 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 					o.mu.Lock()
 					defer o.mu.Unlock()
 					o.frames[ref]++
+					if ref == o.compactRef && o.frames[ref] == 1 && c.After == compactOpenAfter {
+						o.compactFirst = firstWindow(bytes.TrimSpace(line[len("data:"):]))
+					}
 					if o.probe != "" && bytes.Contains(line, []byte(o.probe)) {
 						close(o.seen)
 						o.probe = ""
@@ -109,8 +119,9 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 		}
 		o.mu.Lock()
 		o.calls = append(o.calls, call)
+		holdRecent := o.compactRef.ID != 0 && call.Order == "descending" && o.compactRef == (client.ConvRef{Project: call.Project, ID: call.Conversation})
 		o.mu.Unlock()
-		if call.name == "history" && call.Order == "ascending" && call.Min != 0 {
+		if call.name == "history" && (holdRecent || call.Order == "ascending" && call.Min != 0) {
 			select {
 			case <-o.history:
 			case <-r.Context().Done():
@@ -147,11 +158,11 @@ func (o *observer) assertReconnect(t *testing.T, ref client.ConvRef, after clien
 			history = history || c.Order == "ascending" && c.Min == after+1
 		}
 	}
-	if len(opens) < 2 || opens[0] != 0 || opens[1] != after || !history || o.frames[ref] < 2 {
-		t.Fatalf("real requests for %v: open.after %v (want initial 0 then %d), matching ascending history=%v, SSE data frames=%d",
-			ref, opens, after, history, o.frames[ref])
+	if after == 0 || after >= compactOpenAfter || len(opens) < 2 || opens[0] != compactOpenAfter || opens[1] != after || !history || o.frames[ref] < 2 {
+		t.Fatalf("real requests for %v: open.after %v (want compact %d then held entry %d), matching ascending history=%v, SSE data frames=%d",
+			ref, opens, compactOpenAfter, after, history, o.frames[ref])
 	}
-	t.Logf("real requests for %v: open.after=%d, history minEntryId=%d, SSE data frames=%d", ref, after, after+1, o.frames[ref])
+	t.Logf("real requests for %v: open.after=%v, ascending history minEntryId=%d, SSE data frames=%d", ref, opens, after+1, o.frames[ref])
 }
 
 func (o *observer) requireCalls(t *testing.T, names ...string) {

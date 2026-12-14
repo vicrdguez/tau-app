@@ -21,6 +21,8 @@ type streamState struct {
 	id                   uint64
 	due, activity        Stamp
 	live, recover        bool
+	after                EntryID // the real resume point used for this attempt
+	compact              bool    // this attempt used the empty-first-window filter
 	failures, failedEnds uint8
 }
 
@@ -84,7 +86,15 @@ func (m *Model) dropStream(i int, at Stamp, fx *[]effect) {
 	}
 	if s.live {
 		m.setStreamLive(s.ref())
+		if s.key.kind == openStream {
+			m.resumeHomeModel(s.ref(), at)
+		}
 		m.noteDownSince(at)
+	}
+	if s.key.kind == openStream && !m.shown(s.ref()) {
+		if c, ok := m.conv(s.ref()); ok && c.older.before != 0 {
+			m.cancelOlder(c.Ref, false, fx)
+		}
 	}
 }
 
@@ -164,7 +174,16 @@ func (m *Model) ended(i int, e streamEnd, at Stamp, fx *[]effect) {
 		m.revoked(at, fx)
 		return
 	}
-	s.recover = s.recover || s.live
+	if s.compact && !s.live && e.refusal.Code == "bad_request" {
+		// An older host can reject the filter. Downgrade once, not on an
+		// authentication/conversation refusal or a terminal stream end.
+		m.session.compactOpen = false
+		s.id, s.due = 0, at
+		m.streams = withRow(m.streams, i, s)
+		return
+	}
+	wasLive := s.live
+	s.recover = s.recover || wasLive
 	s.id, s.live = 0, false
 	s.due = later(at, retryMS(s.failures))
 	s.failures = min(5, s.failures+1)
@@ -190,6 +209,9 @@ func (m *Model) ended(i int, e streamEnd, at Stamp, fx *[]effect) {
 	}
 	m.streams = withRow(m.streams, i, s)
 	m.setStreamLive(s.ref())
+	if wasLive && s.key.kind == openStream {
+		m.resumeHomeModel(s.ref(), at)
+	}
 	m.noteDownSince(at)
 	if !m.hasLiveStream() {
 		m.session.endReason = e.reason
@@ -225,31 +247,56 @@ func (m *Model) findGap(ref ConvRef) int {
 func (m *Model) window(s streamState, f streamFrame, at Stamp, fx *[]effect) {
 	ref := s.ref()
 	c, _ := m.conv(ref)
-	held := c.newest()
+	// The original bound belongs to descending history. If another compact
+	// replacement omits newer entries too, only that newer range is an FC5 gap.
+	held := max(c.newest(), c.older.before)
 	c.Ref = ref
 	c.project(f)
 	c.StreamLive, c.ReceivedAt, c.StreamRefusal = true, at, Refusal{}
 	if f.parts&partBefore != 0 {
 		before := f.window.Before
-		if held == 0 && before == 0 {
+		switch {
+		case c.older.fallback && f.first && !s.compact && s.after == 0 && len(f.window.Conv.Entries) != 0:
+			m.cancelOlder(ref, false, fx)
+			c.older = olderWalk{}
+			c.OlderPending, c.OlderDone, c.OlderError = false, before == 0, ""
+		case s.compact && f.first && held == 0 && before != 0 && len(f.window.Conv.Entries) == 0:
+			c.older.before, c.older.max, c.older.left = before, before, recentBudget
+			c.OlderDone = false
+		case held == 0 && before == 0:
 			c.OlderDone = true
-		}
-		if held != 0 && before > held {
-			m.gaps = withRow(m.gaps, -1, gapRead{ref: ref, after: held, before: before})
-			if !c.Gap.Pending {
-				c.Gap = Gap{After: held, Before: before, Pending: true}
-			}
-			m.queue(readKey{kind: gapCall, conv: ref}, at)
+		case held != 0 && before > held:
+			m.queueGap(&c, held, before, at)
 		}
 	}
 	m.setConv(c, s.key.kind == timelineStream)
 	if s.key.kind == openStream {
 		if f.parts&partRun != 0 {
 			m.setPolledFailure(ref, c.Live.State, conclusiveFailure(c.Live))
-			m.dropFailureProbes(fx, func(pending ConvRef) bool { return pending == ref })
+			m.dropProbes(failureProbe, fx, func(pending ConvRef) bool { return pending == ref })
+		}
+		if f.parts&(partRun|partAgent) != 0 {
+			m.resetHomeModels(fx, func(pending ConvRef) bool { return pending == ref })
 		}
 		m.labelFromConv(c)
+		m.fillRecent(c, at, fx)
 	}
+}
+
+func (m *Model) queueGap(c *Conv, held, before EntryID, at Stamp) {
+	for _, g := range m.gaps {
+		if g.ref == c.Ref {
+			held = max(held, g.before)
+		}
+	}
+	if before <= held {
+		return
+	}
+	m.gaps = withRow(m.gaps, -1, gapRead{ref: c.Ref, after: held, before: before})
+	if !c.Gap.Pending {
+		c.Gap = Gap{After: held, Before: before, Pending: true}
+	}
+	m.queue(readKey{kind: gapCall, conv: c.Ref}, at)
 }
 
 func (m *Model) conv(ref ConvRef) (Conv, bool) {
@@ -306,41 +353,14 @@ func (m *Model) refreshStreamFlags() {
 	}
 }
 
-func (m *Model) older(ref ConvRef, at Stamp) {
-	c, ok := m.conv(ref)
-	if !ok || c.OlderDone || c.OlderPending || len(c.Entries) == 0 {
-		return
-	}
+func (m *Model) gapHistory(ref ConvRef, h historyRead) {
+	m.gaps = without(m.gaps, m.findGap(ref))
 	m.updateConv(ref, func(c *Conv) {
-		if c.olderCursor == "" {
-			c.olderMax = c.Entries[0].ID - 1
-		}
-		if c.olderMax == 0 {
-			c.OlderDone = true
-			return
-		}
-		c.OlderPending = true
-	})
-	if c.olderCursor != "" || c.Entries[0].ID > 1 {
-		m.queue(readKey{kind: olderCall, conv: ref}, at)
-	}
-}
-
-func (m *Model) history(k readKey, h historyRead) {
-	if k.kind == gapCall {
-		m.gaps = without(m.gaps, m.findGap(k.conv))
-	}
-	m.updateConv(k.conv, func(c *Conv) {
 		c.merge(h.Entries, h.Blocks)
-		switch k.kind {
-		case olderCall:
-			c.OlderPending, c.OlderDone, c.olderCursor = false, h.Next == "", h.Next
-		case gapCall:
-			c.Gap = Gap{}
-			if j := m.findGap(k.conv); j >= 0 {
-				g := m.gaps[j]
-				c.Gap = Gap{After: g.after, Before: g.before, Pending: true}
-			}
+		c.Gap = Gap{}
+		if j := m.findGap(ref); j >= 0 {
+			g := m.gaps[j]
+			c.Gap = Gap{After: g.after, Before: g.before, Pending: true}
 		}
 		m.labelFromConv(*c)
 	})

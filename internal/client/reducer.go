@@ -23,6 +23,7 @@ const (
 	reconnect
 	closeSession
 	readDecisionOnce
+	watchHomeModels
 )
 
 type command struct {
@@ -35,6 +36,7 @@ type command struct {
 	project  ProjectID
 	queries  []Query
 	querySet map[Query]bool
+	homeRefs []ConvRef
 }
 
 type fact struct {
@@ -56,6 +58,7 @@ type sessionState struct {
 	handshakeFailures       uint8
 	ready, closed, focused  bool
 	labelsDirty, probeOpen  bool
+	compactOpen             bool
 	decision                DecisionRef
 	endReason               string
 }
@@ -64,6 +67,7 @@ type handshakeResult struct {
 	eventTag
 	ready, incompatible bool
 	probeOpen           bool // transport can take a one-shot open snapshot
+	compactOpen         bool // live host advertises both open and history
 	capabilities        Capabilities
 	labels              []Label
 	refusal             Refusal
@@ -106,7 +110,7 @@ func (m *Model) apply(f fact) []effect {
 		if i < 0 {
 			end, ok := e.(streamEnd)
 			if !ok || end.reason != wireEndRevoked || !slices.ContainsFunc(m.reads, func(r readTask) bool {
-				return r.id == f.id && r.key.kind == failureProbe
+				return r.id == f.id && r.key.kind.isProbe()
 			}) {
 				return nil
 			}
@@ -173,6 +177,8 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 		m.older(c.conv, at)
 	case watchMetrics:
 		m.watchQueries(c.queries, c.querySet, at)
+	case watchHomeModels:
+		m.watchHomeModels(c.homeRefs, at, fx)
 	case wantLabel:
 		m.wantLabel(c.conv, at)
 	case catalogue:
@@ -184,6 +190,9 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 	case focus:
 		was := m.session.focused
 		m.session.focused = c.focused
+		if !c.focused && was {
+			m.resetHomeModels(fx, func(ConvRef) bool { return true })
+		}
 		if c.focused && !was {
 			m.queuePolls(at)
 			m.queueMetrics(at)
@@ -227,13 +236,16 @@ func (m *Model) projectList(in []Project, at Stamp, fx *[]effect) {
 	}
 	m.Projects, m.ProjectsAt = rows, at
 	m.Conversations = filterRows(m.Conversations, func(r ConvRow) bool { return m.projectIndex(r.Ref.Project) >= 0 })
-	m.dropFailureProbes(fx, func(ref ConvRef) bool { return m.projectIndex(ref.Project) < 0 })
+	removed := func(ref ConvRef) bool { return m.projectIndex(ref.Project) < 0 }
+	m.dropProbes(failureProbe, fx, removed)
+	m.resetHomeModels(fx, removed)
 }
 
 func (m *Model) conversationList(project ProjectID, rows []ConvRow, at Stamp, fx *[]effect) {
 	if m.projectIndex(project) < 0 {
 		return
 	}
+	prior := m.Conversations
 	var merged []ConvRow
 	for _, p := range m.Projects {
 		if p.ID == project {
@@ -250,6 +262,7 @@ func (m *Model) conversationList(project ProjectID, rows []ConvRow, at Stamp, fx
 	}
 	m.Conversations = merged
 	m.updateProject(project, func(p *Project) { p.ConversationsAt = at })
+	m.pollHomeModels(project, prior, at, fx)
 }
 
 // Return the original backing array when no row is removed.

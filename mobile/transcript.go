@@ -21,11 +21,11 @@ type transcriptSnapshot struct {
 	live         client.Live
 	gap          client.Gap
 	streamLive   bool
-	received     bool
+	empty        bool
 }
 
 func (s transcriptSnapshot) equal(other transcriptSnapshot) bool {
-	return s.live == other.live && s.gap == other.gap && s.streamLive == other.streamLive && s.received == other.received &&
+	return s.live == other.live && s.gap == other.gap && s.streamLive == other.streamLive && s.empty == other.empty &&
 		slices.Equal(s.entries, other.entries) && slices.Equal(s.blocks, other.blocks) && slices.Equal(s.tail, other.tail) && slices.Equal(s.tools, other.tools)
 }
 
@@ -132,7 +132,7 @@ func (s transcriptSnapshot) rows(ref client.ConvRef) []transcriptRow {
 		}
 		rows = append(rows, transcriptRow{key: transcriptKey{kind: transcriptRunEnd}, title: label, text: cmp.Or(s.live.Detail, s.live.Reason)})
 	}
-	if len(rows) == 0 && s.received {
+	if len(rows) == 0 && s.empty {
 		rows = append(rows, transcriptRow{key: transcriptKey{kind: transcriptNotice}, text: "No messages yet."})
 	}
 	return rows
