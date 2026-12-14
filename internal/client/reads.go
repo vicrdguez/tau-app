@@ -242,7 +242,7 @@ func fetchRead(r request, call func(request) wireReply) readResult {
 	case optionsCall:
 		return decoded(decodeOptions(r.key.project, reply.result))
 	case decisionCall:
-		d, err := decodeDecision(r.key.decision.Project, reply.result)
+		d, err := decodeDecisionDetail(r.key.decision.Project, reply.result)
 		if err == nil && d.Row.Ref != r.key.decision {
 			err = errors.New("wrong decision")
 		}
@@ -458,7 +458,7 @@ type readTask struct {
 	limit      int  // nonzero only for an automatic Older page
 	liveOnly   bool // this probe attempt sent initialEntryLimit
 	forced     bool // explicit conversation refresh, including after a write
-	passive    bool // display-only activity acquisition cannot lift authorization
+	passive    bool // a display-only attempt cannot lift authorization
 	activity   uint64
 	epoch      string
 	failures   uint8
@@ -858,6 +858,9 @@ func (m *Model) startReads(at Stamp, fx *[]effect) {
 		}
 		req := request{op: readOp, key: r.key, at: at}
 		switch r.key.kind {
+		case decisionCall:
+			// Capture authority at start, not when a late reply happens to arrive.
+			r.passive = r.key.decision != m.session.decision
 		case projectsRead:
 			r.epoch, r.activity = m.activity.epoch, m.activity.membership
 		case conversationsRead, faultsRead:

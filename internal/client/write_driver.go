@@ -32,7 +32,7 @@ func writeRequest(r request, call func(string, []byte) wireReply) event {
 	ref := r.check.Decision
 	read := request{op: readOp, key: readKey{kind: decisionCall, decision: ref}}
 	reply := call(read.name(), read.encode())
-	return answerChecked{evidence: decodeAnswerEvidence(ref.Project, reply), refusal: replyRefusal(reply)}
+	return answerChecked{evidence: readAnswerEvidence(ref.Project, reply, decodeDecisionDetail), refusal: replyRefusal(reply)}
 }
 
 // The session's Env.After is the attempt deadline. This worker only performs

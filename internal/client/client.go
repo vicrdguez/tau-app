@@ -17,7 +17,8 @@ func (c *Client) Watch(ref DecisionRef) {
 }
 
 // ReadDecision requests one cached detail per ref for this session without
-// changing Watch. The result joins Decisions, Choices and Notes in the Model.
+// changing Watch or lifting a write authorization fence. The result joins
+// Decisions, Choices and Notes in the Model.
 // Repeated declarations, including from store observers, do not start new reads.
 func (c *Client) ReadDecision(ref DecisionRef) {
 	if c.closed || !validDecision(ref) || c.requestedDecisions[ref] {

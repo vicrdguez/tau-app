@@ -48,7 +48,42 @@ TMPDIR=/tmp nix run .#e2e --no-write-lock-file \
   -- -run '^TestNativeAssistant$' -v
 ```
 
-Pinned `6041b45f` opens the chat in compact mode and resumes it in that mode. `1ef1f65` supports the same chat but rejects `entryView`, so the first open retries in ordinary mode and re-entry stays in that mode. `8071964f` has no `serverChat` and must show the update-required state without attempting a lookup or open. The test uses authenticated discovery and reports the observed wire mode; a pass with an older host does not verify compact mode.
+Pinned `4943ca60` opens the chat in compact mode and resumes it in that mode. `1ef1f65` supports the same chat but rejects `entryView`, so the first open retries in ordinary mode and re-entry stays in that mode. `8071964f` has no `serverChat` and must show the update-required state without attempting a lookup or open. The test uses authenticated discovery and reports the observed wire mode; a pass with an older host does not verify compact mode.
+
+## Live Keel passage history (macOS)
+
+Run these serially on an unlocked macOS desktop. The launcher builds Keel alongside W1 and W2. Only model tool calls are scripted. The desktop is normally paired, and the relay delays or drops real replies without changing the server's data. The pinned run requires publication evidence; only the explicit legacy run expects it to be absent.
+
+```sh
+receipts=$(mktemp -d /tmp/keel-212266-options-refresh.XXXXXX)
+mkdir "$receipts/pinned" "$receipts/legacy"
+TAU_E2E_LEGACY_PUBLICATIONS= TMPDIR=/tmp \
+  TAU_E2E_CAPTURES="$receipts/pinned" TAU_ATTACHMENT_RECEIPTS="$receipts/pinned" \
+  nix run .#e2e -- -run '^TestNativeKeelPassageHistory$' -v
+TAU_E2E_LEGACY_PUBLICATIONS=1 TMPDIR=/tmp TAU_E2E_CAPTURES="$receipts/legacy" \
+  nix run .#e2e --no-write-lock-file \
+  --override-input tau github:vicrdguez/tau/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7 \
+  -- -run '^TestNativeKeelPassageHistory$' -v
+```
+
+The verifier's first pinned run at `d9666eb7bea3a3ff81de3a132066e2afab1a1643` failed with `Send client.Start: workflow options need attention`; the next four passed (`/tmp/keel-verify-215915.LenhbU/pinned.log` and `pinned2.log`–`pinned5.log`). The journey now reads the initial Keel options after the bound project row arrives, then waits after `SetOptions` for the refreshed options to show all five `faux/echo` values and no validation errors before starting.
+
+Three consecutive pinned runs and one legacy run passed with desktop integration `d7ba44ddb01e10ae3ec3bb0ba4b878c363ff3621` and acceptance source `b4a938d8a6111b959398de7f20ec290eb990e1e2`. The repeated pinned commands differed only in capture and receipt directories (`pinned`, `pinned2`, `pinned3`). The [`passage_history_darwin_test.go`](passage_history_darwin_test.go) blob was `8711a082c77ad90c6fdd61c6c1611be1bd826c2c`. The [`observer_test.go`](observer_test.go) blob was `d122e5105650ed2df38542bac72c2a86e3d23ebd`.
+
+- **Pinned Tau `4943ca607879ca9c58b7a607acd342df7675d8f2`.** Four real publications in `keel:14:design` linked bases 76, 63, 50, and 37. The desktop showed context and unchanged folds. A genuine delayed review-2 reply left the read-only preview on review 3 with identical row position and pixels. Review 2's recorded note showed that the desktop had applied the reply. One more explicit step reached review 1, skipping review 2's identical wording. The current and earlier PNGs painted magenta and blue, respectively, after the source file was removed. The original draft survived the return to the current review.
+- **Pinned readback and recovery.** The inspected frame showed `entry 76 · 477 characters · unchanged text folded`, the original draft `Keep this label visible — café.` on `Keep a green switch.`, the selected `decline`, and device `passage-reader`. Enter sent nothing. One fresh `y` sent exactly one answer request for `keel:14:design#4` at basis 76. The relay cut the successful reply; the desktop reported the recorded answer without resending. A separate paired device read the answer directly from Tau and verified the unchanged full source, basis, choice, device, exact annotation text, and whole-source UTF-16 range `[284,304)`. The UTF-8 start in the same source is 287.
+- **Pinned supersession.** After the sidebar decline, the same window opened a separate toolbar review on the same bound project. The paired owner sent normal input to the designer (conversation 85, submission 126) while `keel:85:design#2` at basis 121 was open. Keel ran `propose` and published `keel:85:design#3` at basis 132, linked to #2. The desktop left the #1 preview and showed #2's wording with the original draft, `Keep the tool labels visible.`, marked not sent. The Answer shortcut reported `this request is no longer open`, opened no readback, and sent nothing.
+- **Pinned stale detail.** A second paired client had sent its only detail request for #2 while #2 was open. The relay held the successful reply until that client saw #2 marked superseded by #3 in its live inbox projection, with no detail text yet. On release, the exact #2 text and basis arrived without changing that status or restoring answer authority.
+- **Legacy Tau `6041b45f85fbce2c4864a5a004d2be8c5c7f93a7`.** Revised review `keel:14:design#2` showed ordinary text without comparison controls. The inspected Answer frame showed `entry 50 · 464 characters` and no fold warning. The test does not pin reading progress, and the legacy run sends no desktop answer.
+
+The reruns saved logs (`pinned.log`, `pinned2.log`, `pinned3.log`, `legacy.log`) and private non-Connect captures under `/tmp/keel-212266-options-refresh.vOuJLQ/`. Compare `pinned/keel-before-supersession.png` and `pinned/keel-after-supersession.png`, or inspect `pinned/keel-readback-notes.png`, `pinned/keel-readback-decline.png`, `pinned/keel-answer-recovered.png`, and `legacy/keel-legacy-readback.png`. Readback checks use access text and the selection's painted change, not the float's unreliable automation `offscreen` bit (#319).
+
+The desktop blocks a new answer on the superseded review; the test does not send a stale write to Tau or hold a native mouse press across replacement. The delayed open detail goes to the second paired client, not the native window. `TestDecisionHistoryNativeLateAndStale` covers release of an already-pressed control after replacement. The focused app and client tests also cover inbox projection, invalid chain evidence, write fences, and other answer recovery paths. These eight tests passed on the integration source before this e2e-only change:
+
+```sh
+TMPDIR=/tmp go test -count=1 ./internal/app ./internal/client \
+  -run '^(TestDecisionHistoryNative(LateAndStale|InvalidatedChain)|TestInboxFixtureSupersedesWatchedDecision|TestDecisionPublication(RefreshAndStaleDetail|EarlierReadCannotLiftWriteFence|RecoveryUsesRealDetail)|TestDecisionDraftReceiptsAfterLostReply|TestWriteRuntimeUnknownAnswerUsesReadsNotAnotherAnswer)$' -v
+```
 
 ## Adding a journey in this package
 

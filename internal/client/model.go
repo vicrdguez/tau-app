@@ -266,6 +266,7 @@ type Decision struct {
 	Text             string
 	HasText          bool
 	AnnotationImages bool
+	publication      decisionPublication
 	recordedNotes    string // authoritative annotation fields, including snapshot references
 	syntheticClosed  bool   // absent from inbox; no decision reply established closure
 	RequestedAt      Stamp

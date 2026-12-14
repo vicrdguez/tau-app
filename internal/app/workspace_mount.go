@@ -2,9 +2,12 @@ package app
 
 import (
 	"maps"
+	"math"
 
 	"tau/internal/client"
+	"tau/internal/content"
 	"tau/internal/keys"
+	"tau/internal/passagehistory"
 )
 
 // workspaceMount assembles the completed paired screens. MountRoot supplies
@@ -62,6 +65,7 @@ func workspaceMount(s PairedSession) ShellOptions {
 	decision := DecisionOptions{
 		Client: s.Client, Model: s.Model, Notes: s.Server.NotesFile(), Device: s.Server.Device(), Recovery: recovery,
 		Details: w.details, SaveDetails: saveDetails, Now: now, RegisterHint: (*App).hintDecision,
+		Evidence: publishedReviewEvidence,
 	}
 	conversation := ConversationOptions{
 		Client: s.Client, Drafts: drafts, Details: w.details, SaveDetails: saveDetails,
@@ -77,6 +81,17 @@ func workspaceMount(s PairedSession) ShellOptions {
 	})
 	InstallCommands(&o, s.Profile)
 	return o
+}
+
+func publishedReviewEvidence(row client.Decision) (passagehistory.Publication, bool) {
+	p, ok := row.Publication()
+	if !ok || p.Number > math.MaxInt {
+		return passagehistory.Publication{}, false
+	}
+	return passagehistory.Publication{
+		Row: row, Document: p.Document, Number: int(p.Number), Body: &content.ByteSpan{Start: p.Start, End: p.End},
+		Previous: passagehistory.Revision{Ref: p.Previous, Basis: p.PreviousBasis},
+	}, true
 }
 
 func (s *startPage) open(a *App, r Run) {

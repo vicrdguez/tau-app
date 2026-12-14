@@ -52,21 +52,44 @@ type observedCall struct {
 }
 
 type observer struct {
-	URL          string
-	cut          atomic.Bool
-	mu           sync.Mutex
-	calls        []observedCall
-	frames       map[client.ConvRef]int
-	probe        string
-	seen         chan struct{}
-	history      chan struct{}
-	heldHistory  chan observedCall
-	compactRef   client.ConvRef // when set, also hold this ref's descending history
-	compactFirst observedWindow
+	URL             string
+	cut             atomic.Bool
+	dropAnswerReply atomic.Bool
+	mu              sync.Mutex
+	calls           []observedCall
+	frames          map[client.ConvRef]int
+	probe           string
+	seen            chan struct{}
+	history         chan struct{}
+	heldHistory     chan observedCall
+	compactRef      client.ConvRef // when set, also hold this ref's descending history
+	compactFirst    observedWindow
+}
+
+// A decision hold delays a successful response for one exact predecessor.
+// The body and status still come from the real host, unmodified.
+type decisionHold struct {
+	ref              client.DecisionRef
+	arrived, release chan struct{}
+}
+
+func newDecisionHold(ref client.DecisionRef) *decisionHold {
+	return &decisionHold{ref, make(chan struct{}), make(chan struct{})}
 }
 
 func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *observer {
 	t.Helper()
+	return observeResponses(t, upstream, nil, releaseCreate...)
+}
+
+func observeWithDecisionHold(t *testing.T, upstream string, hold *decisionHold) *observer {
+	t.Helper()
+	return observeResponses(t, upstream, hold)
+}
+
+func observeResponses(t *testing.T, upstream string, hold *decisionHold, releaseCreate ...<-chan struct{}) *observer {
+	t.Helper()
+	var arrived sync.Once
 	target, err := url.Parse(upstream)
 	if err != nil {
 		t.Fatal(err)
@@ -84,11 +107,25 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) },
 		ModifyResponse: func(resp *http.Response) error {
 			c, _ := resp.Request.Context().Value(observedKey{}).(observedCall)
+			if c.name == "answer" && resp.StatusCode == http.StatusOK && o.dropAnswerReply.Swap(false) {
+				// The real host handled the POST. Close the downstream connection
+				// instead of giving the desktop its reply or inventing a receipt.
+				_ = resp.Body.Close()
+				panic(http.ErrAbortHandler)
+			}
 			if c.name == "create" && len(releaseCreate) == 1 && resp.StatusCode == http.StatusOK {
 				// Hold a genuine host response so the native pending state
 				// is observable without racing the server or inventing a receipt.
 				select {
 				case <-releaseCreate[0]:
+				case <-resp.Request.Context().Done():
+					return resp.Request.Context().Err()
+				}
+			}
+			if hold != nil && c.name == "decision" && c.Project == hold.ref.Project && c.Decision == hold.ref.ID && resp.StatusCode == http.StatusOK {
+				arrived.Do(func() { close(hold.arrived) })
+				select {
+				case <-hold.release:
 				case <-resp.Request.Context().Done():
 					return resp.Request.Context().Err()
 				}
@@ -123,7 +160,7 @@ func observe(t *testing.T, upstream string, releaseCreate ...<-chan struct{}) *o
 		}
 		call := observedCall{name: strings.TrimPrefix(r.URL.Path, "/v1/")}
 		switch call.name {
-		case "open", "history", "answer", "conversations":
+		case "open", "history", "answer", "conversations", "decision":
 			body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 			if err != nil || json.Unmarshal(body, &call) != nil {
 				w.WriteHeader(http.StatusBadRequest)

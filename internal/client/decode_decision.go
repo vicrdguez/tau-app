@@ -8,10 +8,11 @@ import (
 )
 
 type decisionRead struct {
-	Row      Decision
-	Choices  []Choice
-	Notes    []Note
-	Repeated bool // present on an answer result
+	Row        Decision
+	Choices    []Choice
+	Notes      []Note
+	Repeated   bool // present on an answer result
+	fromDetail bool // a fresh detail replaces evidence, even if it lacks text
 }
 
 type refusalRead struct {
@@ -56,9 +57,16 @@ func decodeInbox(data []byte) ([]Decision, error) {
 	return rows, nil
 }
 
-// decodeDecision accepts the result of decision as well as an answer result.
-// An answer result can lack both basis text and the continuation's task state.
+// decodeDecision decodes an answer result without accepting publication evidence.
 func decodeDecision(project ProjectID, data []byte) (decisionRead, error) {
+	return decodeDecisionResult(project, data, false)
+}
+
+func decodeDecisionDetail(project ProjectID, data []byte) (decisionRead, error) {
+	return decodeDecisionResult(project, data, true)
+}
+
+func decodeDecisionResult(project ProjectID, data []byte, fromDetail bool) (decisionRead, error) {
 	o, err := decodeObject(data)
 	if err != nil {
 		return decisionRead{}, err
@@ -73,6 +81,10 @@ func decodeDecision(project ProjectID, data []byte) (decisionRead, error) {
 	r.Row.Then.Status, r.Row.Then.Outcome = str(then["status"]), str(outcome["status"])
 	r.Row.Then.Error = str(obj(outcome["error"])["message"])
 	r.Repeated = yes(o["repeated"])
+	r.fromDetail = fromDetail
+	if fromDetail {
+		r.Row.publication = decodePublication(r.Row, o, data)
+	}
 	return r, nil
 }
 

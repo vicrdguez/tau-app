@@ -415,5 +415,6 @@ func (m *Model) setDecisionRefusal(ref DecisionRef, r Refusal) {
 		d = m.Decisions[i]
 	}
 	d.Refusal = r
+	d.publication = decisionPublication{}
 	m.Decisions = withRow(m.Decisions, i, d)
 }

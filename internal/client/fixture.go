@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,12 +344,16 @@ func (f demoFixture) write(name string, body []byte) wireReply {
 	var result map[string]json.RawMessage
 	_ = json.Unmarshal(reply.result, &result)
 	delete(result, "repeated")
+	delete(result, "publication") // only the recorded detail can supply this
 	base := f.recordedDecision(d.Ref)
 	if old, err := decodeDecision(d.Ref.Project, base.result); err == nil && old.Row.Ref == d.Ref && old.Row.Basis == d.Basis {
 		var detail map[string]json.RawMessage
 		_ = json.Unmarshal(base.result, &detail)
 		if result["text"] == nil && detail["text"] != nil {
 			result["text"] = detail["text"]
+		}
+		if detail["publication"] != nil && bytes.Equal(result["text"], detail["text"]) {
+			result["publication"] = detail["publication"]
 		}
 		if d.Continuation != 0 && d.Continuation == old.Row.Continuation && result["then"] == nil && detail["then"] != nil {
 			result["then"] = detail["then"]

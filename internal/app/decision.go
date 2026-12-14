@@ -114,6 +114,7 @@ type decisionPage struct {
 	scroll    *ui.ScrollState
 	viewport  ui.Element
 	basis     *decisionBasis
+	drawn     *ui.Signal[client.Decision] // the header can subscribe before the basis mounts
 	history   *decisionHistory
 	choiceEls map[client.ChoiceID]ui.Element
 	seen      float32
@@ -220,8 +221,8 @@ func DecisionScreen(o DecisionOptions) Screen {
 				}
 				if o.ReadbackWhy != nil {
 					basis := client.Decision{}
-					if p := s.page(a, r.Route); p != nil && p.basis != nil {
-						basis = p.basis.drawn.Get()
+					if p := s.page(a, r.Route); p != nil {
+						basis = p.drawn.Get()
 					}
 					return o.ReadbackWhy(a, r, basis)
 				}
@@ -277,7 +278,7 @@ func (s *decisionScreenState) page(a *App, r Route) *decisionPage {
 func (s *decisionScreenState) mount(a *App, r Route) {
 	p := &decisionPage{
 		decisionScreenState: s, a: a, ref: r.Decision, facts: selectDecisionFacts(a, r.Decision),
-		reader: ui.NewSignal(s.pages[r.Decision]), editing: ui.NewSignal[*decisionNoteEditor](nil),
+		reader: ui.NewSignal(s.pages[r.Decision]), editing: ui.NewSignal[*decisionNoteEditor](nil), drawn: ui.NewSignal(client.Decision{}),
 		earlier: ui.NewSignalFunc(map[client.DecisionRef]bool{}, nil), scroll: ui.NewScrollState(), choiceEls: make(map[client.ChoiceID]ui.Element), sawOpen: ui.NewSignal(false),
 	}
 	a.page.Peek().readerLinewise = func() bool { return p.reader.Get().visual == 'V' }
@@ -344,14 +345,15 @@ func (s *decisionScreenState) mount(a *App, r Route) {
 
 func (p *decisionPage) openReadback(r Run) {
 	f := p.facts()
+	drawn := p.drawn.Peek()
 	if p.opts.openReadback == nil || p.a.Focus() != StageRegion || p.a.region(StageRegion).scope.Peek() != (keyScope{keys.Decision, keys.Normal}) ||
-		r.Target.Decision != p.ref || f.authorityOff(r.Command) != "" || p.basis == nil || !p.basis.drawn.Peek().HasText {
+		r.Target.Decision != p.ref || f.authorityOff(r.Command) != "" || p.basis == nil || !drawn.HasText {
 		return
 	}
 	if p.readOnly() {
 		return
 	}
-	v := ReadbackOptions{Basis: p.basis.drawn.Peek(), ShownPercent: p.basis.percentShown(), FoldedBasis: p.basis.foldedBasis(), ChangesView: p.basis.changesView()}
+	v := ReadbackOptions{Basis: drawn, ShownPercent: p.basis.percentShown(), FoldedBasis: p.basis.foldedBasis(), ChangesView: p.basis.changesView()}
 	v.Notes, v.Attachments, v.ClearDrafts = p.drafts.freezeReview(p.ref)
 	if known := p.opts.NoteImages.Known; known != nil {
 		v.KnownImage = func(ref client.SnapshotRef) *ui.Bitmap { return known(p.ref.Project, ref) }

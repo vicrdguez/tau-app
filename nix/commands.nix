@@ -77,7 +77,7 @@ in
         ''
           export TAU_BIN=${tau.tau}/bin/tau
           export TAU_FAUX=1
-          export TAU_EXTENSIONS="w1=${tau.extension-w1} w2=${tau.extension-w2}"
+          export TAU_EXTENSIONS="w1=${tau.extension-w1} w2=${tau.extension-w2} keel=${tau.extension-keel}"
           exec go test -count=1 -tags e2e ./e2e "$@"
         '';
   };

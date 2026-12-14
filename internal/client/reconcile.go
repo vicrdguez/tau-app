@@ -32,10 +32,14 @@ type answerEvidence struct {
 }
 
 func decodeAnswerEvidence(project ProjectID, wire wireReply) answerEvidence {
+	return readAnswerEvidence(project, wire, decodeDecision)
+}
+
+func readAnswerEvidence(project ProjectID, wire wireReply, decode func(ProjectID, []byte) (decisionRead, error)) answerEvidence {
 	if wire.kind != wireDone {
 		return answerEvidence{}
 	}
-	read, err := decodeDecision(project, wire.result)
+	read, err := decode(project, wire.result)
 	if err != nil {
 		return answerEvidence{}
 	}
@@ -153,7 +157,8 @@ func applyAnswerRefusal(m *Model, ref DecisionRef, r refusalRead) {
 }
 
 // A detail or receipt without text cannot erase an identical held basis.
-// Map only the recorded passages supplied by this reply onto that text.
+// Only a receipt may also retain its evidence: a fresh detail speaks for itself.
+// Map only the recorded passages supplied by this reply onto the held text.
 func (r decisionRead) withHeldBasis(m *Model) decisionRead {
 	if r.Row.HasText {
 		return r
@@ -163,6 +168,9 @@ func (r decisionRead) withHeldBasis(m *Model) decisionRead {
 		return r
 	}
 	r.Row.Text, r.Row.HasText = old.Text, true
+	if !r.fromDetail {
+		r.Row.publication = old.publication
+	}
 	var annotations []answerAnnotation
 	if r.Row.recordedNotes != "" && json.Unmarshal([]byte(r.Row.recordedNotes), &annotations) == nil && validAnnotations(annotations) {
 		r.Notes = slices.Clone(r.Notes)

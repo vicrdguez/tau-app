@@ -65,7 +65,6 @@ func (p *decisionPage) setReaderCursor(r decisionReader) {
 type decisionBasis struct {
 	*decisionPage
 	root            ui.Element
-	drawn           *ui.Signal[client.Decision]
 	md              *MarkdownSurface
 	lastImageFocus  ui.Element
 	historyLines    func() []historyLine
@@ -77,9 +76,12 @@ type decisionBasis struct {
 }
 
 func (p *decisionPage) mountBasis() {
-	b := &decisionBasis{decisionPage: p, drawn: ui.NewSignal(client.Decision{})}
+	b := &decisionBasis{decisionPage: p}
 	p.basis = b
-	ui.OnCleanup(func() { p.basis = nil })
+	ui.OnCleanup(func() {
+		p.basis = nil
+		p.drawn.Set(client.Decision{})
+	})
 	b.root = ui.Column().Style(style.MarginTop(24), style.MinWidth(0))
 	b.root.Children(func() {
 		opts := MarkdownOptions{Kind: MarkdownBasis, Variant: p.a.theme.Get,
