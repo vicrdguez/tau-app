@@ -26,6 +26,7 @@ in
 pkgs.mkShell {
   packages = [
     go
+    pkgs.git
     pkgs.jdk21
     sdk.androidsdk
   ];

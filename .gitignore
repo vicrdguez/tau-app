@@ -10,3 +10,5 @@ tools/proto/keymap.js
 /result-*
 .direnv
 .audit/
+/mobile/.mygo/
+/mobile/dist/

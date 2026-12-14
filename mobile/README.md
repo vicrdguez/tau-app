@@ -12,21 +12,42 @@ This opens a phone-sized, native **offline Demo** window. It never uses your des
 
 ## Android development and build
 
-Run the pinned mygo tool from `mobile/` so it reads `mobile/mygo.json` and builds the phone entry, not the desktop app:
+On an Apple Silicon Mac, enter the opt-in Android shell from the repository root:
 
 ```sh
-cd mobile
-nix develop -c go tool mygo doctor
-nix develop -c go tool mygo devices
-nix develop -c go tool mygo dev -platform android -device <adb-serial-or-emulator-name>
-nix develop -c go tool mygo build -platform android
+nix develop .#android
 ```
 
-- The build needs Go from `go.mod`, Android SDK Platform 36 and build tools, an Android NDK with Clang (API 26 target, a recent NDK such as r28), and JDK 17 or later for the host's Gradle wrapper. Set `ANDROID_HOME`, `ANDROID_NDK_HOME` and `JAVA_HOME` if mygo doesn't find them. A first Gradle build also needs access to the wrapper and Android dependencies. Tau adds no Rust, frontend toolchain, native modules or plugins.
-- To run on a device, install SDK Platform-Tools and enable USB debugging; or boot a supported emulator. The pinned host's minimum is Android 8.0 (API 26). `mygo dev` installs and launches `dev.tau.phone.dev`; use the `adb` serial if there is more than one target. The dev and release apps have different IDs, profiles and secret stores.
-- `build` produces `dist/android/tau-phone-0.1.0.apk` and `.aab` under `mobile/`. With the checked-in config the host signs with the debug key, suitable for a local smoke test (`adb install -r dist/android/tau-phone-0.1.0.apk`), not distribution. Production signing and store setup are out of scope.
+Then `cd mobile`. If you're already in `mobile/`, enter with `nix develop ..#android` instead. The shell provides the pinned Go toolchain, Git for Go's VCS stamping, JDK 21, Android SDK Platform 36, Build Tools 35.0.0, NDK 28.2.13676358 and `adb`. It sets `ANDROID_HOME`, `ANDROID_NDK_HOME` and `JAVA_HOME`. The first Gradle build needs network access for the wrapper and Android dependencies.
 
-On the development Mac, `go tool mygo doctor` found Go 1.27.3 (darwin/arm64) and reported **no Android SDK**. APK packaging, Android Keystore persistence, actual IME behavior and native lifecycle/Back have not been verified on a device.
+Run the repo-pinned mygo tool from `mobile/` so it uses `mobile/mygo.json` and builds the phone app, not the desktop app:
+
+```sh
+go tool mygo build -platform android
+```
+
+This writes `dist/android/tau-phone-0.1.0.apk` and `dist/android/tau-phone-0.1.0.aab` under `mobile/`. The APK is installable; the AAB is an app bundle and cannot be installed with `adb`. The checked-in config uses a local debug key for sideloading, not Play distribution.
+
+In the same shell and directory, verify the APK before installing:
+
+```sh
+apk=dist/android/tau-phone-0.1.0.apk
+build_tools="$ANDROID_HOME/build-tools/35.0.0"
+"$build_tools/apksigner" verify --verbose --print-certs "$apk"
+"$build_tools/zipalign" -c -P 16 4 "$apk"
+"$build_tools/aapt" dump badging "$apk"
+```
+
+Expect signature verification to succeed with an Android Debug certificate, alignment to pass, and `aapt` to report package `dev.tau.phone`, version `0.1.0` and minimum SDK 26 (Android 8.0).
+
+For a device smoke test, enable USB debugging on an Android phone or boot a separately provisioned emulator. The shell does not include an emulator or system images. Still in `mobile/` in the Android shell, replace `SERIAL` with the target listed by `adb devices`:
+
+```sh
+adb devices
+adb -s SERIAL install -r dist/android/tau-phone-0.1.0.apk
+```
+
+For live development instead, `go tool mygo dev -platform android -device SERIAL` installs and launches `dev.tau.phone.dev`. It has a separate profile and secret store from `dev.tau.phone`.
 
 ## Device smoke test
 
