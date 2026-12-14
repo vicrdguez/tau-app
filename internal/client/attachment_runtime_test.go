@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -306,16 +307,139 @@ func TestAttachmentStartPreflightUnknownAndFirstInput(t *testing.T) {
 	}
 }
 
+const astraModel = "openai/gpt-6.3-astra"
+const astraCatalogue = `{"result":{"items":[{"model":"openai/gpt-6.3-astra","name":"GPT-6.3 Astra","imageInput":true}]}}`
+
+func TestAttachmentWorkflowPNG(t *testing.T) {
+	const prompt = "Review this image.\nKeep the original prompt."
+	const name = "screen.png"
+	const refusal = `{"refused":{"code":"image_unsupported","message":"The workflow model does not accept images"}}`
+	png := pngBytes(t, false)
+	ref := client.SnapshotRef{ID: snapshotID(png, "png"), Name: name}
+	for _, tc := range []struct {
+		name       string
+		workflow   client.ExtensionID
+		model      client.ModelID
+		create     string
+		inputReply string
+	}{
+		{"explicit_Astra", "", astraModel, `{"project":"p","model":"openai/gpt-6.3-astra"}`, inputDone},
+		{"workflow_accepted", "keel", "", `{"project":"p","workflow":"keel"}`, inputDone},
+		{"workflow_refused", "keel", "", `{"project":"p","workflow":"keel"}`, refusal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := liveWrites(t, true, "models", "putAttachment", "getAttachment", "create", "input")
+			attachmentCatalogue(t, l, astraCatalogue, 1)
+			start := client.Start{Project: "p", Workflow: tc.workflow, Model: tc.model, Text: prompt,
+				Snapshots: []client.AttachmentSnapshot{snapshot(t, "p", name, png)}}
+			id, err := l.c.Send(start)
+			if err != nil || id == "" {
+				if len(l.m.Outbox) != 0 {
+					t.Errorf("failed start left a write in Outbox: %+v", l.m.Outbox)
+				}
+				l.noWire()
+				t.Fatalf("Start: %q, %v", id, err)
+			}
+			expectUpload(t, l, "p", "image/png", png).reply <- ackAttachment(ref.ID)
+			create := l.take("create")
+			if create.body != tc.create {
+				t.Fatalf("create = %s, want %s", create.body, tc.create)
+			}
+			wantConv := client.ConvRef{Project: "p", ID: 77}
+			create.reply <- `{"result":{"conversation":77}}`
+			in := l.take("input")
+			var body struct {
+				Project      client.ProjectID
+				Conversation client.ConversationID
+				Text         string
+				Attachments  []client.SnapshotRef
+				Image        json.RawMessage
+			}
+			if json.Unmarshal([]byte(in.body), &body) != nil || body.Project != wantConv.Project ||
+				body.Conversation != wantConv.ID || body.Text != prompt || len(body.Image) != 0 ||
+				!slices.Equal(body.Attachments, []client.SnapshotRef{ref}) {
+				t.Fatalf("wrong first input: %s", in.body)
+			}
+			in.reply <- tc.inputReply
+			l.posted()()
+			if row := writeRow(t, &l.m, id, client.WriteDone); row.Started != wantConv {
+				t.Fatalf("create reported the wrong conversation: %+v", row)
+			}
+			i := slices.IndexFunc(l.m.Outbox, func(p client.Pending) bool { return p.Kind == "input" })
+			if i < 0 {
+				t.Fatal("missing first input in Outbox")
+			}
+			row := l.m.Outbox[i]
+			if tc.inputReply == refusal {
+				want := client.Refusal{Code: "image_unsupported", Message: "The workflow model does not accept images"}
+				if row.State != client.WriteRefused || row.Refusal != want || !row.CanOpenDraft || row.CanRetry {
+					t.Fatalf("first input did not surface a recoverable refusal: %+v", row)
+				}
+				draft, err := l.c.OpenDraft(row.ID)
+				if err != nil || draft.Conv != wantConv || draft.Text != prompt || len(draft.Attachments) != 0 ||
+					len(draft.Snapshots) != 1 || draft.Snapshots[0].Ref() != ref || draft.Snapshots[0].Bytes() != png {
+					t.Fatalf("first input did not recover the original draft in %v: %+v, %v", wantConv, draft, err)
+				}
+			} else if row.State != client.WriteDone || row.Submission != 43 {
+				t.Fatalf("first input not acknowledged: %+v", row)
+			}
+			l.noWire()
+		})
+	}
+}
+
+func rejectAttachmentWrite(t *testing.T, l *writeLoop, w client.Write) error {
+	t.Helper()
+	id, err := l.c.Send(w)
+	if id != "" || err == nil || len(l.m.Outbox) != 0 {
+		t.Fatalf("%T should be rejected without a write: %q, %v, outbox=%+v", w, id, err, l.m.Outbox)
+	}
+	return err
+}
+
+func TestAttachmentWorkflowPNGPreflight(t *testing.T) {
+	l := liveWrites(t, true, "models", "putAttachment", "getAttachment", "create", "input")
+	start := client.Start{Project: "p", Workflow: "keel", Text: "keep draft",
+		Snapshots: []client.AttachmentSnapshot{snapshot(t, "p", "screen.png", pngBytes(t, false))}}
+	if err := rejectAttachmentWrite(t, l, start); err.Error() != "attachment capabilities are not known yet" {
+		t.Fatalf("expected a discovery refusal, not an offline or model refusal: %v", err)
+	}
+	attachmentCatalogue(t, l, astraCatalogue, 1)
+	start.Model = astraModel
+	rejectAttachmentWrite(t, l, start)
+	l.noWire()
+}
+
+func TestAttachmentPNGInputRequiresLiveImageModel(t *testing.T) {
+	l := liveWrites(t, true, "models", "putAttachment", "getAttachment", "input")
+	attachmentCatalogue(t, l, astraCatalogue, 1)
+	in := client.InputWrite{Conv: writeConv, Text: "keep draft",
+		Snapshots: []client.AttachmentSnapshot{snapshot(t, "p", "screen.png", pngBytes(t, false))}}
+	l.c.Show(client.Stage, writeConv)
+	open := l.take("open")
+	open.reply <- runningOpen // live, but has not advertised a model
+	l.posted()()
+	rejectAttachmentWrite(t, l, in)
+	open.reply <- `{"ops":[["r",{"conversation":{"id":7},"entries":[],"docs":{"pi.agent":{"model":{"provider":"openai","modelId":"gpt-6.3-astra"}}}}]]}`
+	l.posted()()
+	open.reply <- failedStream
+	l.posted()()
+	if len(l.m.Open) != 1 || l.m.Open[0].StreamLive || l.m.Open[0].Agent.Model != astraModel || !l.m.WriteReady() {
+		t.Fatal("expected a stale image-capable conversation with writes otherwise ready")
+	}
+	rejectAttachmentWrite(t, l, in)
+	l.noWire()
+}
+
 func TestAttachmentSubmissionRejectsPartialCapabilities(t *testing.T) {
 	for _, call := range []string{"putAttachment", "getAttachment"} {
 		t.Run(call, func(t *testing.T) {
-			l := liveWrites(t, true, call, "input")
+			l := liveWrites(t, true, call, "create", "input")
 			l.inbox(emptyInbox)
 			file := snapshot(t, "p", "file.txt", "actual")
-			id, err := l.c.Send(client.InputWrite{Conv: writeConv, Text: "do not send alone", Snapshots: []client.AttachmentSnapshot{file}})
-			if err == nil || id != "" || len(l.m.Outbox) != 0 {
-				t.Fatalf("partial capability allowed a submission: %q, %v, %+v", id, err, l.m.Outbox)
-			}
+			png := snapshot(t, "p", "screen.png", pngBytes(t, false))
+			rejectAttachmentWrite(t, l, client.InputWrite{Conv: writeConv, Text: "do not send alone", Snapshots: []client.AttachmentSnapshot{file}})
+			rejectAttachmentWrite(t, l, client.Start{Project: "p", Workflow: "keel", Text: "do not send alone", Snapshots: []client.AttachmentSnapshot{png}})
 			l.noWire()
 		})
 	}
@@ -364,30 +488,25 @@ func TestAttachmentCreateWithoutDurableFirstInputDoesNotLoseCapture(t *testing.T
 	l.noWire()
 }
 
-func TestAttachmentLegacyPreflightsActualModelAndWholeRequest(t *testing.T) {
-	l := liveWrites(t, false, "models", "create", "input")
+func attachmentCatalogue(t *testing.T, l *writeLoop, catalogue string, modelCount int) {
+	t.Helper()
 	// Handshake starts the catalogue and inbox concurrently.
-	for seen := 0; seen < 2; {
-		select {
-		case f := <-l.post:
-			f()
-		case x := <-l.calls:
-			switch x.name {
-			case "models":
-				x.reply <- `{"result":{"items":[{"model":"test/images","imageInput":true},{"model":"test/text"}]}}`
-			case "inbox":
-				x.reply <- emptyInbox
-			default:
-				t.Fatalf("unexpected startup call %s", x.name)
-			}
-			seen++
-		case <-time.After(3 * time.Second):
-			t.Fatal("inbox or catalogue did not start")
-		}
+	first := l.take("models", "inbox")
+	if first.name == "models" {
+		first.reply <- catalogue
+		l.take("inbox").reply <- emptyInbox
+	} else {
+		first.reply <- emptyInbox
+		l.take("models").reply <- catalogue
 	}
-	for !l.m.WriteReady() || len(l.m.Models) != 2 {
+	for !l.m.WriteReady() || len(l.m.Models) != modelCount {
 		l.posted()()
 	}
+}
+
+func TestAttachmentLegacyPreflightsActualModelAndWholeRequest(t *testing.T) {
+	l := liveWrites(t, false, "models", "create", "input")
+	attachmentCatalogue(t, l, `{"result":{"items":[{"model":"test/images","imageInput":true},{"model":"test/text"}]}}`, 2)
 	small := snapshot(t, "p", "screen.png", pngBytes(t, false))
 	large := snapshot(t, "p", "large.png", pngBytes(t, true))
 	text := snapshot(t, "p", "sub/n.txt", "original")
