@@ -123,7 +123,14 @@ func (p *decisionPage) trackImageFocus(button ui.Element) {
 
 func (p *decisionPage) inspectFigure() bool {
 	u := p.opts.Attachments
-	if u == nil || p.basis.md == nil {
+	if u == nil || p.basis == nil || p.basis.md == nil {
+		return false
+	}
+	if row := p.focusedHistoryRow(); row.Historical {
+		if f := p.basis.oldFigures[row.Target]; f.ID != "" {
+			u.open(row.Version.Revision.Ref.Project, figureRef(f), true)
+			return true
+		}
 		return false
 	}
 	for _, b := range p.basis.md.Blocks() {

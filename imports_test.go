@@ -208,6 +208,7 @@ func checkFeatureImports(t *testing.T, packages map[string]listedPackage) {
 		direct, closure []string
 	}{
 		{conversations, model, modelClosure},
+		{internalTree + "/passagehistory", model, modelClosure},
 		{metrics, model, modelClosure},
 		{internalTree + "/projectopts", model, modelClosure},
 		{internalTree + "/attachfiles", []string{contentPackage, unix}, []string{contentPackage, unix, markdownParser}},

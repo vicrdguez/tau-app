@@ -32,14 +32,16 @@ type MarkdownPassage struct {
 }
 
 type MarkdownBlock struct {
-	Range   MarkdownRange
-	Kind    parser.Kind
-	Element ui.Element // actual mounted View (Decision only)
-	Text    string     // logical reader text, independent of note coordinates
-	gap     float32
-	raw     string
-	clipped bool
-	figure  MarkdownFigure
+	Range             MarkdownRange
+	Kind              parser.Kind
+	Element           ui.Element // actual mounted View (Decision only)
+	Text              string     // logical reader text, independent of note coordinates
+	gap               float32
+	raw               string
+	referenceContext  string // inert definitions from this painted version only
+	clipped           bool
+	figure            MarkdownFigure
+	currentNoteMarker bool // note geometry only; never a selectable Markdown block
 }
 
 func basisMarkdownBlocks(src string, figures bool) []MarkdownBlock {
@@ -67,10 +69,17 @@ func basisMarkdownBlocks(src string, figures bool) []MarkdownBlock {
 	return blocks
 }
 
+type basisMarkdown struct {
+	*MarkdownSurface
+	paintBlock func(MarkdownBlock, string, func() []MarkdownRange, func() style.Color) MarkdownBlock
+	mountBlock func(MarkdownBlock, string, func() []MarkdownRange) MarkdownBlock
+}
+
 func (s *MarkdownSurface) mountBasisBlocks(source func() string, options func(func() string, bool, bool) *markdown.Options) {
 	blocks := ui.NewMemoFunc(func() []MarkdownBlock {
 		return basisMarkdownBlocks(source(), s.opts.Figure != nil)
 	}, slices.Equal)
+	s.sourceBlocks = blocks.Get
 	mounted := make(map[int]MarkdownBlock)
 	s.basis = func() []MarkdownBlock {
 		out := make([]MarkdownBlock, 0, len(mounted))
@@ -95,40 +104,60 @@ func (s *MarkdownSurface) mountBasisBlocks(source func() string, options func(fu
 		readNotes = notes.Get
 	}
 	s.Element.Selectable().ContextMenu(func(m *ui.Menu) { m.EditItems() })
-	ui.For(func() []MarkdownBlock { return blocks.Get() }, func(b MarkdownBlock) int { return b.Range.Start }, func(b MarkdownBlock) {
-		// The gap and the note dock are outside the text view. Its bounds
-		// give both selection ownership and the painted block's note anchor.
-		row := ui.Column().Style(style.MinWidth(0), style.MarginTop(b.gap))
-		row.Children(func() {
-			if b.figure.ID != "" {
-				b.Element = ui.Column().Unselectable().Style(style.MinWidth(0)).Children(func() { s.opts.Figure(b.figure) })
-			} else {
-				b.Element = markdown.View(markdownDisplay(b.raw, b.clipped), options(func() string { return b.raw }, true, b.clipped)).
-					Style(style.MinWidth(0))
+	paint := func(b MarkdownBlock, refs string, marks func() []MarkdownRange, markColor func() style.Color) MarkdownBlock {
+		b.referenceContext = refs
+		if b.figure.ID != "" {
+			b.Element = ui.Column().Unselectable().Style(style.MinWidth(0)).Children(func() { s.opts.Figure(b.figure) })
+		} else {
+			raw := b.raw + refs
+			opt := options(func() string { return b.raw }, true, b.clipped)
+			if refs != "" {
+				opt.OnLink = func(dest string) { s.activatePreparedLink(raw, dest) }
 			}
-			if s.opts.Passages != nil {
-				tint := func() style.Color { return passageTint(readNotes(), b.Range, s.opts.Variant()) }
-				switch b.Kind {
-				case parser.Table, parser.CodeBlock:
-					// The native body has opaque fills. Tint the entire
-					// view without replacing or intercepting any children.
-					ui.Watch(tint, func(_, _ style.Color) { b.Element.Repaint() })
-					b.Element.DrawOver(func(p *ui.Painter, box ui.Rect) {
-						if color := ui.Untrack(tint); color.IsSet() {
-							p.Fill(box, color.Alpha(.30), 0)
-						}
-					})
-				default:
-					b.Element.Style(style.Background(tint))
-				}
+			b.Element = markdown.View(markdownDisplay(raw, b.clipped), opt).Style(style.MinWidth(0))
+			if marks != nil && b.Kind == parser.Paragraph {
+				drawBasisMarks(b, marks, markColor)
 			}
-			mounted[b.Range.Start] = b
-			ui.OnCleanup(func() { delete(mounted, b.Range.Start) })
-			if s.opts.BelowBlock != nil {
-				ui.Column().Unselectable().Children(func() { s.opts.BelowBlock(b, blocks.Get) })
+		}
+		return b
+	}
+	mount := func(b MarkdownBlock, refs string, marks func() []MarkdownRange) MarkdownBlock {
+		b = paint(b, refs, marks, func() style.Color { return s.opts.Variant().Color("kind.link").Alpha(.26) })
+		if s.opts.Passages != nil {
+			tint := func() style.Color { return passageTint(readNotes(), b.Range, s.opts.Variant()) }
+			switch b.Kind {
+			case parser.Table, parser.CodeBlock:
+				// The native body has opaque fills; tint without intercepting its children.
+				ui.Watch(tint, func(_, _ style.Color) { b.Element.Repaint() })
+				b.Element.DrawOver(func(p *ui.Painter, box ui.Rect) {
+					if color := ui.Untrack(tint); color.IsSet() {
+						p.Fill(box, color.Alpha(.30), 0)
+					}
+				})
+			default:
+				b.Element.Style(style.Background(tint))
 			}
+		}
+		mounted[b.Range.Start] = b
+		ui.OnCleanup(func() { delete(mounted, b.Range.Start) })
+		return b
+	}
+	if s.opts.basisLayout != nil {
+		s.opts.basisLayout(&basisMarkdown{s, paint, mount})
+		return
+	}
+	ui.For(blocks.Get, func(b MarkdownBlock) int { return b.Range.Start }, func(b MarkdownBlock) {
+		ui.Column().Style(style.MinWidth(0), style.MarginTop(b.gap)).Children(func() {
+			b = mount(b, "", nil)
+			s.below(b)
 		})
 	})
+}
+
+func (s *MarkdownSurface) below(b MarkdownBlock) {
+	if s.opts.BelowBlock != nil {
+		ui.Column().Unselectable().Children(func() { s.opts.BelowBlock(b, s.sourceBlocks) })
+	}
 }
 
 func (s *MarkdownSurface) Blocks() []MarkdownBlock {
@@ -193,9 +222,10 @@ type PassageNote struct {
 // the given measurements; BlockStart identifies the block to dock under in
 // the folded layout. AnchorY is the top of the touched block.
 type PassagePlacement struct {
-	Note, BlockStart int
-	AnchorY, Top     float32
-	Leader           bool
+	Note, BlockStart  int
+	AnchorY, Top      float32
+	Leader            bool
+	currentNoteMarker bool
 }
 
 // PlacePassages reads current native bounds; call after layout or in a Draw
@@ -205,6 +235,9 @@ type PassagePlacement struct {
 func (s *MarkdownSurface) PlacePassages(notes []PassageNote, floor float32, wide bool) []PassagePlacement {
 	var places []PassagePlacement
 	blocks, origin := s.Blocks(), s.Element.LayoutBounds().Y
+	if s.noteAnchors != nil {
+		blocks = s.noteAnchors()
+	}
 	src := s.Source()
 	for i, n := range notes {
 		if !n.Range.valid(src) {
@@ -223,7 +256,7 @@ func (s *MarkdownSurface) PlacePassages(notes []PassageNote, floor float32, wide
 			if !wide {
 				top = box.Y + box.H - origin + markdownNoteGap
 			}
-			places = append(places, PassagePlacement{Note: i, BlockStart: block.Range.Start, AnchorY: y, Top: top})
+			places = append(places, PassagePlacement{Note: i, BlockStart: block.Range.Start, AnchorY: y, Top: top, currentNoteMarker: block.currentNoteMarker})
 			break
 		}
 	}
@@ -243,7 +276,7 @@ func (s *MarkdownSurface) PlacePassages(notes []PassageNote, floor float32, wide
 			floor = 0
 		}
 		p.Top = max(floor, p.Top)
-		p.Leader = wide && p.Top > p.AnchorY
+		p.Leader = wide && p.Top > p.AnchorY && !p.currentNoteMarker
 		floor = p.Top + max(0, notes[p.Note].Height) + markdownNoteGap
 	}
 	return places

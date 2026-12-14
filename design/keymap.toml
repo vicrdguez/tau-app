@@ -8,6 +8,7 @@
 # A float that takes the keys is a root context: nothing of global acts under it, only its own keys (reference/grammar.md §3).
 # Focus: the stage, the sidebar (context sidebar) or the top float holds the keys; only that region draws a coral cursor (reference/grammar.md §3).
 # Extra rule KL4g (tools/keymap_answer_rule.py): a command whose wire includes "answer" is tier decide under <leader>a.
+# Desktop passage history handles plain Left/Right as local unbound Normal input at the focused passage, not as bindings (reference/grammar.md §6).
 
 [meta]
 schema = 1
@@ -451,7 +452,7 @@ desc = "close float / leave editor"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "In the sidebar, gives the stage the keys. In an editor's Normal mode, returns to the view and keeps the text as a draft. In Tau Assistant History, restores the reader's passage. With a pending prefix (which-key showing), Esc cancels it. A float that takes the keys closes with its own Esc and q."
+note = "In the sidebar, gives the stage the keys. In an editor's Normal mode, returns to the view and keeps the text as a draft. In Tau Assistant History, restores the reader's passage. With a pending prefix (which-key showing), Esc cancels it. A float that takes the keys closes with its own Esc and q. In a desktop passage preview, reader Esc returns to current wording."
 keys = [{ mode = "n", ctx = "global", seq = "q" }, { mode = "n", ctx = "global", seq = "<Esc>" }]
 
 [[command]]
@@ -507,7 +508,7 @@ tier = "local"
 kind = "command"
 jump = true
 ctx = ["list", "conversation", "decision", "project"]
-note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: open the selected destination, even on a folded heading, and give the stage the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
+note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: open the selected destination, even on a folded heading, and give the stage the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing. In a desktop decision comparison, opens the focused unchanged fold."
 keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" },
         { mode = "n", ctx = "conversation", seq = "<CR>" }, { mode = "n", ctx = "decision", seq = "<CR>" },
         { mode = "n", ctx = "project", seq = "<CR>" }]

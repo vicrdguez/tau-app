@@ -412,10 +412,15 @@ func (p *decisionPage) noteCard(key decisionNoteKey) {
 				case client.UnmappedNote:
 					return "passage unavailable"
 				}
-				if key.local {
-					return "✎  not sent"
+				var current string
+				v := p.historyView()
+				if span, ok := findHistoryRow(v, v.Preview).Current.Bytes(); ok && key.range_.touches(MarkdownRange(span)) {
+					current = fmt.Sprintf(" · on current review %d", v.Review)
 				}
-				return "sent" + strings.Replace(decisionBy(p.facts().row), " · by", " by", 1)
+				if key.local {
+					return "✎  not sent" + current
+				}
+				return "sent" + strings.Replace(decisionBy(p.facts().row), " · by", " by", 1) + current
 			})
 			decisionLabel(p.a, "ui", "fg.default", func() string { return decisionProse(read().text) })
 			ui.Dynamic(func() {

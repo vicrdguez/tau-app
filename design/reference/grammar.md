@@ -169,6 +169,8 @@ Home is `␣oh` and the sidebar's Home row; there is no other key for it.
 - **Chart** (`chart`): `h l` move the time cursor, which starts on the newest bucket; `j k` move between strips and scroll the selected strip into view. The wheel scrolls the rest. Chart has no reader motions, text search, Visual mode, or keyboard page scrolling. `K` says what the chart can't show; `␣mp` pin; `␣mm` `␣mr` `␣mg` `␣mf` `␣mt` open the Metric, Range, Split, Keep only and Plot pickers; `␣pf` its project; `␣td`; `C-o` back to the board.
 - **Start page:** Insert on open (§10); in its Normal mode the editor's keys, `⌘⏎` starts, `M-p` and `M-w` (`:project`, `:workflow`) change the project and the workflow, `i a o` return to Insert.
 
+In the [desktop decision comparison](../spec.md#published-review-comparison), use plain `←` and `→` at the focused passage in Normal mode. The reader handles them only as standalone unbound keys. They are not keymap bindings, reader motions, or palette commands. Do not take them from an editor, Visual or Hint mode, the sidebar, or a modal. Enter opens the focused unchanged fold through `list.open`. Esc returns the preview to current through `float.close`, after any pending prefix or active modal gets its usual Esc. The **Earlier** note folds keep their existing keys.
+
 ## 7. Resolution and pinning
 
 ```text
@@ -202,7 +204,7 @@ Every bottom float is one component (`../spec.md` §6), and one that takes the k
 **A key printed as an invitation is a chip and works where it is printed.** It is lit only while its key resolves for the region and mode that have the keys, and muted otherwise (`../spec.md` §4.6). At first sight a view prints at most 3 chips in the stage (its header included), 1 in the bottom bar, and none in the echo. When drawn, the desktop sidebar prints exactly the three chips listed below. Floats, composer and note footers, the start line and form footers print their own keys as hints and are exempt from the budget, not from resolving. Printed:
 
 - `⏎` on the Needs you cursor head;
-- the header's segments: `◆ ␣ad Answer`, `␣ar send again`, `␣cx stop`, `␣cc continue`, and a chart's `␣mp pin` or `␣mp update pin`;
+- the header's segments: `◆ ␣ad Answer`, `␣ar send again`, `Back to review N Esc`, `␣cx stop`, `␣cc continue`, and a chart's `␣mp pin` or `␣mp update pin`;
 - `␣mn` in the empty Metrics board's line, `No pinned charts yet · ␣mn makes one`. A board with pins prints no key, as no place does;
 - `␣cc` in the run-failure and stopped lines;
 - `:w` with option drafts: in the bottom bar, and as `:w save` on the head of each Options group that has drafts. The Project view prints no other chip in the stage, so it keeps the budget while drafts span at most three groups;
@@ -213,6 +215,8 @@ Every bottom float is one component (`../spec.md` §6), and one that takes the k
 - `⏎ connect` in the Connect form's footer; over plain HTTP its `y` is in the Confirm float, never in the form, where `y` is a letter;
 - in the desktop sidebar, top to bottom: Tau Assistant (`␣oa`), New (`␣cn`), Find (`␣.`);
 - as hints: `M-p` and `M-w` on the start line (lit in Insert and Normal), `⌘⏎ start` or `starting…` in the start composer, the composer's and the note's Insert keys, the float hints. The start line's two parts and the start composer's hint take a press too, as their keys do and only while lit.
+
+Passage history arrow buttons show directions, not keymap chips. A local `← → passage history` hint applies only with the history stop focused in the Normal reader (§6).
 
 A chip or hint prints Option as `⌥` with the key in capitals (`⌥P`, `⌥⏎`), as it prints Command (`⌘K`); `keymap.toml` and this file write it `M-`. Assistive technology reads a printed key in words, from the keys this device types: `Space c n`, `Command-Return`, `Option-P`, `Control-H`, `Escape`, in a chip, a hint, which-key, the palette and `␣hk` alike; a list of keys reads `Space Semicolon or Command-K`; a control of words and a key reads as one name, `start, Command-Return`. A disabled action prints no chip (`stop · off`). Server text never names a client key. The one plain-word key is the echo after a click on the readback's `y` hint, `press y to send this answer` (`press y to send it again` in send-again). which-key, the palette and `␣hk` carry the rest.
 
@@ -231,14 +235,14 @@ The composer, a note, an option field, the Connect fields and the start page's c
 ## 11. The answer dialect
 
 1. Two decide-tier commands exist: `␣ad` answer, `␣ar` send the answer again. Nothing else sends an answer: `␣rt` never does, and an outbox entry for an answer says `open the decision to send it again`.
-2. They run only in that decision's view, where the basis is drawn. On a list row or in the sidebar they echo `open it first · ⏎`.
+2. They run only in that decision's view, against the original drawn basis, with no [historical passage preview](../spec.md#published-review-comparison) active. Before delegating either command, the desktop requires the drawn decision and basis to match the current record exactly (`sameDrawnBasis` in [`readback.go`](../../internal/app/readback.go)). On a list row or in the sidebar they echo `open it first · ⏎`.
 3. They open a readback that shows everything the call will send: the choice, the notes, the basis entry and how much of it was drawn, the `then` task, this device.
 4. **`y` counts only after the readback has been on screen for 400 ms** (`tau.client_ms.readback_arm`), and confirms the readback as last drawn. An earlier `y` is discarded and echoes `read it first`, so a burst such as `␣ad2y` never sends. Auto-repeat and `⏎` never confirm; a click never confirms.
 5. In the readback `j k`, or `1`–`9` while there are at most nine choices, pick the choice in its left column; each pick redraws, and `y` waits for that draw. `K` reads every note. `n Esc q C-c` cancel.
 6. No server event opens a readback; a server event can only turn `y` off (the request is no longer open, the link is down, the device is refused or revoked).
 7. `␣ar` is live when the decision's `then` task ended `faulted`, and when this device's answer has an unknown outcome that the client could not settle. `␣ad` is off while such an outcome is pending.
 
-A decision's basis is one entry that never changes, and a revised basis is a new decision ID, so "you can only answer what you were shown" holds by construction; the client tracks no read basis.
+The [readback](../spec.md#57-readback-answering-and-sending-again) names that basis. Unlike exact basis identity, the percentage shown is informational and never gates sending.
 
 ## 12. The keymap file and its lint
 

@@ -12,7 +12,7 @@ The native desktop client of a tau server: what it shows, how it flows, and what
 2. **It knows no workflow.** It is complete for the bare agent, and it shows any workflow through the core's own shapes: decisions, events, conversations, faults, options.
 3. **Quiet means nothing asks.** A calm screen keeps its title and brand, but has no solid attention fill or `◆` tag.
 4. **Answering is a separate dialect.** Only `␣ad` (answer) and `␣ar` (send the answer again) send an answer. Both run in that decision's view only, both read back what they send, and only `y` sends. An answer whose reply was lost is sent again only with `␣ar`, never from the outbox (owner defaults D5, D7).
-5. **Say what is true, including "unknown".** Every call ends as done, refused or unknown, and the screen says which (`client.md`). Before the server has said anything, the screen says that, not "nothing" (§4.8).
+5. **Say what is true, including "unknown".** Every call ends as done, refused or unknown, and the screen says which (`client.md`). Before the server has said anything, the screen says that, not "nothing" (§4.8). Compare only [proven published reviews](client.md#published-review-evidence). The comparison changes what the reader shows, never what an answer approves.
 6. **Chrome and content never mix.** Agent and extension text render only in content lanes, or as one plain line in a row or a page title. Content can't produce an icon, a fill, a chip, a container, a chrome face or a coral mark.
 7. **One state, one number; one fact, one place.** A count reads the same everywhere it appears. On a view, each fact appears once; the breadcrumb, the title block and the details panel never repeat each other, except that the details panel gives the model in full.
 8. **Few printed keys.** A printed key works where it is printed. which-key, the palette and `␣hk` find the rest.
@@ -98,7 +98,7 @@ The screens you act in are Tau Assistant, the start page, Home, Conversation, De
 
 All five palettes use the same [desktop layout and type scale](reference/visual-language.md). `theme` changes colours only. Controls, hit areas, line breaks, scroll positions, focus, selections, folds, and drafts stay put. There is no separate layout setting. Colour names below describe the Ember palette's roles.
 
-Window 1512 × 982 logical px (a 14″ MacBook Pro, maximised), with the sidebar shown at its default 248 px. The smallest window is 800 × 600.
+Window 1512 × 982 logical px (a 14″ MacBook Pro, maximised), with the sidebar shown at its default 248 px.
 
 | Region | Box (x, y, w, h) | Surface | Holds |
 |---|---|---|---|
@@ -176,7 +176,7 @@ A folded row shows its own marks and those of its hidden items, once per kind.
 
 **Right:** the view's action segments, 16 px apart: quiet `ui` in `fg.alt` with a key chip.
 - Conversation: running `␣cx stop`; failed or stopped `␣cc continue`; idle none.
-- Decision: open `◆ ␣ad Answer`: solid coral (`radius.pill`, 26 px tall, text knocked out in `surface.read`) only when `␣ad` would open the readback (§4.6); otherwise a muted outline (`border.hairline`, `fg.muted` text and chip). `␣ar send again` (quiet) when it is live (§5.7).
+- Decision: open `◆ ␣ad Answer`: solid coral (`radius.pill`, 26 px tall, text knocked out in `surface.read`) only when `␣ad` would open the readback (§4.6); otherwise a muted outline (`border.hairline`, `fg.muted` text and chip). `␣ar send again` (quiet) when it is live (§5.7). During a passage preview, replace these actions with `Read-only preview` and **Back to review N** ([§5.6](#published-review-comparison)).
 - Chart: `␣mp pin` for a chart no pin holds; `␣mp update pin` for a chart opened from a pin and changed since (§5.10).
 - Every other page: none.
 
@@ -230,14 +230,14 @@ One region has the keys: the stage, the sidebar, or the top float. Two rules fol
 
 ### 4.7 Widths
 
-- **The smallest window** is 800 × 600.
+- **The native window minimum** is 640 × 480 logical px.
 - **The sidebar** docks when its stored visibility says so and the window is at least 1000 px wide. Otherwise it overlays the stage only while it, or a float opened from it, has the keys (§4.1). Resizing does not change the stored visibility.
 - **Sidebar width:** the chosen width is kept on this device (248 px by default, 216 to 480 px). When docked, the sidebar leaves at least 752 px for the stage. As an overlay, it takes at most half the window and does not reflow the stage. A window limit does not change the chosen width. The sidebar returns to that width when the window has room.
 - **The peek** is a column while the stage is at least 1000 px wide (a 1248 px window with the sidebar docked at its default width, 1000 px without a docked sidebar); narrower, it is the `K` float.
 - **Home and the places:** the list column runs from 40 px inside the stage's left edge to 40 px before the peek's hairline (at 1512 with the default sidebar width: window x 288 to 1032). The cursor band runs 12 px beyond the column on each side.
 - **Row slots** (§5.3) are laid out once for Home's Failed and Running together, so they stay aligned at every width. When a row's label would get less than 200 px, the slots drop whole, in this order: time, model, extension, reason. The model and the reason share one column, so while Failed shows, that column stands until the reason drops. At 1300 px with the sidebar at its default width, both groups keep project, `#id` and the reason / model column; Running alone keeps project, `#id` and extension. In a faulted task's label, `after <decision ID>` shows whole or not at all, and the kind is cut first.
 - **Conversation:** a column of the reading width plus 56 px, `min(reading width + 56, stage − 32)` (896 px by default), centred in the stage: a 24 px gutter for the speaker marks, then the boxes, 16 px wider than the text on each side (§5.5). With the details panel open it stands where §4.5 puts it, at most `min(reading width + 56, stage − 32)` of the stage left of the panel. Prose in it wraps at the reading width; when the column is narrower, the text narrows, and the gutter and the 16 px keep their size.
-- **Decision:** the 840 px text column, a 48 px gap and the 320 px notes margin centre together (1208 px) in the stage; with the details panel open they stand where §4.5 puts them. When the stage left of the details panel is under 1256 px, the margin folds: its head, the note on the whole and the Earlier lines sit under the facts line, in that order, and each passage's note sits under its paragraph; the text column is `min(840, stage − 32)`.
+- **Decision:** the 840 px text column, a 48 px gap and the 320 px notes margin centre together (1208 px) when the available stage is at least 1256 px. Available width excludes the docked sidebar and the open details panel (§4.5). Below 1256 px, the margin head, the note on the whole, and the Earlier lines sit under the facts line in that order. Each passage's note sits below its paragraph. The text column is the lesser of 840 px and the available stage width minus 32 px. Comparison and preview use the same widths as the ordinary reader.
 - **Project view:** a 600 px column, `min(600, stage − 32)`.
 - **Chart view:** the places' list column, 40 px in on each side. With the details panel open it stands where §4.5 puts it, its right edge 24 px clear of the panel's hairline.
 - **Start page:** the composer is 640 px, `min(640, stage − 32)`.
@@ -454,13 +454,13 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **One fact, one place.** The breadcrumb holds the project and the decision ID; the title block holds the title and the state; the margin holds your notes; the details panel holds the extension, conversation, basis entry and `then` task. Nothing appears twice.
 
-**Header:** breadcrumb `render-core › w1:3:design#2`. Right: open → `◆ ␣ad Answer` (§4.2); `␣ar send again` when the `then` task ended `faulted` or this device's answer has an unknown outcome. Otherwise nothing.
+**Header:** breadcrumb `render-core › w1:3:design#2`. See §4.2 for Answer, send-again, and preview actions.
 
 **Title block:** the title (`title.page`, `state.attn`; extension text as one plain line), with no `#n`: it is in the ID. Facts line with `details ›` at its right: `open · requested 13:55 · 2 h 45 m ago`; or `answered revise · by phone 13:30`; or `superseded by #3`; or `withdrawn`; or `? answer sent 16:42 · no reply`. After an answer the line adds the `then` task's state (table below).
 
 **Text column** (840 px), 24 px below the title block:
 - Answered with a faulted `then` task: a head line on `tint.row_fail` with the rose `×` and `The work after this answer failed`; under it, unboxed, the task kind and error in `mono.small`.
-- **The basis:** `text` as Markdown, single line breaks kept. Its first heading is a content `h1` (rose 20/28 with its rule), never the page title's style. This is the exact text the answer quotes; nothing else is shown as basis. The reader cursor stops on whole top-level blocks, not characters. Both `v` and `V` start a whole-block selection. There is no raw Markdown view.
+- **The basis:** the exact decision `text` as Markdown, single line breaks kept. Its first heading is a content `h1` (rose 20/28 with its rule), never the page title's style. A [published-review comparison](#published-review-comparison) can fold this text or preview earlier wording without changing the basis. The reader cursor stops on whole top-level blocks, not characters. Both `v` and `V` start a whole-block selection. There is no raw Markdown view.
 - **Choices** (group head, steel): one 28 px row per choice in the core's order: number (`mono.small` `fg.alt`, while there are at most nine) and the string (`ui` `fg`), wrapping within the column when long. No recommendation, no colour per choice, no special `abort`. Answered: the chosen row carries `●` and `chosen by phone · 14:10`.
 
 **The `then` task's state,** from the `then` field of `decision` (pi-durable's task state):
@@ -503,15 +503,26 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **An answer whose reply was lost** (`client.md` §2.3): `␣ad` is off and the drafts stay; the client settles it from the inbox and `decision` when they prove it landed or not; until then `␣ar` sends the stored body again through the readback.
 
-**Calls:** `decision` (this one, and `#1 … #(n−1)`), `answer`; the `inbox` stream already held.
+**Calls:** `decision` for this request and its Earlier notes, `answer`, and the held `inbox` stream. Passage history can request a read of an exact missing predecessor without replacing the watched decision ([evidence contract](client.md#published-review-evidence)).
 
 **Keys:** The reader uses `reader_motions` (`reference/grammar.md` §2). `y` copies the original Markdown source of the current block or selected blocks. `gx` opens the block's first eligible link after confirmation. `gs` labels visible targets, including earlier-request links and note cards. From the note editor's Normal mode, hints can move the reader cursor without closing or retargeting the note.
 
 `c{motion}`, `gc{motion}`, `␣mn`, and `␣mw` write notes. `]n [n` move between notes, `i` edits the note under the cursor, `dd` discards a draft, and `u` undoes. `⏎` on a choice moves the cursor there. `␣ad` answers, `␣ar` sends again, `␣td` toggles details, and `gd` goes to the linked object.
 
+#### Published-review comparison
+
+On desktop, a [verified later review](client.md#published-review-evidence) opens in the same decision reader with a summary such as `4 changes since review 3`. On a fresh comparison the cursor starts at the first change, if any. A first review or one without a proven comparison shows the ordinary basis as received. **Earlier** still shows prior requests and their recorded notes. Passage history does not replace it or change the phone reader.
+
+- **Changes.** Show changes in document order. Keep decision context visible outside the comparison. Show the whole changed paragraph with quiet word marks where the match is clear. Mark new passages `Added`. A `Removed` row stays where the old passage was. Its left arrow reveals the removed wording. Use a larger changed section for an ambiguous move or split rather than guessing a match.
+- **History.** Pair the left and right buttons around the shown review number at the changed passage, with current at the right end. Skip consecutive identical wording and stop at the last verified version in either direction, without wrapping. A late publication can extend history without moving the cursor, stepping the preview, or closing opened folds. See [Normal reader controls](reference/grammar.md#6-normal-keys-by-context) and [passage control layout](reference/visual-language.md#3-reading-layout).
+- **Folds.** A run of proven unchanged text can become one named stop with a count of unchanged sections or passages. Click it or press Enter to open it in place without leaving a preview. Search, note jumps, and restored cursors reveal the current text they land on. A selection spanning a fold reveals the current text it would quote. If a landing or selection needs the previewed passage's current words, restore them first. Keep passages with current notes, a cursor, a selection, or an open editor out of folds. **Show full text** exits any preview, restores the ordinary current text without comparison controls, and remembers opened folds when returning to changes.
+- **Preview.** Only one passage can show `Earlier wording` at a time. Return to current with **Back to review N**, Esc, or a right step to the current version. Returning restores the passage, not a new workspace visit. The preview disables Answer, send-again, and draft changes, including note attachments, at dispatch as well as in the UI. Older wording and removal rows cannot supply current selections, yanks, or note ranges. A note on the previewed passage is marked as belonging to the current wording, never pinned to the historical text. Figures use the [snapshot for the displayed version](attachments.md#three-places-for-an-image).
+
+The [passage history component](../internal/passagehistory/ADMISSION.md) owns matching and the reader's temporary fold and preview state. The desktop owns focus, scrolling, and layout. The client still authorizes writes against the exact current decision and basis. Only its original text supplies UTF-16 note ranges. A replacement review discards the preview, not the drafts.
+
 ### 5.7 Readback: answering, and sending again
 
-The one authority dialect: two commands, both under `␣a`, both only in the Decision view, both confirmed with `y`. Both use the float shell (§6).
+Both [answer commands](reference/grammar.md#11-the-answer-dialect) require the original drawn basis and no active passage preview. Both use the float shell (§6) and require `y` to send.
 
 **`␣ad` Answer** opens the readback: mode badge `READBACK` solid coral, verb tag `◆ ANSWER` solid coral (the one pair). It spans the stage like every float: its right column's values can be long, and one width for every float keeps the coral rule and the hints in one place.
 
@@ -530,7 +541,7 @@ The one authority dialect: two commands, both under `␣a`, both only in the Dec
 - **Right column:** a 72 px steel label column and the values, on 30 px rows: `notes`, `basis`, `then`, `from`, with `K reads them` after the notes' value. Its first row sits on the left column's first baseline. No value is cut with `…`: one that doesn't fit wraps, its row grows, and the rows below move down, the float growing within its cap as its top edge glides up. When the notes' value doesn't fit its row, it breaks after `3 sent with the answer`, `K reads them` stays at the right of that line, and the scopes (`2 on passages · 1 on the whole`) continue on the line under it, aligned to the values.
 - Its echoes (`read it first`, `pick a choice first`) show in the bottom bar.
 - **Choice:** preselected when the page cursor was on a choice row; otherwise none, and `y` echoes `pick a choice first`. Each pick redraws the float.
-- **Basis line:** how much of the basis this view has drawn: `shown to the end`, or `not shown to the end · 62 % shown`. It informs; it never blocks.
+- **Basis line:** reports progress through the original current basis: `shown to the end`, or `not shown to the end · 62 % shown`. In the comparison, report when current text remains folded. A fold's summary is disclosure, not coverage of its hidden text. Neither compressed height nor historical wording counts as current text shown. Progress informs; it never blocks.
 - **`y` counts only after the readback has been on screen for 400 ms** (`tokens.json` `tau.client_ms.readback_arm`), and confirms what the float last drew. An earlier `y` is discarded and echoes `read it first`. A burst such as `␣ad2y` at typing speed therefore never sends. Auto-repeat, `⏎` and a click never confirm. The foot hint `y send this answer` (`y send it again` in send-again) is an instruction, read as `Press Y to send this answer` and never as a button; a click on it echoes `press y to send this answer`.
 - **A host event can only turn `y` off:** if the inbox says the request is no longer open, the float becomes the not-open reply.
 - **On `y`:** `sending…`, then `answer {project, decision, basis, choice, annotations}` with the drafts in order:
@@ -806,6 +817,7 @@ Bindings come from the bundled keymap. Settings cannot override them. Saving pre
 | Start a bare agent on another model | `␣cn` · `M-w` · `son` · `⏎` · `⏎` (the level it had) or `high` `⏎` · type · `⌘⏎` |
 | Start in a W1 project whose options aren't set | `␣cn` (the line names the missing options) · type · `⌘⏎` → Project view at designer · set the three · `:w⏎` · `␣cn` (the text is kept) · `⌘⏎` |
 | Come back and answer a W1 design with notes | Home (cursor on the oldest decision) `⏎` · read with `C-d` · `␣mn` type `Esc Esc` · `V j` selects two blocks · `␣mn` type `Esc Esc` · `␣mw` type `Esc Esc` · `␣ad` `2`, read the float, `y` |
+| Read a verified later review on desktop | At a changed passage, `←` / `→` step through wording in Normal; `⏎` on an unchanged fold opens it; `Esc` returns the preview to current before taking notes or answering ([§5.6](#published-review-comparison)) |
 | Resolve a forecast | `]q` to it · `⏎` · `␣ad` `2`, read, `y` |
 | Join a running W1 agent and steer it | Home `]g` to Running · `j` · `⏎` · `i` · type · `⌘⏎` |
 | Find a workflow's agent from what happened | Home `]g` to Activity · `j` to `The implementer is building the approved design. #5` · `⏎` |

@@ -10,9 +10,18 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/keys"
+	history "tau/internal/passagehistory"
 )
 
 func (b *decisionBasis) cursorBlock() ui.Element {
+	if b.withoutSource() {
+		for _, stop := range b.readerStops(false) {
+			if stop.target == b.history.focus.Peek() {
+				return stop.el
+			}
+		}
+		return ui.Element{}
+	}
 	if b.md != nil {
 		blocks := b.md.Blocks()
 		if i := basisBlock(blocks, b.reader.Peek().blockStart); i >= 0 {
@@ -26,7 +35,7 @@ func (b *decisionBasis) passages() []MarkdownPassage {
 	var out []MarkdownPassage
 	r := b.reader.Get()
 	active := MarkdownRange{}
-	if r.choice == "" {
+	if r.choice == "" && !b.withoutSource() {
 		if at, ok := b.passage(r.blockStart, r.blockStart); ok {
 			active = at.MarkdownRange
 		}
@@ -52,7 +61,7 @@ func (b *decisionBasis) dock(block MarkdownRange, blocks func() []MarkdownBlock)
 			// block. Anchor both margin modes to the first touched block.
 			for _, candidate := range blocks() {
 				if candidate.Range.touches(c.key.range_) {
-					return candidate.Range == block
+					return block.touches(candidate.Range)
 				}
 			}
 			return false
@@ -157,16 +166,19 @@ func (b *decisionBasis) paint(p *ui.Painter, box ui.Rect) {
 		d := b.facts().row
 		drawn := b.drawn.Peek()
 		if d.HasText && (d.Ref != drawn.Ref || d.Basis != drawn.Basis || d.Text != drawn.Text) {
+			b.seen = 0
 			b.a.ctx.Post(func() {
 				if !b.dead && b.basis == b {
 					b.drawn.Set(d)
 				}
 			})
 		}
-		if rendered.H > 0 {
-			b.seen = max(b.seen, min(100, 100*(vp.Y+vp.H-rendered.Y)/rendered.H))
-		} else if b.sourceText() == "" {
-			b.seen = 100
+		if v := b.historyView(); !v.Compared || v.FullText {
+			if rendered.H > 0 {
+				b.seen = max(b.seen, min(100, 100*(vp.Y+vp.H-rendered.Y)/rendered.H))
+			} else if b.sourceText() == "" {
+				b.seen = 100
+			}
 		}
 		y := b.cursorY()
 		if b.hold {
@@ -186,7 +198,7 @@ func (b *decisionBasis) paint(p *ui.Painter, box ui.Rect) {
 		color := b.cursorColor(true)
 		p.Fill(ui.Rect{X: box.X, Y: y, W: 2, H: line}, color, 0)
 		if b.a.CursorActive(StageRegion) && b.editing.Peek() == nil && b.facts().row.Status == "open" &&
-			b.drafts.state.Peek().Written < 3 && len(b.localNotes()) < 3 && r.visual == 0 {
+			b.drafts.state.Peek().Written < 3 && len(b.localNotes()) < 3 && r.visual == 0 && !b.historyView().Compared {
 			for _, binding := range b.a.Keymap().ActiveBindings(keys.Decision, keys.Normal) {
 				if binding.Command == "note.annotate" && slices.Equal(binding.Design, []keys.Key{"c"}) {
 					glyph := p.ShapeText("+ note "+keys.Display(binding.Sequence), Type("hint").Style(), 96)
@@ -201,7 +213,19 @@ func (b *decisionBasis) paint(p *ui.Painter, box ui.Rect) {
 	})
 }
 
+func (b *decisionBasis) changesView() bool {
+	v := b.historyView()
+	return v.Compared && !v.FullText
+}
+
+func (b *decisionBasis) foldedBasis() bool {
+	return slices.ContainsFunc(b.historyView().Rows, func(r history.Row) bool { return r.Kind == history.Fold })
+}
+
 func (b *decisionBasis) percentShown() int {
+	if b.changesView() {
+		return 0 // only an actual full current basis supplies a height percentage
+	}
 	return int(max(0, b.seen))
 }
 

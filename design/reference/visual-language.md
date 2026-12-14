@@ -103,6 +103,8 @@ Chrome is told from content by lane, surface, size and case, not by face: conten
 
 - **Streaming:** the renderer re-parses only the last top-level block; an unclosed fence renders as a code block so far. The streaming tail is `fg.muted`, never coral.
 
+**Passage controls.** The [decision comparison](../spec.md#published-review-comparison) keeps the ordinary text measure and notes layout. Put the paired arrows and review number beside the passage heading, or on their own line if the heading needs the width. Never reserve a rail that narrows the prose. Keep the pair together and show accessible direction labels and disabled endpoints. Named fold rows carry a chevron and an unchanged count. Use `Added`, `Removed`, and `Earlier wording` labels so colour alone never carries the state. Quiet word marks leave note tint, selection, and links legible.
+
 ## 4. Colour
 
 ### 4.1 Surfaces
@@ -246,6 +248,7 @@ Motion shows what your own key or press just did. Each motion uses a critically 
 - The details panel slides from the stage's right edge on the same `panel` spring. The page beside it moves to its new position. Panel contents take their new layout without separate entrance fades.
 - A sent message enters above the composer, rising 8 px as it fades in on the 180 ms `page` spring. The composer shrinks to its empty height and the transcript moves with it. When the server takes the input, the unsent row becomes a transcript message at once.
 - A fold, including a tool row, tool group, thinking block or chrome line, opens and closes on the `page` spring. Its moving edge clips the content while the rows below follow.
+- A passage history step slides in the new wording from the chosen direction. Keep the passage top and its controls still. Do not overlap the old and new text.
 
 Everything else lands within one frame. This includes cursor moves and their scrolls, page changes, mode changes, the theme, reading width, the echo, hint labels, typing, everything inside a float, and anything the server changes. Streaming text, new entries, state words and unsent rows becoming messages never start motion. A motion already running may finish.
 

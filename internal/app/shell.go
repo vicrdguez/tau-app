@@ -25,6 +25,7 @@ type Screen struct {
 	Why        func(*App, Run) string
 	Builtin    func(*App, Run) bool
 	Reveal     func(*App, Target, float32) // reserved stage space includes 12 px clearance
+	readerFoot func(*App, Route)           // optional stage-reader key cues
 }
 
 // Float is a stage-local panel. Its own context must be a root in the keymap.

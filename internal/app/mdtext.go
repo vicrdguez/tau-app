@@ -74,7 +74,7 @@ func readerInlineText(n parser.Inline) string {
 func (s *MarkdownSurface) ConfirmBlock(start int) bool {
 	blocks := s.Blocks()
 	if i := basisBlock(blocks, start); i >= 0 {
-		return s.requestLink(firstMarkdownLink(blocks[i].raw))
+		return s.requestLink(firstMarkdownLink(blocks[i].raw + blocks[i].referenceContext))
 	}
 	return false
 }

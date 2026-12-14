@@ -113,6 +113,12 @@ func (a *App) pressKey(key keys.Key, repeat bool) bool {
 			return true // no tab, scroll, editor, or underlying command
 		}
 		r.Run = keys.Run{Keys: rr.Keys, Count: rr.Count}
+		// Decision history uses only an unbound, standalone physical arrow
+		// in Normal; never reinterpret a failed sequence or another mode.
+		if scope.ctx == keys.Decision && (key == "<Left>" || key == "<Right>") &&
+			(scope.mode != keys.Normal || rr.Kind != keys.Unbound || len(rr.Keys) != 1 || rr.Count != 0) {
+			return scope.mode != keys.Insert
+		}
 		if s.region == FloatRegion && scope.mode == keys.Normal && (key == "q" || key == "<Esc>") && len(rr.Keys) == 1 {
 			a.CloseFloat()
 			return true

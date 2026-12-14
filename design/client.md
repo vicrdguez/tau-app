@@ -237,6 +237,18 @@ Sending new text or continuing requires a ready summary that agrees with the liv
 
 Waiting and uncertain text follows §2 with the exact request ID and body. A reconnect does not rewrite it to fit a new model. If the model is unavailable at admission, the server can refuse with `unknown_model`. Retrying an already admitted input returns its original submission. To restore refused text, save the device draft before removing the outbox row. Leave both intact if saving fails, and report a removal failure without treating the saved draft as lost. Restoration neither sends nor retries. Outbox routes a completed handoff to Tau Assistant even if the address has not been looked up in this session.
 
+### Published-review evidence
+
+The [desktop comparison](spec.md#published-review-comparison) requires optional evidence about each published review. These are semantic requirements, not a wire format:
+
+- Certify the exact public decision detail, including the original text and basis used for answers. The basis must contain the complete published document, not a delta, a draft proposal, or private builder text.
+- Identify the exact extent of the complete document in the original text, at Markdown block boundaries and separate from decision context. Compare only that extent. Keep context in the original answer basis. Published figures retain their [version's snapshots](attachments.md#three-places-for-an-image).
+- Supply a stable document identity, the publisher's display review number, and the immutable identity of the immediately preceding publication of that document, or certify that this is the first. A predecessor identity includes its project-scoped decision reference and exact basis. A reference alone is not enough.
+
+At tau `trunk` `6041b45f`, Keel saves complete proposals but can publish edited fragments as the basis ([publication](https://github.com/vicrdguez/tau/blob/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7/extensions/keel/src/shell.ts#L487-L527), [review text](https://github.com/vicrdguez/tau/blob/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7/extensions/keel/src/messages.ts#L219-L232)). The [decision call](https://github.com/vicrdguez/tau/blob/6041b45f85fbce2c4864a5a004d2be8c5c7f93a7/core/src/host/calls.ts#L794-L817) returns the stored basis text. The client cannot infer completeness or ancestry from titles, IDs, subjects, `Before` and `After` headings, or inbox order.
+
+Native tests can provide this evidence in process for exact client snapshot rows. See [passage history admission](../internal/passagehistory/ADMISSION.md) and [source qualification](../internal/passagehistory/source.go). The ordinary production path has no provider. Without a qualified pair of comparable bases, render the ordinary decision as received. That includes first reviews and missing, mismatched, or clipped sources. If older history runs out after comparison becomes possible, stop at the last verified step. **Earlier** note discovery and client answer authority are unchanged. Live acceptance requires a separate agreement and publication in tau. No wire fields or transport changes are defined here.
+
 ---
 
 ## 5. Project status and background reads

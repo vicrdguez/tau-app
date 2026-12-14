@@ -390,6 +390,11 @@ func (a *App) bottom(o ShellOptions) {
 					style.TextColor(a.paint("fg.alt")), style.MinWidth(0), style.SingleLine(true))
 			})
 		}
+		ui.DynamicOn(a.page.Get, func(s *regionState) {
+			if s.screen.readerFoot != nil {
+				s.screen.readerFoot(a, s.route)
+			}
+		})
 		if o.BottomRight != nil {
 			o.BottomRight(a)
 		}

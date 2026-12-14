@@ -39,17 +39,20 @@ type MarkdownOptions struct {
 	Passages    func() []MarkdownPassage
 	Figure      func(MarkdownFigure)
 	// BelowBlock gets the ordered source blocks even before their views mount.
-	BelowBlock func(block MarkdownBlock, sourceBlocks func() []MarkdownBlock)
-	display    func() string // a live part shares its preparation with the tail's spacing
+	BelowBlock  func(block MarkdownBlock, sourceBlocks func() []MarkdownBlock)
+	display     func() string        // a live part shares its preparation with the tail's spacing
+	basisLayout func(*basisMarkdown) // only the Decision comparison supplies a projection
 }
 
 type MarkdownSurface struct {
 	Element ui.Element
 
-	opts     MarkdownOptions
-	read     func() string
-	document func() []MarkdownBlock
-	basis    func() []MarkdownBlock
+	opts         MarkdownOptions
+	read         func() string
+	document     func() []MarkdownBlock
+	basis        func() []MarkdownBlock
+	sourceBlocks func() []MarkdownBlock
+	noteAnchors  func() []MarkdownBlock
 }
 
 const markdownExtensions = content.MarkdownExtensions

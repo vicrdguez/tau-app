@@ -13,6 +13,7 @@ import (
 	"tau/internal/content"
 	"tau/internal/keys"
 	"tau/internal/local"
+	"tau/internal/passagehistory"
 )
 
 // DecisionOptions is session-local. The readback owner mounts and confirms;
@@ -28,6 +29,7 @@ type DecisionOptions struct {
 	Details      *ui.Signal[bool]
 	SaveDetails  func(bool)
 	ReadEarlier  func(client.DecisionRef)
+	Evidence     passagehistory.Evidence // optional in-process evidence; no publication inference on the ordinary path
 	ReadbackWhy  func(*App, Run, client.Decision) string
 	Recovery     *Recovery
 	openReadback func(*App, Run, ReadbackOptions) // command handoff seam
@@ -94,7 +96,7 @@ type decisionScreenState struct {
 	drafts  *decisionDrafts
 	details *ui.Signal[bool]
 	pages   map[client.DecisionRef]decisionReader
-	current *decisionPage
+	current *ui.Signal[*decisionPage]
 }
 
 type decisionPage struct {
@@ -112,6 +114,7 @@ type decisionPage struct {
 	scroll    *ui.ScrollState
 	viewport  ui.Element
 	basis     *decisionBasis
+	history   *decisionHistory
 	choiceEls map[client.ChoiceID]ui.Element
 	seen      float32
 	sawOpen   *ui.Signal[bool]
@@ -132,7 +135,7 @@ func DecisionScreen(o DecisionOptions) Screen {
 			o.ReadbackWhy = o.Recovery.ReadbackWhy
 		}
 	}
-	s := &decisionScreenState{opts: o, drafts: newDecisionDrafts(o.Notes), details: o.Details, pages: make(map[client.DecisionRef]decisionReader)}
+	s := &decisionScreenState{opts: o, drafts: newDecisionDrafts(o.Notes), details: o.Details, pages: make(map[client.DecisionRef]decisionReader), current: ui.NewSignal[*decisionPage](nil).OwnedWrite()}
 	s.drafts.attachments = o.Attachments
 	if s.details == nil {
 		s.details = ui.NewSignal(false)
@@ -141,8 +144,8 @@ func DecisionScreen(o DecisionOptions) Screen {
 		previous := o.Recovery.RecoveredDraft
 		o.Recovery.RecoveredDraft = func(ref client.DecisionRef, id client.WriteID) {
 			model := o.Model
-			if model == nil && s.current != nil {
-				model = s.current.a.Model
+			if p := s.current.Peek(); model == nil && p != nil {
+				model = p.a.Model
 			}
 			if model != nil {
 				s.drafts.clearRecovered(model.Peek(), ref, id)
@@ -164,14 +167,48 @@ func DecisionScreen(o DecisionOptions) Screen {
 		View: s.mount,
 		Header: func(a *App, r Route) {
 			f := selectDecisionFacts(a, r.Decision)
-			ui.Show(func() bool { v := f(); return v.row.Status == "open" || v.pending.State == client.WriteUnknown }, func() {
+			// The header and reader share the page lifetime. Only the page's
+			// Mount decides whether historical wording is on screen.
+			preview := func() bool { p := s.page(a, r); return p != nil && p.readOnly() }
+			ui.Show(preview, func() { s.page(a, r).historyHeader() })
+			ui.Show(func() bool {
+				v := f()
+				return !preview() && (v.row.Status == "open" || v.pending.State == client.WriteUnknown)
+			}, func() {
 				a.Chip("auth.answer", ChipOptions{Label: "Answer"})
 			})
-			ui.Show(func() bool { return f().canShowAgain() }, func() {
+			ui.Show(func() bool { return !preview() && f().canShowAgain() }, func() {
 				a.Chip("auth.again", ChipOptions{Label: "send again"})
 			})
 		},
+		readerFoot: func(a *App, r Route) {
+			if o.Evidence == nil {
+				return
+			}
+			ui.Show(func() bool {
+				p := s.page(a, r)
+				if p == nil || !p.historyNormal() {
+					return false
+				}
+				v := p.historyView()
+				return v.Compared && !v.FullText && v.Changes > 0
+			}, func() { s.page(a, r).historyKeys() })
+		},
 		Why: func(a *App, r Run) string {
+			if p := s.page(a, r.Route); p != nil {
+				switch r.Command {
+				case "auth.answer", "auth.again", "note.here", "note.whole", "note.annotate", "draft.edit", "draft.discard", "draft.undo", "draft.redo":
+					if p.readOnly() {
+						return "Read-only preview · return to the current review first"
+					}
+				}
+				switch r.Command {
+				case "note.here", "note.whole", "note.annotate", "draft.edit", "draft.discard", "yank", "yank.clipboard":
+					if p.withoutSource() {
+						return "move to a current passage first"
+					}
+				}
+			}
 			switch r.Command {
 			case "auth.answer", "auth.again":
 				f := selectDecisionFacts(a, r.Route.Decision)()
@@ -205,10 +242,10 @@ func DecisionScreen(o DecisionOptions) Screen {
 			"draft.redo":     bind(func(p *decisionPage, _ Run) { p.stepDraft(false) }),
 			"toggle.details": bind(func(p *decisionPage, _ Run) { p.toggleDetails() }),
 			"goto.linked":    bind((*decisionPage).gotoLinked), "link.external": bind(func(p *decisionPage, _ Run) { p.confirmAt() }),
-			"fold.toggle": bind((*decisionPage).foldEarlier), "float.close": bind(func(p *decisionPage, _ Run) {
+			"fold.toggle": bind((*decisionPage).foldEarlier), "float.close": bind(func(p *decisionPage, r Run) {
 				if p.editing.Peek() != nil {
 					p.finishNote()
-				} else {
+				} else if decisionKey(r) != "<Esc>" || !p.backFromHistory() {
 					p.clearVisual()
 				}
 			}),
@@ -231,7 +268,7 @@ func DecisionScreen(o DecisionOptions) Screen {
 }
 
 func (s *decisionScreenState) page(a *App, r Route) *decisionPage {
-	if p := s.current; p != nil && p.a == a && r.Kind == RouteDecision && r.Decision == p.ref {
+	if p := s.current.Get(); p != nil && p.a == a && r.Kind == RouteDecision && r.Decision == p.ref {
 		return p
 	}
 	return nil
@@ -243,15 +280,16 @@ func (s *decisionScreenState) mount(a *App, r Route) {
 		reader: ui.NewSignal(s.pages[r.Decision]), editing: ui.NewSignal[*decisionNoteEditor](nil),
 		earlier: ui.NewSignalFunc(map[client.DecisionRef]bool{}, nil), scroll: ui.NewScrollState(), choiceEls: make(map[client.ChoiceID]ui.Element), sawOpen: ui.NewSignal(false),
 	}
-	s.current = p
 	a.page.Peek().readerLinewise = func() bool { return p.reader.Get().visual == 'V' }
 	ui.Watch(func() bool { return p.facts().inbox.Ref == p.ref }, func(open, _ bool) {
 		if open {
 			p.sawOpen.Set(true)
 		}
 	})
+	_, placed := s.pages[r.Decision]
 	if t := a.Target(StageRegion); t.Choice != "" || t.Basis != (decisionAnchor{}) {
 		p.reader.Set(t.Basis.restore(p.reader.Peek(), t.Choice))
+		placed = true
 	}
 	p.choices = a.Model.SelectFunc(func(m *client.Model) []client.Choice {
 		return m.DecisionChoices(p.ref)
@@ -277,11 +315,11 @@ func (s *decisionScreenState) mount(a *App, r Route) {
 		reader.visual, reader.annotating = 0, false
 		s.pages[p.ref] = reader
 		p.keepEditor()
-		if s.current == p {
-			s.current = nil
+		if s.current.Peek() == p {
+			s.current.Set(nil)
 			if s.opts.Client != nil {
 				a.ctx.Post(func() {
-					if s.current == nil {
+					if s.current.Peek() == nil {
 						s.opts.Client.Watch(client.DecisionRef{})
 					}
 				})
@@ -292,13 +330,14 @@ func (s *decisionScreenState) mount(a *App, r Route) {
 	if u := s.opts.Attachments; u != nil && len(s.drafts.state.Peek().Drafts[decisionNotesKey(p.ref)]) != 0 {
 		u.loadNoteMedia(p.ref)
 	}
+	p.mountHistory(placed)
+	s.current.Set(p)
 	p.view()
 	p.setCursor(p.reader.Peek())
 	ui.Watch(func() Target { return a.Target(StageRegion) }, func(t, _ Target) {
 		r := p.reader.Peek()
 		if t.Decision == p.ref && t != p.cursorTarget(r) {
-			p.reader.Set(t.Basis.restore(r, t.Choice))
-			p.reveal()
+			p.restoreReader(t.Basis.restore(r, t.Choice))
 		}
 	})
 }
@@ -309,7 +348,10 @@ func (p *decisionPage) openReadback(r Run) {
 		r.Target.Decision != p.ref || f.authorityOff(r.Command) != "" || p.basis == nil || !p.basis.drawn.Peek().HasText {
 		return
 	}
-	v := ReadbackOptions{Basis: p.basis.drawn.Peek(), ShownPercent: p.basis.percentShown()}
+	if p.readOnly() {
+		return
+	}
+	v := ReadbackOptions{Basis: p.basis.drawn.Peek(), ShownPercent: p.basis.percentShown(), FoldedBasis: p.basis.foldedBasis(), ChangesView: p.basis.changesView()}
 	v.Notes, v.Attachments, v.ClearDrafts = p.drafts.freezeReview(p.ref)
 	if known := p.opts.NoteImages.Known; known != nil {
 		v.KnownImage = func(ref client.SnapshotRef) *ui.Bitmap { return known(p.ref.Project, ref) }

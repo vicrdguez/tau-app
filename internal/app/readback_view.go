@@ -188,7 +188,12 @@ func (r *Recovery) readbackBody(a *App, f *answerReadback) {
 			})
 			d := rv.Decision()
 			shown := "shown to the end"
-			if f.options.ShownPercent < 100 {
+			switch {
+			case f.options.FoldedBasis:
+				shown = "unchanged text folded"
+			case f.options.ChangesView:
+				shown = "not measured in changes view"
+			case f.options.ShownPercent < 100:
 				shown = fmt.Sprintf("not shown to the end · %d %% shown", max(0, f.options.ShownPercent))
 			}
 			a.recoveryValue(labelWidth, "basis", fmt.Sprintf("entry %d · %s characters · %s", d.Basis, groupedCount(utf8.RuneCountInString(d.Text)), shown))
