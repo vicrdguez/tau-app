@@ -7,6 +7,7 @@ tools/proto/fixture.js
 tools/proto/keymap.js
 /tau
 /result
+/result.apk
 /result-*
 .direnv
 .audit/

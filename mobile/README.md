@@ -10,6 +10,18 @@ nix develop -c go run ./mobile
 
 This opens a phone-sized, native **offline Demo** window. It never uses your desktop profile, keyring, environment token files or server. Use it for layout and touch-oriented navigation, not to pair. iOS is not supported.
 
+## Build just the APK
+
+On an Apple Silicon Mac, run this from the repository root without entering a shell:
+
+```sh
+nix build .#apk -o result.apk
+```
+
+`result.apk` links directly to the installable APK, not a directory. Omit `-o result.apk` to use Nix's default link name, `result`. Each uncached build needs network access for Gradle and its dependencies, so this target requires a Nix builder that permits network access during builds.
+
+**For sideloading only.** Each fresh Nix build generates a new debug signing key. Android won't install it over an app signed with a different key. Uninstalling clears the phone's local data, including pairing and drafts. For repeat installs with a stable local debug key, or to get the AAB too, use the shell build below.
+
 ## Android development and build
 
 On an Apple Silicon Mac, enter the opt-in Android shell from the repository root:
