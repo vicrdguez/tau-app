@@ -44,7 +44,7 @@ func TestSidebarSearchUsesDrawnNamesAndTypedStops(t *testing.T) {
 		m.Open = []client.Conv{{Ref: third.Conversation, Name: "Renamed Gamma", StreamLive: true, Live: client.Live{State: client.Running}}}
 	})
 	tt.Frame()
-	if a.Route() != workB || a.Focus() != FloatRegion || !tt.HasExactText("Renamed Gamma") || !tt.HasExactText("▸") {
+	if a.Route() != workB || a.Focus() != FloatRegion || !tt.HasExactText("Renamed Gamma #7") || !tt.HasExactText("▸") {
 		t.Fatalf("remote update moved focus/route or dropped the new name/mark: %q", tt.Texts())
 	}
 	workspaceKeys(tt, ui.KeyEnter)
@@ -105,14 +105,14 @@ func TestSidebarLocalActionsUsePinnedPlaceOrFailure(t *testing.T) {
 		t.Fatal("filter changed the route or its opener")
 	}
 	// Move to the failed open item; :hide is not x, and does not change open items.
-	workspaceKeys(tt, ui.Key4, ui.KeyJ)
+	workspaceKeys(tt, ui.Key5, ui.KeyJ)
 	hide := func() {
 		tt.Key(ui.Shift, ui.KeySemicolon)
 		tt.Type("hide")
 		workspaceKeys(tt, ui.KeyEnter)
 	}
 	hide()
-	placeText(t, tt, "First change")
+	placeText(t, tt, "First change #1")
 	if a.Focus() != SidebarRegion || a.Target(SidebarRegion).Conv != placeA || a.Route().Kind != RouteTimeline || tt.HasExactText("× 1") {
 		t.Fatalf(":hide closed/moved the item or left it in the failure count: %q", tt.Texts())
 	}
@@ -132,7 +132,7 @@ func TestSidebarLocalActionsUsePinnedPlaceOrFailure(t *testing.T) {
 	if got := ui.Untrack(func() PlaceFilter { return p.Filter(RouteTimeline) }); got != (PlaceFilter{}) {
 		t.Fatal("filter leaked into the underlying Timeline", got)
 	}
-	workspaceKeys(tt, ui.Key5, ui.KeyK, ui.KeySpace, ui.KeyT, ui.KeyH, ui.KeyEnter)
+	workspaceKeys(tt, ui.Key6, ui.KeyK, ui.KeySpace, ui.KeyT, ui.KeyH, ui.KeyEnter)
 	if a.Route().Kind != RouteConversations || a.Focus() != StageRegion || a.Target(StageRegion).Conv != placeA {
 		t.Fatalf("filtered Conversations did not show its hidden run: %v %v %q", a.Route(), a.Target(StageRegion), tt.Texts())
 	}

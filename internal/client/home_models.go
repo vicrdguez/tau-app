@@ -28,10 +28,17 @@ type homeModel struct {
 // one-shot snapshots. Demo never advertises that capability.
 func (m *Model) HomeModelProbesAvailable() bool { return m.session.probeOpen }
 
-// HomeModel is a display hint only. A current watch supersedes it, including
-// a watch with no model. Demo and hosts without probes keep their held display.
+// HomeModel is a display hint only. A live watch wins even without a
+// model, then the latest complete poll, then a legacy held or probed model.
 func (m *Model) HomeModel(ref ConvRef) ModelID {
-	if c, ok := m.conv(ref); ok && (c.StreamLive || !m.session.probeOpen) {
+	c, _ := m.conv(ref)
+	if c.StreamLive {
+		return c.Agent.Model
+	}
+	if row := polledRow(m.Conversations, ref); row.State == Running && row.assignedModel != "" {
+		return row.assignedModel
+	}
+	if !m.session.probeOpen {
 		return c.Agent.Model
 	}
 	if i := m.homeModelIndex(ref); i >= 0 {
@@ -54,21 +61,14 @@ func (m *Model) watchHomeModels(refs []ConvRef, at Stamp, fx *[]effect) {
 			continue
 		}
 		next = append(next, homeModel{ref: ref})
-		m.queueHomeModel(homePolledRow(m.Conversations, ref), at)
+		m.queueHomeModel(polledRow(m.Conversations, ref), at)
 	}
 	m.dropProbes(homeModelProbe, fx, func(ref ConvRef) bool { return !keep[ref] })
 	m.homeModels = next
 }
 
-func homePolledRow(rows []ConvRow, ref ConvRef) ConvRow {
-	if i := indexBy(rows, ref, func(r ConvRow) ConvRef { return r.Ref }); i >= 0 {
-		return rows[i]
-	}
-	return ConvRow{}
-}
-
 func (m *Model) queueHomeModel(row ConvRow, at Stamp) {
-	if !m.session.focused || !m.session.ready || !m.session.probeOpen || row.State != Running {
+	if !m.session.focused || !m.session.ready || !m.session.probeOpen || row.State != Running || row.assignedModel != "" {
 		return
 	}
 	if c, ok := m.conv(row.Ref); !ok || !c.StreamLive {
@@ -76,7 +76,7 @@ func (m *Model) queueHomeModel(row ConvRow, at Stamp) {
 	}
 }
 
-// A watch can disappear while its row remains visible. Keep only the
+// When the watch leaves a visible row with no list model, keep only the
 // current watched value as we resume probing; the pre-watch hint is obsolete.
 func (m *Model) resumeHomeModel(ref ConvRef, at Stamp) {
 	i := m.homeModelIndex(ref)
@@ -84,8 +84,8 @@ func (m *Model) resumeHomeModel(ref ConvRef, at Stamp) {
 		return
 	}
 	c, _ := m.conv(ref)
-	row := homePolledRow(m.Conversations, ref)
-	if c.StreamLive || row.State != Running {
+	row := polledRow(m.Conversations, ref)
+	if c.StreamLive || row.State != Running || row.assignedModel != "" {
 		return
 	}
 	if c.Live.State == Running {
@@ -99,10 +99,10 @@ func (m *Model) pollHomeModels(project ProjectID, prior []ConvRow, at Stamp, fx 
 		if h.ref.Project != project {
 			continue
 		}
-		row := homePolledRow(m.Conversations, h.ref)
+		row := polledRow(m.Conversations, h.ref)
 		// An unchanged Running observation may retain its hint and any queued
 		// or pending open. A changed or removed row cannot inherit either.
-		if row != homePolledRow(prior, h.ref) {
+		if row != polledRow(prior, h.ref) {
 			m.resetHomeModels(fx, func(ref ConvRef) bool { return ref == h.ref })
 		}
 		m.queueHomeModel(row, at)

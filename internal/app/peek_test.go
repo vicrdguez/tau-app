@@ -198,6 +198,10 @@ func TestPeekSidebarSharesContentAndLeavesDecisionWatch(t *testing.T) {
 	if n := workspaceTextCount(tt, "approve · revise · abort"); n != 1 {
 		t.Fatalf("sidebar preview duplicated or lost the Home reader: %d", n)
 	}
+	tt.Key(0, ui.KeyK) // the real project is now its heading, before this decision
+	if a.Target(SidebarRegion) != groupHeading(peekDesign.Project) || a.Route().Kind != RouteHome {
+		t.Fatal("sidebar k did not reach the real project heading")
+	}
 	tt.Key(0, ui.KeyK)
 	if a.Target(SidebarRegion).Conv != peekNotes || a.Route().Kind != RouteHome || tt.HasExactText("2,335 characters") {
 		t.Fatal("sidebar k failed to move without stale preview", a.Target(SidebarRegion), tt.Texts())
@@ -281,9 +285,12 @@ func TestPeekLiveRenameAndMarkdown(t *testing.T) {
 	if _, ok := tt.Find("Mermaid diagram"); !ok {
 		t.Fatal("closed Mermaid didn't draw", tt.Texts())
 	}
-	if n := workspaceTextCount(tt, "Recorded rename"); n != 3 {
-		t.Fatalf("rename must be plain and in list, Peek and sidebar once each: %d in %q", n, tt.Texts())
+	// The renamed item is a child of #3; open its branch, not its page.
+	tt.ClickAt(foldHeading(t, tt, "Export the event log #3", false).Center())
+	if n := workspaceTextCount(tt, "Recorded rename"); n != 2 {
+		t.Fatalf("rename must be plain and in the list and Peek once each: %d in %q", n, tt.Texts())
 	}
+	sidebarOpenButton(t, tt, "Recorded rename #7")
 	requirePeekStream(t, m, client.Peek, peekRunning)
 	if a.Target(StageRegion) != before || a.Focus() != StageRegion {
 		t.Fatal("stream renamed the UI's selection or stole focus")

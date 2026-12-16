@@ -176,17 +176,7 @@ func TestPhoneProfileRejectsTokenFileOverride(t *testing.T) {
 
 func mountLivePhone(t *testing.T, open func() (local.Profile, error), activity *phoneActivity, w, h float32) *ui.Tester {
 	t.Helper()
-	p := ui.NewTester(func() { mountPhoneSession(open, activity) }, w, h)
-	p.SetInsets(26, 8, 24, 10)
-	t.Cleanup(func() {
-		if got := p.Untracked(); len(got) != 0 {
-			t.Errorf("untracked reactive reads: %v", got)
-		}
-		if got := p.StoreWrites(); len(got) != 0 {
-			t.Errorf("store writes during render: %v", got)
-		}
-	})
-	return p
+	return mountUpdatePhone(t, open, activity, w, h, phoneDistribution{})
 }
 
 func awaitPhone(t *testing.T, p *ui.Tester, done func() bool) {

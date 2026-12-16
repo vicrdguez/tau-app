@@ -67,6 +67,7 @@ type ShellOptions struct {
 	ReduceMotion   bool // device preference; platform Reduce Motion also applies
 	Global         map[keys.CommandID]Handler
 	settings       *commandSettings
+	updates        *desktopUpdates
 }
 
 type App struct {
@@ -91,6 +92,7 @@ type App struct {
 	hintStops    map[ui.Element]*hintStop
 	workspace    *WorkspaceState
 	commands     commandSession
+	updates      *desktopUpdates
 
 	modals []*modal
 	top    *ui.Signal[*modal]
@@ -177,8 +179,8 @@ func Mount(o ShellOptions) *App {
 		top: ui.NewSignal[*modal](nil), panel: ui.NewSignal(panelContent{}), which: ui.NewSignal(false),
 		catalog: indexEntries(o.Keys),
 		pending: ui.NewSignal(""), echo: ui.NewSignal(""),
-		commands: newCommandSession(o.settings),
-		hints:    ui.NewSignal[*hintSession](nil), hintStops: make(map[ui.Element]*hintStop),
+		commands: newCommandSession(o.settings), updates: o.updates,
+		hints: ui.NewSignal[*hintSession](nil), hintStops: make(map[ui.Element]*hintStop),
 	}
 	a.global = a.shellHandlers()
 	maps.Copy(a.global, o.Global)
@@ -186,6 +188,7 @@ func Mount(o ShellOptions) *App {
 	if a.workspace != nil {
 		a.jumps = a.workspace.readJumps()
 		a.workspace.shown(o.Initial)
+		a.workspace.mountSidebar(a)
 		a.workspace.keepLabels(a)
 	}
 	ctx.SetTheme(o.Variant.UITheme())
@@ -246,7 +249,7 @@ func (a *App) FocusSidebar() {
 		a.resetKeys()
 		a.focusSidebar.Set(true)
 		if a.workspace != nil {
-			a.sidebar.target.Set(a.workspace.sidebarCurrent(a.Route()))
+			a.sidebar.target.Set(a.workspace.sidebarPage.Get())
 		} else {
 			a.sidebar.target.Set(a.Route().target())
 		}

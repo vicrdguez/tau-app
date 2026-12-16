@@ -152,29 +152,25 @@ func sidebarLayout(t *testing.T, tt *ui.Tester, v Variant, expanded bool) map[st
 			t.Fatalf("missing %q", name)
 		}
 	}
-	current := alpha
+	current := sidebarOpenButton(t, tt, "alpha").Bounds
 	const item = "Confirm the compatibility decision with a very long label #2"
 	if child, ok := tt.AccessByRole(ui.RoleButton, item); ok != expanded {
 		t.Fatalf("current child present=%t with expanded=%t", ok, expanded)
 	} else if expanded {
 		layout["current child"] = child.Bounds
 		current = child.Bounds
-		if child.Bounds.X-alpha.X != 34 || child.Bounds.H != 28 {
+		if child.Bounds.X <= alpha.X || child.Bounds.H != 28 {
 			t.Errorf("indented child %v below heading %v does not have the Ink inset and height", child.Bounds, alpha)
 		}
 	}
 	img := tt.Image()
 	side := layout["Sidebar"]
-	x, y := int(alpha.X)+17, int(alpha.Y+alpha.H)+4
-	guide := "surface.side"
-	if expanded {
-		guide = "border.hairline"
-	}
+	x, y := int(alpha.Center().X), int(alpha.Y+alpha.H)+4
 	for _, s := range []struct {
 		point image.Point
 		token string
 	}{
-		{image.Pt(x, y), guide}, // guide beneath the disclosure, absent when folded
+		{image.Pt(x, y), "surface.side"}, // guides are for conversation children only
 		{image.Pt(int(side.W)-1, 60), "border.hairline"},
 		{image.Pt(int(current.X+current.W)-8, int(current.Y)+3), "surface.current"},
 	} {

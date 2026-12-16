@@ -14,10 +14,15 @@ import (
 // Launch opens one native tau window and runs the production event loop.
 // Demo changes the client and its profile, not the shell or any screen.
 func Launch(demo bool) error {
+	if err := configureDistribution(); err != nil {
+		return err
+	}
 	if err := RegisterFonts(); err != nil {
 		return err
 	}
-	o := RootOptions{Paired: workspaceMount}
+	o := RootOptions{Paired: workspaceMount,
+		desktopUpdates: desktopUpdatesForBuild(demo, mygo.IsDev(), releaseVersion, nixVersion, mygo.Updater.Enabled),
+	}
 	var err error
 	if demo {
 		o.Profile, _, o.demoEpoch, err = client.DemoProfile(design.Fixture)

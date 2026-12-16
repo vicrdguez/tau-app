@@ -38,6 +38,7 @@ type phoneAnswerCall struct {
 
 type phoneAnswerServer struct {
 	inbox, detail atomic.Value
+	listReplies   atomic.Value // map[string]chan string; closing a channel releases the default reply
 	sends         atomic.Int32
 	frames        chan string
 	calls         chan phoneAnswerCall
@@ -47,7 +48,10 @@ type phoneAnswerServer struct {
 
 func servePhoneAnswers(t *testing.T) *phoneAnswerServer {
 	t.Helper()
-	s := &phoneAnswerServer{frames: make(chan string, 1), calls: make(chan phoneAnswerCall, 8)}
+	s := &phoneAnswerServer{
+		frames: make(chan string, 1),
+		calls:  make(chan phoneAnswerCall, 8),
+	}
 	s.inbox.Store(answerInbox)
 	s.detail.Store(answerDetail("open", "", `[]`))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +60,22 @@ func servePhoneAnswers(t *testing.T) *phoneAnswerServer {
 			t.Error("wrong phone token")
 			w.WriteHeader(http.StatusUnauthorized)
 			return
+		}
+		lists, _ := s.listReplies.Load().(map[string]chan string)
+		if replies := lists[r.URL.Path]; replies != nil {
+			// Consume the body so the server can observe cancellation.
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				return
+			}
+			select {
+			case reply, ok := <-replies:
+				if ok {
+					fmt.Fprint(w, reply)
+					return
+				}
+			case <-r.Context().Done():
+				return
+			}
 		}
 		switch r.URL.Path {
 		case "/v1/":
@@ -94,7 +114,9 @@ func servePhoneAnswers(t *testing.T) *phoneAnswerServer {
 				fmt.Fprint(w, reply)
 			case <-r.Context().Done():
 			}
-		case "/v1/telemetry", "/v1/extensions", "/v1/models", "/v1/timeline", "/v1/conversations", "/v1/faults":
+		case "/v1/conversations":
+			fmt.Fprint(w, `{"result":{"items":[]}}`)
+		case "/v1/telemetry", "/v1/extensions", "/v1/models", "/v1/timeline", "/v1/faults":
 			fmt.Fprint(w, `{"result":{"items":[]}}`)
 		default:
 			t.Errorf("unexpected phone call %s", r.URL.Path)
@@ -392,6 +414,7 @@ func TestPhoneAnswerRecoveryFromHome(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			conversations := make(chan string)
 			if outcome != "resend and refusal" {
 				by := "answer-phone"
 				if outcome == "other device" {
@@ -402,6 +425,8 @@ func TestPhoneAnswerRecoveryFromHome(t *testing.T) {
 					detail = strings.Replace(detail, "Second 🪶 block.", "Replaced source.", 1)
 				}
 				s.detail.Store(detail)
+			} else {
+				s.listReplies.Store(map[string]chan string{"/v1/conversations": conversations})
 			}
 			p = s.mount(t, newPhoneActivity(), 390)
 			p.Advance(10 * time.Second)
@@ -427,10 +452,25 @@ func TestPhoneAnswerRecoveryFromHome(t *testing.T) {
 				}
 				return
 			}
-			visible(t, p, "No reply")
+			awaitPhone(t, p, func() bool {
+				return p.HasText("No reply") && p.HasExactText("No requests need you right now.") && p.HasExactText("Waiting for conversations…")
+			})
 			snapshot(t, p, "390-answer-pending-home")
-			tap(t, p, answerPending)
+			button := target(t, p, answerPending)
+			if button.W < 44 || button.H < 44 {
+				t.Fatalf("touch target %q too small: %v", answerPending, button)
+			}
+			pt := answerCenter(button)
+			// The successful list refresh lands between the two halves of one tap.
+			p.FingerDown(pt)
+			close(conversations)
+			awaitPhone(t, p, func() bool { return p.HasExactText("No conversations in this project yet.") })
+			if after := target(t, p, answerPending); after != button {
+				t.Fatalf("pending answer target moved during refresh: %v -> %v", button, after)
+			}
+			p.FingerUp(pt)
 			awaitPhone(t, p, func() bool { _, ok := p.Find("Review stored answer"); return ok })
+			s.noAnswerYet(t, 1)
 			tap(t, p, "Review stored answer")
 			visible(t, p, "Review stored answer", "revise", "Original note")
 			tap(t, p, "Send answer again")

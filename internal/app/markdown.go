@@ -38,6 +38,7 @@ type MarkdownOptions struct {
 	Figure      func(MarkdownFigure)
 	// BelowBlock gets the ordered source blocks even before their views mount.
 	BelowBlock func(block MarkdownBlock, sourceBlocks func() []MarkdownBlock)
+	display    func() string // a live part shares its preparation with the tail's spacing
 }
 
 type MarkdownSurface struct {
@@ -102,11 +103,14 @@ func MountMarkdown(source func() string, opts MarkdownOptions) *MarkdownSurface 
 			// evaluated on demand, not as part of each text update.
 			s.document = func() []MarkdownBlock { return markdownBlocks(source()) }
 			opt := options(source, false, opts.Clipped)
-			display := ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) })
+			display := opts.display
+			if display == nil {
+				display = ui.NewMemo(func() string { return markdownDisplay(source(), opts.Clipped) }).Get
+			}
 			if opts.Done != nil {
-				markdown.Stream(display.Get, opts.Done, opt).Style(style.MinWidth(0))
+				markdown.Stream(display, opts.Done, opt).Style(style.MinWidth(0))
 			} else {
-				markdown.View(display.Get, opt).Style(style.MinWidth(0))
+				markdown.View(display, opt).Style(style.MinWidth(0))
 			}
 		}
 		omitted := ui.NewMemo(func() int { _, n := content.Clip(source()); return n })
@@ -181,6 +185,29 @@ func markdownFencePalette(v Variant) *ui.Theme {
 	return t
 }
 
+// These metrics also feed mygo's syncKids and syncList for unsplit flows.
+const (
+	markdownBlockGap   = 12
+	markdownHeadingTop = 18
+	markdownHeadingEnd = 8
+	markdownTightGapEM = 0.25
+)
+
+func markdownGap(before, after parser.Kind, tightSiblings bool) float32 {
+	switch {
+	case before == parser.Root || after == parser.Root:
+		return 0
+	case after == parser.Heading:
+		return markdownHeadingTop
+	case before == parser.Heading:
+		return markdownHeadingEnd
+	case tightSiblings:
+		return markdownTightGapEM * markdownBody(MarkdownTranscript).Size
+	default:
+		return markdownBlockGap
+	}
+}
+
 func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 	p := style.Palette
 	alt := p.Danger
@@ -193,7 +220,7 @@ func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 		Strong: p.AccentText, StrongWeight: style.Bold,
 		Code: p.Warning, CodeBackground: p.SurfaceHover,
 		InlineCodeSize: Type("prose.code").Size / body.Size,
-		BlockSpacing:   12 / body.Size, ListIndent: 24 / body.Size,
+		BlockSpacing:   markdownBlockGap / body.Size, ItemSpacing: markdownTightGapEM, ListIndent: 24 / body.Size,
 		QuoteText: alt, QuoteBar: rule, Rule: rule,
 		Alerts:              [5]style.Color{rule, rule, rule, rule, rule},
 		CodeBlockBackground: p.SurfaceHover, CodeBlockBorder: p.Border,
@@ -218,7 +245,7 @@ func tauMarkdownTheme(kind MarkdownKind, muted bool) *markdown.Theme {
 		}
 		th.Headings[i] = markdown.HeadingStyle{
 			Size: h.Size / body.Size, Weight: h.Weight, Color: ink,
-			Top: 18 / body.Size, Bottom: 8 / body.Size, Rule: i == 0,
+			Top: markdownHeadingTop / body.Size, Bottom: markdownHeadingEnd / body.Size, Rule: i == 0,
 		}
 	}
 	if muted {

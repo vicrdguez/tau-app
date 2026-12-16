@@ -39,6 +39,8 @@ type WorkspaceState struct {
 
 	sidebarSearch rowSearch
 	sidebarStops  []rowSearchStop
+	sidebarOpen   *ui.Memo[*sidebarOpen]
+	sidebarPage   *ui.Memo[Target]
 
 	groups         []openGroup
 	changed        *ui.Signal[uint64]
@@ -52,9 +54,10 @@ type WorkspaceState struct {
 }
 
 type openGroup struct {
-	project client.ProjectID
-	items   []openItem
-	folded  bool
+	project       client.ProjectID
+	items         []openItem
+	folded        bool
+	expandedRoots []client.ConversationID
 }
 
 type openItem struct {
@@ -217,7 +220,28 @@ func workspaceProject(r Route) client.ProjectID {
 	}
 }
 
-// Older workspaces omit folded, cursor and last label.
+// setConversationExpanded records a choice for a branch, not an open item.
+// Keep it for the life of the project group: a poll can temporarily lose a
+// root, and closing an actual root need not close its descendants.
+func (w *WorkspaceState) setConversationExpanded(root client.ConvRef, expanded bool) {
+	g := w.group(root.Project)
+	if g == nil || root.ID == 0 {
+		return
+	}
+	i := slices.Index(g.expandedRoots, root.ID)
+	switch {
+	case expanded && i < 0:
+		g.expandedRoots = append(g.expandedRoots, root.ID)
+	case !expanded && i >= 0:
+		g.expandedRoots = slices.Delete(g.expandedRoots, i, i+1)
+	default:
+		return
+	}
+	w.changed.Set(w.changed.Peek() + 1)
+	w.saveWorkspace()
+}
+
+// Older workspaces omit expansion choices, folded, cursor and last label.
 type workspaceSnapshot struct {
 	SidebarVisible bool            `json:"sidebarVisible"`
 	SidebarWidth   float32         `json:"sidebarWidth"`
@@ -225,9 +249,10 @@ type workspaceSnapshot struct {
 	Groups         []groupSnapshot `json:"groups"`
 }
 type groupSnapshot struct {
-	Project client.ProjectID `json:"project"`
-	Items   []itemSnapshot   `json:"items"`
-	Folded  bool             `json:"folded,omitempty"`
+	Project       client.ProjectID        `json:"project"`
+	Items         []itemSnapshot          `json:"items"`
+	Folded        bool                    `json:"folded,omitempty"`
+	ExpandedRoots []client.ConversationID `json:"expandedRoots,omitempty"`
 }
 type itemSnapshot struct {
 	Kind   string          `json:"kind"`
@@ -268,7 +293,14 @@ func (w *WorkspaceState) decodeWorkspace(raw []byte) (details, ok bool) {
 			return false, false
 		}
 		seenProjects[g.Project] = true
-		group := openGroup{project: g.Project, folded: g.Folded}
+		seenRoots := make(map[client.ConversationID]bool, len(g.ExpandedRoots))
+		for _, id := range g.ExpandedRoots {
+			if id == 0 || seenRoots[id] {
+				return false, false
+			}
+			seenRoots[id] = true
+		}
+		group := openGroup{project: g.Project, folded: g.Folded, expandedRoots: g.ExpandedRoots}
 		for _, item := range g.Items {
 			var r Route
 			switch item.Kind {
@@ -296,7 +328,11 @@ func (w *WorkspaceState) decodeWorkspace(raw []byte) (details, ok bool) {
 				return false, false
 			}
 			seenItems[r] = true
-			i := openItem{route: r, label: plainLabel(item.Label)}
+			label := fullLabel(item.Label)
+			if r.Kind != RouteConversation {
+				label = shortLabel(label)
+			}
+			i := openItem{route: r, label: label}
 			if item.Cursor != nil {
 				i.cursor = *item.Cursor
 			}
@@ -315,7 +351,7 @@ func (w *WorkspaceState) saveWorkspace() {
 	s := workspaceSnapshot{SidebarVisible: w.sidebarVisible, SidebarWidth: w.sidebarWidth,
 		DetailsVisible: w.details.Peek(), Groups: make([]groupSnapshot, 0, len(w.groups))}
 	for _, g := range w.groups {
-		group := groupSnapshot{Project: g.project, Folded: g.folded}
+		group := groupSnapshot{Project: g.project, Folded: g.folded, ExpandedRoots: g.expandedRoots}
 		for _, i := range g.items {
 			item := itemSnapshot{Label: i.label}
 			switch i.route.Kind {

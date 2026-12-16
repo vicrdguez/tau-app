@@ -1,0 +1,255 @@
+name: Tau release
+
+on:
+  push:
+    branches: [trunk]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+# Hold the same lock from planning through publication. Queue order is not
+# release order; the decision checks published history.
+concurrency:
+  group: tau-release
+  queue: max
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  decide:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'vicrdguez/tau-app' &&
+      vars.TAU_RELEASES == 'true' &&
+      github.ref_protected &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      (github.ref == 'refs/heads/trunk' ||
+       (github.ref_type == 'tag' && github.event.sender.type == 'User'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # Look up original run creation time on unreceipted beta retries.
+    outputs:
+      status: ${{ steps.decision.outputs.status }}
+      identity: ${{ steps.decision.outputs.identity }}
+      sha: ${{ steps.decision.outputs.sha }}
+      channel: ${{ steps.decision.outputs.channel }}
+      version: ${{ steps.decision.outputs.version }}
+      tag: ${{ steps.decision.outputs.tag }}
+      run_id: ${{ steps.decision.outputs.run_id }}
+      run_number: ${{ steps.decision.outputs.run_number }}
+      version_code: ${{ steps.decision.outputs.version_code }}
+      apk_name: ${{ steps.decision.outputs.apk_name }}
+      release_id: ${{ steps.decision.outputs.release_id }}
+      release_marker: ${{ steps.decision.outputs.release_marker }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run offline release tests
+        run: python3 -B -m unittest discover -s tools/release -p 'test_*.py'
+      - name: Resolve the push identity (provisional until draft-visible recheck)
+        id: decision
+        env:
+          TAU_RELEASES: ${{ vars.TAU_RELEASES }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: python3 -B tools/release/decide.py
+      - name: Reject replanning an unpublished release on a rerun
+        if: github.run_attempt != '1' && steps.decision.outputs.status != 'published'
+        run: |
+          echo '::error::Cannot restart an unpublished release. Retry only the failed Linux smoke or publisher job with both original signed artifacts, or start a fresh eligible push. Do not move a stable tag.'
+          exit 1
+
+  # Signing is first-attempt only. Fail visibly if a producer is rerun;
+  # downstream retries use the successful producers' original IDs and hashes.
+  desktop:
+    needs: decide
+    if: >-
+      (needs.decide.outputs.status == 'new' || needs.decide.outputs.status == 'draft') &&
+      vars.TAU_RELEASES == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: tau-desktop
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Reject signing on a rerun
+        if: github.run_attempt != '1'
+        run: |
+          echo '::error::Refusing to re-sign desktop files. To retry a failed signing or artifact upload, start a fresh eligible push; do not move a stable tag.'
+          exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+          github-token: ''
+      - name: Package, sign, notarize and verify desktop downloads
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+          VERSION_CODE: ${{ needs.decide.outputs.version_code }}
+          MYGO_UPDATER_PUBLIC_KEY: ${{ vars.MYGO_UPDATER_PUBLIC_KEY }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: nix develop -c bash tools/release/desktop/build.sh "$VERSION" "$VERSION_CODE" "$RUNNER_TEMP/desktop-out"
+      - name: Hash the verified desktop files
+        id: hash
+        env:
+          RELEASE_IDENTITY: ${{ needs.decide.outputs.identity }}
+        run: python3 -B tools/release/handoff.py hash desktop "$RUNNER_TEMP/desktop-out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: tau-desktop
+          path: ${{ runner.temp }}/desktop-out/
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    needs: decide
+    if: >-
+      (needs.decide.outputs.status == 'new' || needs.decide.outputs.status == 'draft') &&
+      vars.TAU_RELEASES == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: tau-android
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Reject signing on a rerun
+        if: github.run_attempt != '1'
+        run: |
+          echo '::error::Refusing to re-sign the Android APK. To retry a failed signing or artifact upload, start a fresh eligible push; do not move a stable tag.'
+          exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+          github-token: ''
+      - name: Package, sign and verify the Android APK
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+          VERSION_CODE: ${{ needs.decide.outputs.version_code }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: nix develop .#android -c bash tools/release/android/build.sh "$VERSION" "$VERSION_CODE" "$RUNNER_TEMP/android-out"
+      - name: Hash the verified APK
+        id: hash
+        env:
+          RELEASE_IDENTITY: ${{ needs.decide.outputs.identity }}
+        run: python3 -B tools/release/handoff.py hash android "$RUNNER_TEMP/android-out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: tau-android
+          path: ${{ runner.temp }}/android-out/
+          if-no-files-found: error
+          compression-level: 0
+
+  linux_smoke:
+    name: Smoke-test Linux ${{ matrix.arch }} archive
+    needs: [decide, desktop]
+    if: >-
+      (needs.decide.outputs.status == 'new' || needs.decide.outputs.status == 'draft') &&
+      needs.desktop.outputs.artifact_id != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.desktop.outputs.artifact_id }}
+          path: ${{ runner.temp }}/desktop-download
+      - name: Install Ubuntu runtime and X11 smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-1 libsecret-1-0 libvulkan1 libgl1-mesa-dri xvfb xauth x11-utils dbus-x11
+      - name: Run the verified archive outside Nix
+        env:
+          RELEASE_IDENTITY: ${{ needs.decide.outputs.identity }}
+          DESKTOP_SHA256: ${{ needs.desktop.outputs.sha256 }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python3 -B tools/release/handoff.py check-desktop "$RUNNER_TEMP/desktop-download"
+          bash tools/release/smoke-linux.sh "$ARCH" "$RUNNER_TEMP/desktop-download/tau-app-$VERSION-linux-$ARCH.tar.gz"
+
+  publish:
+    needs: [decide, desktop, android, linux_smoke]
+    if: >-
+      (needs.decide.outputs.status == 'new' || needs.decide.outputs.status == 'draft') &&
+      vars.TAU_RELEASES == 'true' &&
+      needs.desktop.outputs.artifact_id != '' && needs.android.outputs.artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: tau-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Combine the original verified file digests
+        id: digests
+        env:
+          RELEASE_IDENTITY: ${{ needs.decide.outputs.identity }}
+          DESKTOP_SHA256: ${{ needs.desktop.outputs.sha256 }}
+          ANDROID_SHA256: ${{ needs.android.outputs.sha256 }}
+        run: python3 -B tools/release/handoff.py combine
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.desktop.outputs.artifact_id }},${{ needs.android.outputs.artifact_id }}
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+      - name: Recheck the push and publish the verified release
+        env:
+          TAU_RELEASES: ${{ vars.TAU_RELEASES }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          GIT_TERMINAL_PROMPT: '0'
+          RELEASE_IDENTITY: ${{ needs.decide.outputs.identity }}
+          RELEASE_ARTIFACT_SHA256: ${{ steps.digests.outputs.sha256 }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/release/publish.py "$RUNNER_TEMP/release-assets"

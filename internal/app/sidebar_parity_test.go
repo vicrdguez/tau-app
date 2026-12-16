@@ -67,20 +67,24 @@ func TestSidebarActionAndGroupPaint(t *testing.T) {
 				}
 			}
 			open := convBounds(t, tt, "Open")
-			alpha := foldHeading(t, tt, "alpha", true)
-			beta := foldHeading(t, tt, "beta", true)
-			// Full-width accessible buttons preserve the 22-DIP header,
-			// the 10-DIP gap, and the 28-DIP item between headings.
-			if gap := alpha.Y - open.Y - open.H; gap < 9.99 || gap > 10.01 || beta.Y-alpha.Y != 60 || alpha.H != 22 || beta.H != 22 {
+			alpha := sidebarOpenButton(t, tt, "alpha").Bounds
+			beta := sidebarOpenButton(t, tt, "beta").Bounds
+			for _, project := range []string{"alpha", "beta"} {
+				if _, ok := tt.AccessByRole(ui.RoleButton, "Open items for "+project); ok {
+					t.Fatalf("project-only %q has an empty disclosure", project)
+				}
+			}
+			// Real project-only groups have one heading and no duplicate item.
+			if gap := alpha.Y - open.Y - open.H; gap < 9.99 || gap > 10.01 || beta.Y-alpha.Y != 32 || alpha.H != 22 || beta.H != 22 {
 				t.Errorf("Open %v, alpha %v, beta %v: want 22-DIP headers with 10 DIP before each", open, alpha, beta)
 			}
 			for _, heading := range []ui.Rect{alpha, beta} {
 				y := int(math.Round(float64(heading.Center().Y)))
-				if !sidebarInk(img, image.Rect(24, y-8, 38, y+8)) ||
+				if sidebarInk(img, image.Rect(24, y-8, 38, y+8)) ||
 					!sidebarInk(img, image.Rect(44, y-8, 85, y+8)) ||
 					sidebarInk(img, image.Rect(24, y-11, 85, y-8)) ||
 					sidebarInk(img, image.Rect(24, y+8, 85, y+11)) {
-					t.Errorf("want centered chevron and title ink in %v", heading)
+					t.Errorf("want centered title ink and no chevron in %v", heading)
 				}
 			}
 		})

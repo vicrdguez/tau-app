@@ -16,7 +16,7 @@ import (
 )
 
 // Mount the whole paired desktop, not a populated projection or cursor
-// fixture. Blank model slots must request data without input or Peek; change
+// fixture. Only blank model slots request data without input or Peek; change
 // heads keep counts, and a narrow/blurred/unmounted Home stops delayed work.
 func TestDesktopHomeModelsWithoutPeek(t *testing.T) {
 	opens := make(chan int, 32)
@@ -43,17 +43,26 @@ func TestDesktopHomeModelsWithoutPeek(t *testing.T) {
 				{"conversation":1,"state":"running","name":"Independent work"},
 				{"conversation":2,"state":"running","name":"Running member","owner":{"conversationId":4,"taskId":8}},
 				{"conversation":3,"state":"running","name":"Awaiting facts"},
-				{"conversation":4,"state":"running","name":"Whole change"}
+				{"conversation":4,"state":"running","name":"Whole change"},
+				{"conversation":5,"state":"running","name":"Assigned work","model":"provider/assigned-model"}
 			]}}`)
 		case "/v1/open":
 			var b struct {
-				Project      string
-				Conversation int
-				After        uint64
+				Project           string
+				Conversation      int
+				InitialEntryLimit json.RawMessage `json:"initialEntryLimit"`
+				After             json.RawMessage `json:"after"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&b); err != nil || b.Project != "work" ||
-				b.After != 9007199254740990 || r.Header.Get("Authorization") != "Bearer "+token {
-				t.Errorf("not an authenticated compact status request: %+v (%v)", b, err)
+				r.Header.Get("Authorization") != "Bearer "+token {
+				t.Errorf("not an authenticated status request: %+v (%v)", b, err)
+			}
+			if string(b.InitialEntryLimit) != "0" || b.After != nil {
+				t.Errorf("model probe for %d: want explicit initialEntryLimit:0 and no after; got initialEntryLimit=%q after=%q",
+					b.Conversation, string(b.InitialEntryLimit), string(b.After))
+			}
+			if b.Conversation == 5 {
+				t.Error("Home opened a row with a model already in the list")
 			}
 			opens <- b.Conversation
 			if b.Conversation == 3 {
@@ -80,13 +89,14 @@ func TestDesktopHomeModelsWithoutPeek(t *testing.T) {
 			t.Logf("Home texts: %v; recorded open count: %d", tt.Texts(), len(opens))
 		}
 	})
-	waitRoot(t, tt, "untouched Home did not paint both models and request the delayed row", func() bool {
+	waitRoot(t, tt, "untouched Home did not paint the probed and listed models and request the delayed row", func() bool {
 		select {
 		case <-held:
 			seen = true
 		default:
 		}
-		return seen && tt.HasExactText("standalone-model") && tt.HasExactText("member-model")
+		return seen && tt.HasExactText("standalone-model") && tt.HasExactText("member-model") &&
+			tt.HasExactText("Assigned work") && tt.HasExactText("assigned-model")
 	})
 	if _, ok := tt.AccessByRole(ui.RoleGroup, "Peek"); ok || tt.HasExactText("head-model") ||
 		!tt.HasText("2 of 2 running") {

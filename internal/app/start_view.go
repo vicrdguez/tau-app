@@ -113,8 +113,29 @@ func (s *startPage) editor(a *App, owner *regionState, frozen func() bool) {
 		return input(ev)
 	}
 	s.field = f
-	el := a.FieldView(StageRegion, f, true).Style(style.MinHeight(60), style.MaxHeight(Type("prose").Line*12)).
-		Disabled(frozen).DimDisabled(false).ReadOnly(frozen)
+	const minHeight = 60
+	lineHeight := Type("prose").Line
+	// FitContent needs its natural height. Cap the text viewport, not
+	// the editor or the controls below it.
+	viewport := ui.ScrollView().KeepScrollbars(true).Style(style.MinWidth(0), style.MaxHeight(func() float32 {
+		lines := min(18, int(a.width.Get().Height/2/lineHeight))
+		return max(minHeight, float32(lines)*lineHeight)
+	}))
+	var el ui.Element
+	viewport.Children(func() {
+		el = a.FieldView(StageRegion, f, true).Style(style.MinHeight(minHeight), style.Width(style.Percent(100)), style.Shrink(0)).
+			Disabled(frozen).DimDisabled(false).ReadOnly(frozen)
+	})
+	reveal := func() {
+		if r, ok := f.state.Rect(f.state.Cursor()); ok {
+			el.Reveal(r)
+		}
+	}
+	// A caret move, reflow or resize can hide the caret. Scrolling alone
+	// must not undo the user's scroll.
+	ui.Watch(f.state.Selection, func(_, _ editor.Selection) { reveal() })
+	ui.Watch(el.Size().Get, func(_, _ ui.Size) { reveal() })
+	ui.Watch(viewport.Size().Get, func(_, _ ui.Size) { reveal() })
 	ui.OnCleanup(func() { s.field = nil })
 	if ui.Untrack(a.active) == owner && !ui.Untrack(frozen) {
 		el.AutoFocus(ui.FocusOptions{PreventScroll: true})
@@ -122,6 +143,7 @@ func (s *startPage) editor(a *App, owner *regionState, frozen func() bool) {
 	ui.Watch(func() string { return f.Snapshot().Text }, func(next, _ string) {
 		if next != text && s.field == f && !frozen() {
 			text = next
+			reveal() // An edit can leave the caret at the same offset.
 			s.keep(s.line.Peek().startSelection, next)
 		}
 	})

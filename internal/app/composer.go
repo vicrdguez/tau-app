@@ -344,9 +344,10 @@ func (v *conversationView) composerCaption() string {
 func (v *conversationView) inputRows() {
 	queue := v.a.Model.SelectFunc(func(m *client.Model) []client.QueueItem { return conversationIn(m.Open, v.ref).Queue }, slices.Equal)
 	pending := v.a.Model.SelectFunc(func(m *client.Model) []client.Pending {
+		hasSnapshot := conversationIn(m.Open, v.ref).ReceivedAt.Present
 		var rows []client.Pending
 		for _, p := range m.Outbox {
-			if p.Kind == "input" && p.Conv == v.ref && !p.Queued {
+			if p.Kind == "input" && p.Conv == v.ref && !p.Queued && (!hasSnapshot || p.State != client.WriteDone) {
 				rows = append(rows, p)
 			}
 		}

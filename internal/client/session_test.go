@@ -213,8 +213,8 @@ func TestFC11_UnauthorizedDoesNotRevoke(t *testing.T) {
 	s := sessionHarness(t)
 	i := s.ready()
 	s.take("projects").reply(rawAt(t, fixture(t, "refusals", "unauthorized (revoked)"), "reply"))
-	if s.model.Link.State == Revoked || s.model.Authorization != (Refusal{"unauthorized", "Send a valid device token."}) {
-		t.Fatalf("link=%+v refusal=%+v", s.model.Link, s.model.Authorization)
+	if s.model.Link.State == Revoked || s.model.Authorization != (Refusal{"unauthorized", "Send a valid device token."}) || s.model.ProjectsFailed {
+		t.Fatalf("link=%+v refusal=%+v projects failed=%v", s.model.Link, s.model.Authorization, s.model.ProjectsFailed)
 	}
 	i.emit(streamEnd{})
 	s.advance(time.Second)
@@ -657,6 +657,91 @@ func TestFC14_CompletePollCommitsAtomically(t *testing.T) {
 	}
 }
 
+func TestProjectsReadFailure(t *testing.T) {
+	const projects = `{"result":{"items":[{"project":"alpha","workdir":"/held"}]}}`
+	const empty = `{"result":{"items":[]}}`
+	s := sessionHarness(t)
+	s.ready()
+	s.take("projects").reply([]byte(`{"refused":{"code":"storage_failed","message":"internal detail"}}`))
+	if !s.model.ProjectsFailed || s.model.ProjectsAt.Present || len(s.model.Projects) != 0 {
+		t.Fatalf("failed first projects read: failed=%v stamp=%+v rows=%v", s.model.ProjectsFailed, s.model.ProjectsAt, s.model.Projects)
+	}
+	s.RefreshCatalogue()
+	if !s.model.ProjectsFailed {
+		t.Fatal("starting retry cleared projects failure")
+	}
+	s.take("projects").reply([]byte(projects))
+	x := s.take("conversations")
+	held := s.model
+	if held.ProjectsFailed || !held.ProjectsAt.Present || len(held.Projects) != 1 {
+		t.Fatal("populated retry did not recover the catalogue")
+	}
+
+	s.jump(time.Second)
+	s.RefreshCatalogue()
+	s.take("projects").reply([]byte(`{"result":{"items":[{"project":"new"},{}]}}`))
+	x.reply([]byte(empty)) // independent success, also updates the cached project row
+	failed := s.model
+	if !failed.ProjectsFailed || failed.ProjectsAt != held.ProjectsAt || len(failed.Projects) != 1 ||
+		failed.Projects[0].ID != "alpha" || failed.Projects[0].Workdir != "/held" || failed.Projects[0].ConversationsFailed {
+		t.Fatalf("malformed refresh: failed=%v stamp=%+v rows=%v", failed.ProjectsFailed, failed.ProjectsAt, failed.Projects)
+	}
+	s.RefreshCatalogue()
+	s.take("projects").reply([]byte(`{"refused":{"code":"unauthorized","message":"No device"}}`))
+	if s.model.Authorization.Code != "unauthorized" || !s.model.ProjectsFailed || s.model.ProjectsAt != held.ProjectsAt {
+		t.Fatal("authorization refusal lost the earlier projects failure or receipt")
+	}
+	s.RefreshCatalogue()
+	s.take("projects").reply([]byte(empty))
+	if s.model.ProjectsFailed || !s.model.ProjectsAt.Present || s.model.ProjectsAt == held.ProjectsAt || len(s.model.Projects) != 0 {
+		t.Fatal("empty catalogue success did not recover")
+	}
+}
+
+func TestConversationReadFailure(t *testing.T) {
+	const projects = `{"result":{"items":[{"project":"alpha"},{"project":"beta"}]}}`
+	const one = `{"result":{"items":[{"conversation":1,"name":"Held"}]}}`
+	const empty = `{"result":{"items":[]}}`
+	s := sessionHarness(t)
+	s.ready()
+	s.take("projects").reply([]byte(projects))
+	s.take("conversations").reply([]byte(one))
+	s.take("conversations").reply([]byte(empty))
+	held := s.model
+
+	s.advance(10 * time.Second)
+	s.take("conversations").answer(func(r request) wireReply {
+		if r.cursor == "" {
+			return result(json.RawMessage(`{"items":[{"conversation":2,"name":"Partial"}],"next":"second"}`))
+		}
+		return wireReply{err: io.ErrUnexpectedEOF}
+	})
+	failed := s.model
+	if !failed.Projects[0].ConversationsFailed || failed.ProjectsFailed || failed.Projects[1].ConversationsFailed ||
+		failed.Projects[0].ConversationsAt != held.Projects[0].ConversationsAt || len(failed.Conversations) != 1 ||
+		failed.Conversations[0].Ref != (ConvRef{"alpha", 1}) || failed.Conversations[0].Name != "Held" || held.Projects[0].ConversationsFailed {
+		t.Fatalf("failed later page: projects=%v rows=%v", failed.Projects, failed.Conversations)
+	}
+	s.take("conversations").reply([]byte(one))
+	s.RefreshCatalogue()
+	s.take("projects").reply([]byte(projects))
+	if !s.model.Projects[0].ConversationsFailed || s.model.Projects[0].ConversationsAt != held.Projects[0].ConversationsAt {
+		t.Fatal("unrelated successes cleared alpha's failure")
+	}
+
+	s.advance(10 * time.Second)
+	x := s.take("conversations")
+	if !s.model.Projects[0].ConversationsFailed {
+		t.Fatal("starting poll cleared alpha's failure")
+	}
+	x.reply([]byte(empty))
+	alpha := s.model.Projects[0]
+	if alpha.ConversationsFailed || !alpha.ConversationsAt.Present || alpha.ConversationsAt == held.Projects[0].ConversationsAt ||
+		len(s.model.Conversations) != 1 || s.model.Conversations[0].Ref != (ConvRef{"beta", 1}) || !failed.Projects[0].ConversationsFailed {
+		t.Fatalf("empty poll or immutable snapshot lost: project=%+v rows=%v", alpha, s.model.Conversations)
+	}
+}
+
 func TestFM3_PollsTrackFocusNotTheView(t *testing.T) {
 	s := sessionHarness(t)
 	s.ready()
@@ -812,7 +897,7 @@ func TestFirstOpenCanBeRefusedWithoutFabricatingReceipt(t *testing.T) {
 
 func TestEmptyCataloguesAndTimelineHaveFirstReceipt(t *testing.T) {
 	s := sessionHarness(t)
-	s.ready()
+	readyRecent(s)
 	if s.model.ProjectsAt.Present || s.model.ExtensionsAt.Present || s.model.ModelsAt.Present {
 		t.Fatal("claimed catalogue results before a reply")
 	}
@@ -830,6 +915,7 @@ func TestEmptyCataloguesAndTimelineHaveFirstReceipt(t *testing.T) {
 		t.Fatal("project list claimed a timeline result")
 	}
 	log := s.take("timeline")
+	checkOpenJSON(t, log.req.encode(), ConvRef{Project: "p"}, "")
 	log.frame(t, []byte(`{"ops":[["r",{"conversation":{"id":4},"entries":[]}]]}`))
 	c := s.model.Projects[0].Timeline
 	if !c.ReceivedAt.Present || c.Ref != (ConvRef{"p", 4}) || len(c.Entries) != 0 {

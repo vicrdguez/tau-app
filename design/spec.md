@@ -26,7 +26,7 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 | Missing | The client | Cost |
 |---|---|---|
 | A stream of conversation states | polls `conversations` every 10 s per project while the window is focused, every page (`client.md` §5); the `open` stream of the conversation the stage shows, and the peek's, are live | Running, Failed, the `×` tag, the sidebar's marks and the Project view's counts can be up to 10 s old; one call per 500 conversations per project each time (D1) |
-| A conversation's name or creation time | labels it by the first line of its first `pi.user` entry (`client.md` §5.1); orders by ID, newest first | a workflow's role conversations are labelled by the workflow's instruction text (D2) |
+| A conversation's creation time | orders by ID, newest first (D2) | |
 | Who sent an input | every `pi.user` entry shows as **input**, never "you" | a workflow's input and yours look alike (D3) |
 | A way to clear a fault or a failed run | hides either on this device (`x`); a failed run shows again when it fails again; a fault is hidden by itself after this device sends its answer again | another device still shows it (D4, D8) |
 | A device list or a revoke call | none; the Server float names `tau device list` and `tau device revoke` | |
@@ -68,7 +68,7 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 - **Request number:** a decision ID is `${subject}#${n}`; `#n` follows the title in rows and the sidebar (`Review the design #2`). `n > 1` means the subject was asked before; `#1 … #(n−1)` are readable with `decision`.
 - **Extension of an event:** an event's `kind` starts with its extension's name and a dot (`w1.event`, `w2.asked`).
 - **Extension of a conversation:** known when an event names the conversation (its kind's prefix), or once the client has seen its `pi.agent.extensions` name a workflow (`extensions` says which names are workflows). Unknown otherwise: no slot.
-- **Label of a conversation:** the first line of the first `pi.user` entry's text, at most 80 characters, cut with `…` (`client.md` §5.1 has the query and the caching rule). While this device is sending a new conversation's first input from the start page, the first line of that text (§5.2). Otherwise none yet: `empty conversation` in `fg.muted`.
+- **Label of a conversation:** prefer the live name, then the polled name (`client.md` §5.1). If neither is usable, take the first line of the first input this device is sending from Start (§5.2), then fall back to the first line of the first `pi.user` entry. With no usable text, show `empty conversation` in `fg.muted`. Outside the sidebar, cap the label at 80 runes, including `…` when cut (§4.1).
 - **Owner of a conversation:** `conversations` gives `owner: {conversationId, taskId}` for an owned one; the client shows `owned by #<owner.conversationId>`.
 - **State of a conversation:** from `conversations`; in a watched view from `pi.live`: `run` present is running, else `runFailure` present is failed, else idle (`packages/host/src/calls.ts:334-339`). A `runFailure` whose reason names an abort is shown as **stopped**, if a stopped run leaves one (§5.5).
 - **Options that stop a workflow:** the server refuses `create` while the workflow's `options` item has any `errors` (`packages/host/src/calls.ts:287-298`). Those errors are every validation error of the stored value with the defaults filled, not only missing keys (`options.ts:66-69`, `:80-85`); the `options` call returns the same list (`calls.ts:200-217`). So the trigger is `errors.length > 0`, and the client names the errors in two kinds:
@@ -122,33 +122,34 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 2. **Brand and server,** from y 44: the 24 px monochrome mark ([`tau-mark-small.svg`](brand/tau-mark-small.svg), tinted with `fg.default`) and beside it two lines, `tau` (`sidebar.brand`) and the **server line** (`sidebar.server`, 11.5/16). A click on the server line opens the Server float.
 3. **`+ New`** with its chip `␣cn`, and **`Find`** with its chip `␣.`, at the right. `+ New` is the current row while the start page shows.
 4. **The places:** **Home**, with the count tags at its right (§4.4); **Conversations**; **Timeline**; **Projects**; **Metrics** (Carbon `chart--column`). Faults has no row: it is reached with `␣of` and from the overflow line of Home's Failed group, and while it shows, Home is the current row. While a chart shows, Metrics is the current row (§5.10).
-5. **`Open`** (`sidebar.section`, 24 px above), then the open items, grouped by project. Each group starts with a button across the heading: the project's name in sage (`sidebar.group` in a 22 px heading), with a small chevron before it pointing down when expanded and right when folded. Open items are inset a further 24 px. A 1 px guide with branches runs to the middle of the last visible item. Each item is one 28 px row: a kind icon (`chat` conversation, outline diamond decision, `folder` project), a label cut with `…`, and a small state mark at the right. The section scrolls; everything above it and the `Server` row stay put.
+5. **`Open`** (`sidebar.section`, 24 px above) shows open items grouped by project. Only this section scrolls.
 6. **`Server`** at the bottom (`settings` icon): opens the Server float.
 
-**Rows** are 28 px, with `sidebar.caption` for actions and places and `ui` for open-item labels. Labels use `fg.alt`, with 16 px icons in `fg.muted` (14 px for open items). **The current row** (what the stage shows) uses `surface.current` with 4 px corners and `fg` label text. It has no bar unless it also has the cursor. If a fold hides the current item, its heading carries the current highlight instead.
+**Open tree.** A project heading opens the project and represents its open item if there is one. There is no separate project row. Decisions sit directly below the heading, with an outline diamond before the title and `#n`. Each branch uses Home's project-scoped owner resolution. The original appears at the position of its first open member. All open descendants sit one level below it in open order. Unresolved conversations stay reachable. If the original isn't open, its row is a link. Showing the link adds no open item, visit, or stream.
 
-**Open items.**
+**Appearance.** See the [sidebar layout](reference/visual-language.md#1-layout). Conversation rows show the full label as escaped plain text, with no chat icon. The label wraps instead of truncating, even for unbroken text, followed by a muted inline `#id`. Actions, places, and decisions keep their single-line rows. The current row has a `surface.current` band with 4 px corners and `fg` label text. It has no bar unless it also has the cursor. If the current item is hidden, its nearest visible ancestor carries the band.
 
-| Item | Label | Mark at the right |
-|---|---|---|
-| Conversation | `#4` (orange) and its label: `#4 Port the config loader…` | running: steel triangle; failed: rose `×`; stopped and idle: none |
-| Decision | its title and `#n` (orange): `Review the design #2` | open: coral diamond; answered, superseded, withdrawn: none; its `then` task faulted: rose `×`, following Failed, so a fault hidden on this device draws none |
-| Project | the project's name | none |
+| Item | Mark at the right |
+|---|---|
+| Conversation | running: steel triangle; failed: rose `×`; stopped and idle: none |
+| Decision | open: coral diamond; answered, superseded, withdrawn: none; its `then` task faulted: rose `×`, following Failed, so a fault hidden on this device draws none |
 
-- **Opening adds an item.** Showing a conversation, decision or project in the stage adds it, whatever opened it: `⏎` on a row, `gd`, `␣n`, `]q`, Find, `␣po`, or the start page sending. An item already open becomes current; it never appears twice. The peek adds nothing.
-- **Order.** Groups appear in the order their first item was opened; items within a group in the order they were opened. A new item joins the end of its group; a new project's group joins the end of the section. Reopening moves nothing.
-- **Folding.** Groups start expanded. Clicking a heading hides or shows its conversations, decisions, and project row together. The folder row still opens the project. Folding closes nothing and leaves the current page and its draft alone.
-- **Closing.** `x` on an item in the sidebar, or `:q` on the one the stage shows. Drafts stay on this device. Closing the shown item shows the next open item in order, else the previous one, else Home. Closing the last item in a group removes the group and its fold preference. Places can't be closed.
+A folded row shows its own marks and those of its hidden items, once per kind.
+
+- **Opening adds an item.** Showing a conversation, decision or project in the stage adds it if not already open. The peek adds nothing.
+- **Open order.** The workspace keeps projects in the order their first item opened and each project's actual items in the order opened. Reopening moves nothing. The tree does not change this order.
+- **Folding.** Projects start expanded and conversation branches start folded. Clicking a project name or conversation label opens it, even when folded. The project name underlines on hover. A separate, accessible chevron only toggles the fold. Rows without children, including a project-only group, have no chevron. Folding closes nothing and leaves the page and draft alone.
+- **Closing.** `x` closes the visible open item under the cursor. `:q` closes the item the stage shows. Neither closes descendants. Drafts stay on this device. Closing the shown item shows the next actual item in open order, else the previous one, else Home.
 - **Items stay** until you close them, whatever happens to their object: an answered, superseded or withdrawn decision keeps its item and loses its mark; an object the server no longer has keeps its label in `fg.muted`, and the stage reads `gone from the server`.
 - **Open items and folds survive** a restart (`client.md` §8).
-- **Cycling:** `]b` and `[b` show the next and the previous open item in order, wrapping and including hidden items. A group stays folded when the stage shows one of its items. While the stage shows a place, the keys count from the item shown last. The places are not in the cycle.
+- **Cycling.** `]b` and `[b` follow open order, not visible tree order. They wrap, include hidden open items, and don't unfold them. While the stage shows a place, the keys count from the item shown last.
 - **None open:** `Open` and its section are left out.
 
 **Focus.** The stage has the keys by default.
-- `C-h` gives them to the sidebar (window left). Its cursor starts on the current row or its folded heading and takes the 2 px coral bar; the stage's cursor keeps its band and loses its bar (a Needs you head turns from solid coral to the neutral band).
-- `j k gg G` move over visible stops, `+ New` to `Server`. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). In `Open`, a folded heading takes the place of its items. An expanded heading is not a stop, so a group jump lands on its first item. Sidebar row search, hints, and peek skip hidden items.
-- In the sidebar, `za` on an item folds its group and puts the cursor on its heading. `za`, `⏎` or `l` on a folded heading expands it and moves the cursor to the current item if it belongs to that group, otherwise to its first item.
-- On other rows, `⏎` or `l` opens the row and gives the stage the keys (`+ New` and `Find` run `␣cn` and `␣.`). `x` closes the open item under the cursor. `K` on a visible open item opens its peek in the float. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
+- `C-h` gives them to the sidebar (window left). Its cursor starts on the current row or its nearest visible ancestor and takes the 2 px coral bar. The stage's cursor loses its bar (a Needs you head turns from solid coral to the neutral band).
+- `j k gg G` move over visible stops, `+ New` to `Server`. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). A project jump always lands on the heading, folded or expanded. `j` from an expanded heading enters its group. Sidebar search and hints skip hidden rows.
+- `za` toggles the project or the conversation branch at the cursor. On a descendant it toggles the original's branch. On a standalone conversation or a decision it toggles the project. A project-only heading has nothing to toggle. The cursor stays on the same stop if visible, including on expansion. If hidden, it moves to the nearest visible ancestor.
+- `⏎` or `l` opens the selected destination and gives the stage the keys (`+ New` and `Find` run `␣cn` and `␣.`). Only visible actual items can be closed with `x` or peeked with `K`, including an open original or an open project on its heading. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
 - Any command that changes what the stage shows (`␣oh`, `]b`, `␣cn`, a float's choice) gives the stage the keys. The badge stays `NORMAL` in the sidebar.
 - A sidebar that is not drawn (hidden by its stored choice, or under a 1000 px window) is drawn while it, or a float opened from it, has the keys: over the stage's left edge, with a hairline at its right, and nothing reflows. It goes when the keys go back to the stage.
 
@@ -282,7 +283,8 @@ A page in the stage, not a float. The app opens on it (D11). Breadcrumb `New con
 
 **Layout.** Only three things, centred in the stage:
 - the [wordmark](brand/README.md), 44 px tall, 36 px above the composer;
-- **the composer**, the container style, 640 px wide and at least 112 px tall, growing to 12 lines and then scrolling; its top edge at 0.325 of the stage's height below the header (296 px at 982). A float takes none of that height: the composer moves only when a float would cover it or the start line (at 800 × 600 the palette does), and then rides the float's edge (§4). Placeholder `What do you want to work on?` in `fg.muted`. In Insert its edge is coral and `⌘⏎ start` sits inside at the bottom right (`hint`); a press on that hint does what `⌘⏎` does, in each of its wordings;
+- **the composer**, the container style, 640 px wide and at least 112 px tall. On desktop, the prompt grows to 18 visible lines, counting wraps, or the last whole line that fits in half the window height, whichever is fewer (14 at 800 × 600). The text area stays at least 60 DIP tall and shrinks again as text is removed. At the limit the prompt scrolls separately from Attach, Start and the project choices. Scrolling doesn't move the caret or snap back to it; editing the text or moving the caret brings it into view.
+  The composer's preferred top edge is at 0.325 of the stage's height below the header (296 px at 982); it moves up as needed to keep the start line in view. A float takes none of that height: the composer moves for a float only when it would cover the composer or the start line (at 800 × 600 the palette does), and then rides the float's edge (§4). Placeholder `What do you want to work on?` in `fg.muted`. In Insert its edge is coral and `⌘⏎ start` sits inside at the bottom right (`hint`); a press on that hint does what `⌘⏎` does, in each of its wordings;
 - **the start line**, 12 px under the composer (`ui.small`): a `folder` icon, the project (sage) and its hint `M-p`, `·`, then the workflow, `w1` (`mono`, `fg`) and `workflow` (`fg.alt`), and its hint `M-w`: `render-core M-p · w1 workflow M-w`. For the bare agent the line names the model, and its thinking level unless it is `off`: `notes-cli M-p · bare agent · claude-sonnet-4-5 · thinking high M-w`. The two hints are lit in Insert and in Normal: both keys work in both modes (**Keys**, below). The project part (icon, name, hint) and the workflow part (its words and hint) are each one control: a press runs `start.project` or `start.workflow` as its key does, only while that key is lit, and the text and its caret stay as they were through the picker.
 
 **What it starts.** A start page with no draft takes:
@@ -351,7 +353,7 @@ Slots are fixed columns 12 px apart; the label takes the rest and is cut with `�
 
 ### 5.4 Peek (Home and every place)
 
-**Answers:** what is this row, without opening it. It follows the cursor after the cursor rests 300 ms. While the stage is at least 1000 px wide it is the right column; narrower, `K` opens it in the float with its own keys (`j k` move the list cursor and the float follows, `⏎` opens, `K q Esc` close). `K` on an open item in the sidebar opens the same float.
+**Answers:** what is this row, without opening it. It follows the cursor after the cursor rests 300 ms. While the stage is at least 1000 px wide it is the right column; narrower, `K` opens it in the float with its own keys (`j k` move the list cursor and the float follows, `⏎` opens, `K q Esc` close). `K` on a visible actual open item in the sidebar opens the same float at any width. There, `j k` move between visible actual items, skipping links that aren't open.
 
 | Row | Peek shows | Calls |
 |---|---|---|
@@ -738,7 +740,7 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | which-key | 300 ms after a prefix's last key; once up, it stays until the sequence ends | `␣ leader` alone; for `␣a`: `answer` · `every command reads back what it sends before y` | key grid: group entries first in `fg` 600, a hairline, single commands in `fg.alt` 400 (`reference/grammar.md` §5); hints `Esc closes`; display only | none |
 | Palette | `␣;`, `⌘K` | `Commands` | rows: desc, `:ex`, keys; unavailable ones listed with the reason; input | none |
 | `:` line | `:` | `Command line` | completions as rows; input with `:`; history on Up/Down | the command's |
-| Find | `␣.`, the sidebar's `Find` | `Find` · `projects, conversations, decisions, events` | rows: the kind's icon as the sidebar draws it (`folder`, `chat`, outline diamond, `time`; 14 px, `fg.muted`), the label (`ui`, cut with `…`), then the project in sage in a 160 px slot at the right, so the projects line up; a project's row is its `folder` and its name in sage. Prefixes `p: c: d: e:` in the input; input `36 results` | held data |
+| Find | `␣.`, the sidebar's `Find` | `Find` · `projects, conversations, decisions, events` | rows: the kind's icon (`folder`, `chat`, outline diamond, `time`; 14 px, `fg.muted`), the label (`ui`, cut with `…`), then the project in sage in a 160 px slot at the right, so the projects line up; a project's row is its `folder` and its name in sage. Prefixes `p: c: d: e:` in the input; input `36 results` | held data |
 | Project | `M-p` or `:project` on the start page; `␣pa`, `␣pr`, `␣po` when the project rule leaves no project selected | `Project` · `for the new conversation` (or `to add extensions`, `to remove extensions`, `to set options`) | rows: `folder`, name (sage), its extensions (`w1 · websearch`, or `bare agent only`), workdir (`mono.small` `fg.muted`), `last used` at the right; cursor on the current one; input `3 projects`; hints `⏎ choose · Esc back` | `projects` |
 | Workflow | `M-w` or `:workflow` on the start page | `Workflow` · `for the new conversation in render-core` | one flat list: the project's workflows, each `w1 · workflow`, with no icon, and in rose `needs options: designer, implementer, reviewer` or `options don't fit: reviewer` when its options have errors; then one row per model, `bare agent · Claude Sonnet 4.5`. Typing filters both, so `son ⏎` picks a bare agent on Sonnet, at the level the bare agent had (else `off`), and opens the thinking picker; `Esc` there keeps it. An extension the server lacks is never listed | `extensions`, `options`, `models` |
 | Model, thinking | `␣cm`, `␣ct`, a model field; the thinking picker also follows a model chosen in a model field or a bare-agent row of Workflow | `Model` · `for #5` (`for w1 · designer` in a field); `Thinking` · `for #5`, `for w1 · designer` or `for the new conversation in notes-cli`; meta `w1 may set the model again when it next sends work here` when the selection names a workflow | rows: `models` with the current one marked `current`; the seven thinking levels, cursor on the current one | `models`; `setModel` from `␣cm`, `␣ct` |
@@ -757,7 +759,7 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | Readback | `␣ad`, `␣ar` | §5.7 | §5.7 | `answer` |
 | Outbox | `␣ru`, the `?` tag (badge `OUTBOX`) | `Outbox` · `every write, kept until done`; meta `1 without a reply` | rows: mark, then `call · project #id · subject`, state, time. The project is sage and `#id` orange. The subject is the text, or for an answer its decision's title and `#n` (`answer · render-core · Review the design #2`), or the stored decision ID (`w1:3:design#2`, orange mono, never cut) when the title is not held. A part that is absent is left out with its separator. An answer entry reads `open the decision to send it again` and a create entry `try again from the start page`, and neither has `␣rt`. `⏎` opens what the row names and closes the float: an answer its decision, an input its conversation, a create the start page; it never sends, and sending an answer again happens only in the decision's readback. Empty: `No writes in the outbox.`, 24 px in like a row. Hints `⏎ open` (lit while the row names an object) · `␣rt retry · x forget · Esc closes` | the entry's call |
 | Server | `␣os`, the sidebar's server line or `Server` row (badge `SERVER`) | `Server` · the URL | key-value grid: this device's name; `protocol 1`; connected since; each stream and its state; then `Devices are listed and revoked on the server: tau device list, tau device revoke <name>.` and `:forget-server`, typed after closing the float | none |
-| Peek | `K` on a list row under a 1000 px stage, or on an open item in the sidebar | the row's title | §5.4 | as §5.4 |
+| Peek | `K` on a list row under a 1000 px stage, or on a visible actual open item in the sidebar | the row's title | §5.4 | as §5.4 |
 
 Bindings come from the bundled keymap. Settings cannot override them. Saving preferences preserves unrelated entries in `~/.config/tau/settings.toml`.
 
@@ -787,7 +789,8 @@ Bindings come from the bundled keymap. Settings cannot override them. Saving pre
 | Retry another call with no reply | `␣ru` · `j` to it · `␣rt` |
 | Stop a run | in the conversation `␣cx` |
 | Switch between open items | `]b` / `[b`; or `C-h` · `j k` to it · `⏎` |
-| Close an open item | `C-h` · `j` to it · `x`; or `:q⏎` in it |
+| Close an open item | `C-h` · `j` to its visible row · `x`; or `:q⏎` in it |
+| Peek at a conversation without opening it | `C-h` · `]g` to its project heading · `za` if folded · `j` into the group · unfold the conversation's branch if needed · move to the open conversation · `K` · `Esc` back to the sidebar |
 | Read a conversation's settings | `␣td` |
 | Read without the sidebar | `␣tb` |
 | Chart a metric and pin it | `␣om` · `␣mn` · `tokens` `⏎` · `␣mg` `model` `⏎` · `␣mf` `output` `⏎` · `␣mp` · `C-o` (the board, the cursor on the new pin) |

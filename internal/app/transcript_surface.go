@@ -32,9 +32,15 @@ func (v *conversationView) markdown(row ReaderMarkdown) *MarkdownSurface {
 		source = func() string { return src }
 	}
 	surface := MountMarkdown(source, MarkdownOptions{Kind: kind, Variant: v.variant, ColumnWidth: v.measure, Done: row.Done, Clipped: row.ClipEnd != 0,
-		ConfirmLink: func(dest string) { v.confirmLink(row.Pin.Stop, dest) },
+		ConfirmLink: func(dest string) { v.confirmLink(row.Pin.Stop, dest) }, display: row.display,
 	})
-	surface.Element.Style(style.Grow(1), style.MinWidth(0))
+	if row.extraGap != nil {
+		// A live surface is in a column and must keep its measured height.
+		// Grow fills width on the committed reader's horizontal band instead.
+		surface.Element.Style(style.MarginTop(row.extraGap))
+	} else {
+		surface.Element.Style(style.Grow(1))
+	}
 	return surface
 }
 

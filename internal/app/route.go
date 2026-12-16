@@ -42,7 +42,7 @@ type SidebarTarget uint8
 const (
 	SidebarFind SidebarTarget = iota + 1
 	SidebarServer
-	SidebarGroup // Project scopes the OPEN disclosure, distinct from a project row
+	SidebarGroup // Project scopes the Open heading, also the stop for a real project item
 )
 
 // Target is the stable identity of a cursor stop. Entry, Call and Choice can

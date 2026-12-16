@@ -26,16 +26,19 @@ func answerStatusText(p client.Pending) string {
 	}
 }
 
+type answerSummary struct {
+	ref                  client.DecisionRef
+	label, title, status string
+}
+
 func (a *app) pendingAnswers() {
-	ui.Dynamic(func() {
+	rows := ui.NewMemoFunc(func() []answerSummary {
 		m := a.model.Get()
+		var result []answerSummary
 		seen := make(map[client.DecisionRef]bool)
 		for _, pending := range slices.Backward(m.Outbox) {
 			if pending.Kind != "answer" || seen[pending.Decision] {
 				continue
-			}
-			if len(seen) == 0 {
-				titleText("Answers")
 			}
 			ref := pending.Decision
 			seen[ref] = true
@@ -44,12 +47,22 @@ func (a *app) pendingAnswers() {
 			if title == "" {
 				title = label
 			}
-			summaryRow("Answer status, "+label, title, answerStatusText(pending), "", "", func() {
-				a.open(decisionRoute{ref: ref})
+			result = append(result, answerSummary{ref, "Answer status, " + label, title, answerStatusText(pending)})
+		}
+		return result
+	}, slices.Equal)
+	ui.Dynamic(func() {
+		items := rows.Get()
+		if len(items) != 0 {
+			titleText("Answers")
+		}
+		for _, row := range items {
+			summaryRow(row.label, row.title, row.status, "", "", func() {
+				a.open(decisionRoute{ref: row.ref})
 			})
 		}
-		a.drafts.receiptNotice()
 	})
+	ui.Dynamic(a.drafts.receiptNotice)
 }
 
 func (p *decisionReader) answerStatus() {

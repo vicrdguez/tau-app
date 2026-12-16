@@ -10,6 +10,7 @@ import (
 // Shared Go so the production host wiring is type-checked without an NDK.
 // Only the Android entry point calls this. The desktop entry is Demo-only.
 func runAndroidPhone() error {
+	release := installedPhone(releaseVersion, releaseCode, checkPhoneUpdate)
 	activity := newPhoneActivity()
 	activity.setFocused(false)
 	off := activity.bindApp()
@@ -26,7 +27,7 @@ func runAndroidPhone() error {
 						return local.Profile{}, err
 					}
 					return openPhoneProfile(dir, phoneSecrets{})
-				}, activity)
+				}, activity, release)
 			}),
 		})
 		activity.bindWindow(w)

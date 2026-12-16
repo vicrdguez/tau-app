@@ -42,12 +42,7 @@ func workspaceItem(t Target) Route {
 
 func (w *WorkspaceState) sidebarCurrent(r Route) Target {
 	if item, ok := workspaceRoute(r); ok {
-		w.changed.Get()
-		project := workspaceProject(item)
-		if g := w.group(project); g != nil && g.folded {
-			return groupHeading(project)
-		}
-		return item.target()
+		return w.sidebarOpen.Get().tree.nearest(item.target())
 	}
 	switch r.Kind {
 	case RouteFaults:
@@ -181,7 +176,7 @@ func workspaceFace(m *client.Model, r Route) itemFace {
 	}
 	switch r.Kind {
 	case RouteConversation:
-		return workspaceConvFace(m, r.Conversation)
+		return workspaceFullConvFace(m, r.Conversation)
 	case RouteDecision:
 		return workspaceDecisionFace(m, r.Decision)
 	case RouteProject:
@@ -190,7 +185,14 @@ func workspaceFace(m *client.Model, r Route) itemFace {
 	return itemFace{}
 }
 
+// Find and the conversation Peek use the bounded face, not Open's wrapped title.
 func workspaceConvFace(m *client.Model, ref client.ConvRef) itemFace {
+	f := workspaceFullConvFace(m, ref)
+	f.text = shortLabel(f.text)
+	return f
+}
+
+func workspaceFullConvFace(m *client.Model, ref client.ConvRef) itemFace {
 	state := client.UnknownRunState
 	if i := slices.IndexFunc(m.Conversations, func(c client.ConvRow) bool { return c.Ref == ref }); i >= 0 {
 		state = m.Conversations[i].State
@@ -221,7 +223,7 @@ func workspaceConvFace(m *client.Model, ref client.ConvRef) itemFace {
 			}
 		}
 	}
-	label := labelOf(m, ref, facts)
+	label := conversationTitleOf(m, ref, facts)
 	face := itemFace{text: label.Text, muted: label.Muted, lookup: label.NeedsFirstInput}
 	switch state {
 	case client.Failed:
@@ -283,16 +285,22 @@ func itemSuffix(r Route) string {
 
 func (w *WorkspaceState) face(a *App, route Route) itemFace {
 	f := a.Model.Select(func(m *client.Model) itemFace { return workspaceFace(m, route) }).Get()
-	if f.mark == sidebarFailed && w.opts.FailureHidden != nil {
-		t := route.target()
-		if route.Kind == RouteDecision {
-			t.Project, t.Task = route.Decision.Project, f.task
-		}
-		if w.opts.FailureHidden(a, t) {
-			f.mark = noSidebarMark
-		}
-	}
+	f.mark = w.visibleMark(a, route, f)
 	return f
+}
+
+func (w *WorkspaceState) visibleMark(a *App, r Route, f itemFace) sidebarMark {
+	if f.mark == sidebarFailed && w.opts.FailureHidden != nil && w.opts.FailureHidden(a, failureTarget(r, f)) {
+		return noSidebarMark
+	}
+	return f.mark
+}
+
+func failureTarget(r Route, f itemFace) Target {
+	if r.Kind == RouteDecision {
+		return Target{Project: r.Decision.Project, Task: f.task}
+	}
+	return Target{Conv: r.Conversation}
 }
 
 // Only labels are cached, not freshness or the object's decisions/run state.
@@ -347,15 +355,6 @@ func (w *WorkspaceState) itemLabel(r Route, f itemFace) string {
 	return "empty conversation"
 }
 
-func workspaceTargetRoute(t Target) (Route, bool) {
-	switch t.Place {
-	case RouteHome, RouteConversations, RouteTimeline, RouteProjects, RouteMetrics:
-		return Route{Kind: t.Place}, true
-	}
-	r := workspaceItem(t)
-	return r, r.Kind != RouteConnect
-}
-
 func sidebarKeyCount(r Run) int { return int(max(1, r.Count)) }
 
 func sidebarGroupMove(rows []sidebarRow, start, dir, count int) int {
@@ -381,10 +380,11 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 		return
 	}
 	item := func(t Target) (Route, bool) {
-		to := workspaceItem(t)
 		if from == SidebarRegion {
-			to = w.visibleSidebarItem(t)
+			to := w.visibleSidebarItem(t)
+			return to, to.Kind != RouteConnect
 		}
+		to := workspaceItem(t)
 		return to, to.Kind != RouteConnect && t == to.target()
 	}
 	if _, ok := item(r.Target); !ok {
@@ -405,7 +405,7 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 		if f.gone {
 			return PlacePeek{}
 		}
-		return PlacePeek{Target: t, Conversation: r.Conversation, Decision: r.Decision, Title: w.itemLabel(r, f)}
+		return PlacePeek{Target: r.target(), Conversation: r.Conversation, Decision: r.Decision, Title: shortLabel(w.itemLabel(r, f))}
 	})
 	a.Float(Float{Ctx: keys.Peek, Title: "Peek", Keep: a.Target(StageRegion),
 		Body: func() {
@@ -416,7 +416,12 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 						ui.OnCleanup(a.ctx.After(300*time.Millisecond, func() { settled.Set(t) }))
 					}
 				})
-				ui.Watch(func() Target { return read.Get().Target }, func(t, _ Target) { a.SetTarget(FloatRegion, t) })
+				ui.Watch(func() Target {
+					if read.Get().Target == (Target{}) {
+						return Target{}
+					}
+					return settled.Get()
+				}, func(t, _ Target) { a.SetTarget(FloatRegion, t) })
 				ui.Column().Style(style.PaddingX(24)).Children(func() { w.opts.Peek(a, read.Get) })
 			})
 		},
@@ -452,7 +457,7 @@ func (w *WorkspaceState) openItemPeek(a *App, r Run) {
 				return
 			}
 			for i += dir; i >= 0 && i < len(rows); i += dir {
-				if workspaceItem(rows[i].target).Kind != RouteConnect {
+				if rows[i].actual {
 					a.SetTarget(SidebarRegion, rows[i].target)
 					break
 				}

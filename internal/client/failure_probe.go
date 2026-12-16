@@ -21,7 +21,6 @@ func probeRun(ctx context.Context, w *wireTransport, r request) event {
 			return err
 		}
 		c := f.window.Conv
-		result.authenticated = true
 		switch r.key.kind {
 		case failureProbe:
 			if conclusiveFailure(c.Live) {
@@ -47,12 +46,23 @@ func conclusiveFailure(live Live) bool {
 	return live.Reason != "" && (live.State == Failed || live.State == Stopped)
 }
 
+func (r ConvRow) summaryFailure() RunState {
+	switch r.runFailureReason {
+	case "":
+		return UnknownRunState
+	case "aborted":
+		return Stopped
+	default:
+		return Failed
+	}
+}
+
 // rows is the fresh backing array for this project's completed poll. Only
-// unchanged raw failed rows can carry over a classification or pending probe.
+// unchanged, ambiguous failures can retain a legacy classification or probe.
 func (m *Model) reconcileFailureProbes(project ProjectID, rows []ConvRow, at Stamp, fx *[]effect) {
 	prior := make(map[ConvRef]ConvRow)
 	for _, row := range m.Conversations {
-		if row.Ref.Project == project && row.polledFailed {
+		if row.Ref.Project == project && row.polledFailed && row.runFailureReason == "" {
 			prior[row.Ref] = row
 		}
 	}
@@ -67,8 +77,12 @@ func (m *Model) reconcileFailureProbes(project ProjectID, rows []ConvRow, at Sta
 			r.State, r.failureConfirmed = c.Live.State, conclusiveFailure(c.Live)
 			continue
 		}
+		if state := r.summaryFailure(); state != UnknownRunState {
+			r.State = state
+			continue
+		}
 		old, existed := prior[r.Ref]
-		unchanged := existed && old.Name == r.Name && old.Owner == r.Owner
+		unchanged := existed && old.Name == r.Name && old.Owner == r.Owner && old.assignedModel == r.assignedModel
 		if unchanged && old.failureConfirmed {
 			r.State, r.failureConfirmed = old.State, true
 			continue

@@ -9,6 +9,7 @@ type Model struct {
 	Link             Link
 	Projects         []Project
 	ProjectsAt       Stamp
+	ProjectsFailed   bool // non-auth failure since the last successful projects read
 	Inbox            []Decision
 	InboxAt          Stamp
 	Conversations    []ConvRow
@@ -113,14 +114,25 @@ type Owner struct {
 	Present bool
 }
 
+type failureReason string
+
 type ConvRow struct {
 	Ref   ConvRef
 	Name  string
 	Owner Owner
-	State RunState // includes FM8 classification of ambiguous polled failures
+	State RunState // includes the classification of polled failures
 
-	polledFailed     bool // raw poll state, before applying open state
-	failureConfirmed bool // State is a conclusive Failed or Stopped for that observation
+	assignedModel    ModelID       // complete poll only; empty when omitted
+	runFailureReason failureReason // complete poll only; empty when omitted
+	polledFailed     bool          // raw poll state, before classification
+	failureConfirmed bool          // State came from a conclusive open, not the poll
+}
+
+func polledRow(rows []ConvRow, ref ConvRef) ConvRow {
+	if i := indexBy(rows, ref, func(r ConvRow) ConvRef { return r.Ref }); i >= 0 {
+		return rows[i]
+	}
+	return ConvRow{}
 }
 
 // Label is the immutable first line of the first input (even if that line is empty).
@@ -295,18 +307,19 @@ type Problem struct {
 }
 
 type Project struct {
-	ID              ProjectID
-	Workdir         string
-	Extensions      []ProjectExtension
-	Options         []Option
-	OptionChoices   []OptionChoice
-	OptionErrors    []OptionError
-	Timeline        Conv
-	Faults          []Fault
-	ConversationsAt Stamp
-	FaultsAt        Stamp
-	OptionsAt       Stamp
-	OptionsRefusal  Refusal
+	ID                  ProjectID
+	Workdir             string
+	Extensions          []ProjectExtension
+	Options             []Option
+	OptionChoices       []OptionChoice
+	OptionErrors        []OptionError
+	Timeline            Conv
+	Faults              []Fault
+	ConversationsAt     Stamp
+	ConversationsFailed bool // non-auth failure since the last complete successful poll
+	FaultsAt            Stamp
+	OptionsAt           Stamp
+	OptionsRefusal      Refusal
 }
 
 // ProjectBinding is the existing binding supplied by a bind conflict.

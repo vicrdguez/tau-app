@@ -27,6 +27,7 @@ type app struct {
 	drafts  *decisionDrafts
 	page    *ui.Signal[*page]
 	demo    bool
+	updates *phoneUpdates
 
 	// Live write controls must also check their route-specific readback.
 	active     *ui.Signal[bool]
@@ -41,9 +42,9 @@ type app struct {
 	pickerError   *ui.Signal[string]
 }
 
-func mount(o appOptions) { mountApp(o, nil, nil) }
+func mount(o appOptions) { mountApp(o, nil, nil, nil) }
 
-func mountApp(o appOptions, activity *phoneActivity, forget func()) {
+func mountApp(o appOptions, activity *phoneActivity, forget func(), updates *phoneUpdates) {
 	if themeErr != nil {
 		errorLine("Couldn't load Tau's appearance.")
 		return
@@ -51,7 +52,7 @@ func mountApp(o appOptions, activity *phoneActivity, forget func()) {
 	p := readPreferences(o.Profile)
 	a := &app{
 		profile: o.Profile, server: o.Server, demo: o.Demo, model: ui.NewStore(client.Model{}), drafts: newDecisionDrafts(o.Server),
-		page: ui.NewSignal(&page{target: homeRoute{}}), theme: ui.NewSignal(p.theme),
+		page: ui.NewSignal(&page{target: homeRoute{}}), theme: ui.NewSignal(p.theme), updates: updates,
 		preferred: ui.NewSignal(p.project), settingsError: ui.NewSignal(p.problem),
 		picker: ui.NewSignal(noPicker), pickerError: ui.NewSignal(""),
 		active: ui.NewSignal(activity == nil), foreground: ui.NewSignal(activity == nil),

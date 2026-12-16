@@ -366,6 +366,12 @@ func (a *App) bottom(o ShellOptions) {
 		})
 		ui.Text(a.echo).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.default")), style.Grow(1),
 			style.MinWidth(0), style.SingleLine(true)).Role(ui.RoleStatus)
+		if a.updates != nil {
+			ui.Show(func() bool { return a.updates.notice() != "" }, func() {
+				ui.Text(a.updates.notice).Role(ui.RoleStatus).Style(Type("ui.small").Style(),
+					style.TextColor(a.paint("fg.alt")), style.MinWidth(0), style.SingleLine(true))
+			})
+		}
 		if o.BottomRight != nil {
 			o.BottomRight(a)
 		}

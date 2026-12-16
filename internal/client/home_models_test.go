@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -109,10 +108,8 @@ func TestHomeModelsResumeWhenPeekMoves(t *testing.T) {
 	}
 	watch := s.take("open")
 	probe := s.take("open")
-	if watch.req.body().Conversation != b.ID || probe.req.body().Conversation != a.ID ||
-		probe.req.body().After != 9007199254740990 {
-		t.Fatal("Peek switch did not immediately refresh the released Home row", watch.req.body(), probe.req.body())
-	}
+	checkOpenJSON(t, watch.req.encode(), b, "")
+	checkOpenJSON(t, probe.req.encode(), a, `,"initialEntryLimit":0`)
 	watch.frame(t, []byte(fm8Open(2, `{"run":{"taskId":2}}`)))
 	pending.emit(readResult{value: ModelID("provider/stale-b")})
 	s.Show(Peek, ConvRef{})
@@ -170,19 +167,22 @@ func TestHomeModelsShareFM8BudgetButNotForeground(t *testing.T) {
 	}
 }
 
-func TestHomeModelProbeDoesNotLiftWriteFence(t *testing.T) {
+func TestMetadataProbesDoNotLiftWriteFence(t *testing.T) {
 	s := sessionHarness(t)
 	inbox := s.ready()
 	inbox.frame(t, []byte(`{"ops":[["r",{}]]}`))
 	s.take("projects").reply([]byte(`{"result":{"items":[{"project":"p"}]}}`))
-	s.take("conversations").reply([]byte(`{"result":{"items":[{"conversation":1,"state":"running"}]}}`))
+	s.take("conversations").reply([]byte(`{"result":{"items":[{"conversation":1,"state":"running"},{"conversation":2,"state":"failed"}]}}`))
+	failure := s.take("open")
 	ref := ConvRef{"p", 1}
 	s.WatchHomeModels([]ConvRef{ref})
 	probe := s.take("open")
 	s.take("faults").emit(readResult{refusal: Refusal{Code: "unauthorized"}})
 	probe.emit(readResult{value: ModelID("provider/current")})
-	if s.model.HomeModel(ref) != "provider/current" || s.model.WriteReady() || s.model.Authorization.Code != "unauthorized" {
-		t.Fatal("display-only probe lifted the write fence")
+	failure.emit(readResult{value: Stopped})
+	if s.model.HomeModel(ref) != "provider/current" || polledState(&s.model, ConvRef{"p", 2}) != Stopped ||
+		s.model.WriteReady() || s.model.Authorization.Code != "unauthorized" {
+		t.Fatal("display-only probe lifted the write fence or its result did not appear")
 	}
 }
 
@@ -190,26 +190,23 @@ func TestHomeModelProbeHTTPFirstReplacementOnly(t *testing.T) {
 	const running = `"pi.live":{"run":{"taskId":1}}`
 	const model = `"pi.agent":{"model":{"provider":"provider","modelId":"visible"}}`
 	for _, tc := range []struct {
-		name, first   string
-		want          ModelID
-		authenticated bool
-		refusal       string
+		name, first string
+		want        ModelID
+		refusal     string
 	}{
-		{"running", `{"conversation":{"id":1},"before":92,"entries":[],"docs":{` + running + "," + model + `}}`, "provider/visible", true, ""},
-		{"stopped", `{"conversation":{"id":1},"entries":[],"docs":{` + model + `}}`, "", true, ""},
-		{"missing", `{"conversation":{"id":1},"entries":[],"docs":{` + running + `}}`, "", true, ""},
-		{"wrong ID", `{"conversation":{"id":2},"entries":[],"docs":{` + running + "," + model + `}}`, "", false, ""},
-		{"unauthorized", "", "", false, "unauthorized"},
+		{"running", `{"conversation":{"id":1},"before":92,"entries":[],"docs":{` + running + "," + model + `}}`, "provider/visible", ""},
+		{"stopped", `{"conversation":{"id":1},"entries":[],"docs":{` + model + `}}`, "", ""},
+		{"missing", `{"conversation":{"id":1},"entries":[],"docs":{` + running + `}}`, "", ""},
+		{"wrong ID", `{"conversation":{"id":2},"entries":[],"docs":{` + running + "," + model + `}}`, "", ""},
+		{"unauthorized", "", "", "unauthorized"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			closed := make(chan struct{})
 			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var b readBody
-				if err := json.NewDecoder(r.Body).Decode(&b); err != nil ||
-					b != (readBody{Project: "p", Conversation: 1, After: 9007199254740990}) ||
-					r.Method != http.MethodPost || r.URL.Path != "/v1/open" ||
+				checkOpenJSON(t, requestJSON(t, r), ConvRef{"p", 1}, `,"initialEntryLimit":0`)
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/open" ||
 					r.Header.Get("Authorization") != "Bearer "+pairTestToken {
-					t.Errorf("unexpected probe POST: %s %s %+v (%v)", r.Method, r.URL.Path, b, err)
+					t.Errorf("unexpected probe POST: %s %s", r.Method, r.URL.Path)
 				}
 				w.Header().Set("Tau-Protocol", "1")
 				if tc.refusal != "" {
@@ -218,6 +215,7 @@ func TestHomeModelProbeHTTPFirstReplacementOnly(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				fmt.Fprintf(w, ": heartbeat\n\ndata: {\"ops\":[[\"r\",%s]]}\n\n", tc.first)
+				fmt.Fprint(w, "data: "+`{"ops":[["r",{"conversation":{"id":1},"entries":[],"docs":{`+running+`,"pi.agent":{"model":{"provider":"provider","modelId":"too-late"}}}}]]}`+"\n\n")
 				fmt.Fprint(w, "data: {\"end\":{\"reason\":\"revoked\"}}\n\n")
 				w.(http.Flusher).Flush()
 				<-r.Context().Done()
@@ -230,10 +228,14 @@ func TestHomeModelProbeHTTPFirstReplacementOnly(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			probe := request{op: readOp, key: readKey{kind: homeModelProbe, conv: ConvRef{"p", 1}}}
-			got, ok := probeRun(ctx, w, probe).(readResult)
+			s := sessionHarness(t)
+			s.ready() // probes only need open, not history
+			s.take("projects").reply([]byte(`{"result":{"items":[{"project":"p"}]}}`))
+			s.take("conversations").reply([]byte(`{"result":{"items":[{"conversation":1,"state":"running"}]}}`))
+			s.WatchHomeModels([]ConvRef{{"p", 1}})
+			got, ok := probeRun(ctx, w, s.take("open").req).(readResult)
 			hint, _ := got.value.(ModelID)
-			if !ok || hint != tc.want || (got.value != nil || got.authenticated) != tc.authenticated || got.refusal.Code != tc.refusal {
+			if !ok || hint != tc.want || got.refusal.Code != tc.refusal {
 				t.Fatalf("unexpected result: %+v", got)
 			}
 			if tc.refusal == "" {

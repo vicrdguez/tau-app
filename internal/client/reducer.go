@@ -59,6 +59,7 @@ type sessionState struct {
 	ready, closed, focused  bool
 	labelsDirty, probeOpen  bool
 	compactOpen             bool
+	liveOnlyRefused         bool // kept across handshakes for this client session
 	decision                DecisionRef
 	endReason               string
 }
@@ -234,7 +235,7 @@ func (m *Model) projectList(in []Project, at Stamp, fx *[]effect) {
 		}
 		rows = append(rows, p)
 	}
-	m.Projects, m.ProjectsAt = rows, at
+	m.Projects, m.ProjectsAt, m.ProjectsFailed = rows, at, false
 	m.Conversations = filterRows(m.Conversations, func(r ConvRow) bool { return m.projectIndex(r.Ref.Project) >= 0 })
 	removed := func(ref ConvRef) bool { return m.projectIndex(ref.Project) < 0 }
 	m.dropProbes(failureProbe, fx, removed)
@@ -261,7 +262,7 @@ func (m *Model) conversationList(project ProjectID, rows []ConvRow, at Stamp, fx
 		}
 	}
 	m.Conversations = merged
-	m.updateProject(project, func(p *Project) { p.ConversationsAt = at })
+	m.updateProject(project, func(p *Project) { p.ConversationsAt, p.ConversationsFailed = at, false })
 	m.pollHomeModels(project, prior, at, fx)
 }
 

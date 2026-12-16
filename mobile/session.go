@@ -10,7 +10,7 @@ import (
 
 // The shell owns profile selection. Every selected server gets a new mount
 // (and thus a new client, model and route stack), not a mutation of an old app.
-func mountPhoneSession(open func() (local.Profile, error), activity *phoneActivity) {
+func mountPhoneSession(open func() (local.Profile, error), activity *phoneActivity, release phoneDistribution) {
 	if themeErr != nil {
 		errorLine("Couldn't load Tau's appearance.")
 		return
@@ -20,7 +20,19 @@ func mountPhoneSession(open func() (local.Profile, error), activity *phoneActivi
 	s := &phoneSession{activity: activity, post: c.Post, screen: ui.NewSignal[*func()](nil)}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.ctx = ctx
-	ui.OnCleanup(cancel)
+	ui.OnCleanup(func() {
+		cancel()
+		if s.updates != nil {
+			s.updates.checker.Close()
+		}
+	})
+	if release.check != nil {
+		ui.Watch(activity.available.Get, func(on, _ bool) {
+			if s.updates != nil {
+				s.updates.checker.SetActive(on)
+			}
+		})
+	}
 	go func() {
 		profile, err := open()
 		var server local.Server
@@ -35,6 +47,10 @@ func mountPhoneSession(open func() (local.Profile, error), activity *phoneActivi
 				return
 			}
 			s.profile = profile
+			if release.check != nil {
+				s.updates = newPhoneUpdates(c, profile, release)
+				s.updates.checker.SetActive(activity.available.Peek())
+			}
 			if server.URL() == "" {
 				s.pair("")
 			} else {
@@ -57,6 +73,7 @@ type phoneSession struct {
 	activity *phoneActivity
 	profile  local.Profile
 	screen   *ui.Signal[*func()]
+	updates  *phoneUpdates
 }
 
 func (s *phoneSession) deliver(fn func()) {
@@ -76,7 +93,7 @@ func (s *phoneSession) pair(address string) {
 
 func (s *phoneSession) home(server local.Server) {
 	s.show(func() {
-		mountApp(appOptions{Profile: s.profile, Server: server}, s.activity, func() { s.forget(server) })
+		mountApp(appOptions{Profile: s.profile, Server: server}, s.activity, func() { s.forget(server) }, s.updates)
 	})
 }
 

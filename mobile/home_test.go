@@ -59,6 +59,100 @@ func TestPhoneHome(t *testing.T) {
 	}
 }
 
+func TestPhoneHomeReadFailures(t *testing.T) {
+	const (
+		projectsFailed  = "Couldn't load projects."
+		convsFailed     = "Couldn't load conversations. Asking again soon."
+		waitingProjects = "Waiting for projects…"
+		waitingConvs    = "Waiting for conversations…"
+		emptyProjects   = "No projects on this server yet."
+		emptyConvs      = "No conversations in this project yet."
+		refusal         = `{"refused":{"code":"storage_failed","message":"internal server detail"}}`
+		empty           = `{"result":{"items":[]}}`
+	)
+	answer := func(t *testing.T, p *ui.Tester, replies chan string, body string) {
+		t.Helper()
+		awaitPhone(t, p, func() bool {
+			select {
+			case replies <- body:
+				return true
+			default:
+				return false
+			}
+		})
+	}
+	t.Run("projects", func(t *testing.T) {
+		replies := make(chan string)
+		s := servePhoneAnswers(t)
+		s.listReplies.Store(map[string]chan string{"/v1/projects": replies})
+		activity := newPhoneActivity()
+		p := s.mount(t, activity, 320)
+		visible(t, p, waitingProjects, answerTitle)
+		answer(t, p, replies, refusal)
+		awaitPhone(t, p, func() bool { return p.HasExactText(projectsFailed) })
+		phoneHistoryAbsent(t, p, waitingProjects, emptyProjects, "internal server detail", convsFailed)
+
+		// A live inbox update and decision read still work with no projects.
+		s.frames <- answerInboxAbsent
+		awaitPhone(t, p, func() bool { return p.HasExactText("No requests need you right now.") })
+		s.frames <- answerInbox
+		awaitPhone(t, p, func() bool { return p.HasExactText(answerTitle) })
+		answerReader(t, p)
+		p.Key(0, ui.KeyBack)
+		insidePhone(t, target(t, p, "Retry projects"), 320, 640, 24)
+		tap(t, p, "Retry projects")
+		answer(t, p, replies, `{"result":{"items":[{"project":"render-core"},{"project":"notes-cli"}]}}`)
+		awaitPhone(t, p, func() bool { return p.HasExactText("render-core") && !p.HasExactText(projectsFailed) })
+
+		// Reconnect uses the same catalogue read, this time with cached projects.
+		activity.setFocused(false)
+		p.Frame()
+		activity.setFocused(true)
+		answer(t, p, replies, refusal)
+		awaitPhone(t, p, func() bool { return p.HasExactText("Connected") && p.HasExactText(projectsFailed) })
+		tap(t, p, "Switch project")
+		tap(t, p, "notes-cli")
+		visible(t, p, "notes-cli", projectsFailed)
+		phoneHistoryAbsent(t, p, waitingProjects, emptyProjects)
+
+		activity.setFocused(false)
+		p.Frame()
+		visible(t, p, "Paused")
+		phoneHistoryAbsent(t, p, "Retry projects")
+		activity.setFocused(true)
+		awaitPhone(t, p, func() bool { return p.HasExactText("Connected") })
+		s.frames <- `{"end":{"reason":"revoked"}}`
+		awaitPhone(t, p, func() bool { return p.HasExactText("Access revoked") })
+		visible(t, p, "Re-pair ›", "notes-cli")
+		phoneHistoryAbsent(t, p, projectsFailed, waitingProjects, emptyProjects, "Retry projects")
+	})
+	t.Run("conversations", func(t *testing.T) {
+		replies := make(chan string)
+		s := servePhoneAnswers(t)
+		s.listReplies.Store(map[string]chan string{"/v1/conversations": replies})
+		p := s.mount(t, newPhoneActivity(), 320)
+		awaitPhone(t, p, func() bool { return p.HasExactText(waitingConvs) })
+		answer(t, p, replies, refusal)
+		awaitPhone(t, p, func() bool { return p.HasExactText(convsFailed) })
+		phoneHistoryAbsent(t, p, waitingConvs, emptyConvs, projectsFailed, "Retry projects", "internal server detail")
+
+		p.Advance(10 * time.Second) // the existing conversation poll, without a tap
+		answer(t, p, replies, `{"result":{"items":[{"conversation":7,"name":"Cached conversation"}]}}`)
+		awaitPhone(t, p, func() bool { return p.HasExactText("Cached conversation") })
+		phoneHistoryAbsent(t, p, convsFailed, emptyConvs)
+		p.Advance(10 * time.Second)
+		answer(t, p, replies, refusal)
+		awaitPhone(t, p, func() bool { return p.HasExactText(convsFailed) })
+		visible(t, p, "Cached conversation", answerTitle)
+		target(t, p, "Conversation render-core #7")
+		phoneHistoryAbsent(t, p, waitingConvs, emptyConvs)
+		p.Advance(10 * time.Second)
+		answer(t, p, replies, empty)
+		awaitPhone(t, p, func() bool { return p.HasExactText(emptyConvs) })
+		phoneHistoryAbsent(t, p, convsFailed, "Cached conversation")
+	})
+}
+
 func TestPhoneFixedActionWhileScrolling(t *testing.T) {
 	p := mountPhone(t, demoOptions(t), 320, 640)
 	defer p.Close()

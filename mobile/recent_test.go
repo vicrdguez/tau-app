@@ -17,7 +17,7 @@ import (
 // reads kept alive on Home, and cached rows lost on reopen or reconnect.
 func TestPhoneRecentHistory(t *testing.T) {
 	p, peer, activity := mountRecentReader(t)
-	open := peer.enter(t, p)
+	open := peer.enter(t, p, "")
 	open.send <- readerWindow(25, "[]")
 	page := readerCall(t, p, peer.pages)
 	awaitPhone(t, p, func() bool { return p.HasExactText("Loading history…") })
@@ -42,7 +42,7 @@ func TestPhoneRecentHistory(t *testing.T) {
 	awaitPhone(t, p, func() bool { return readerClosed(open) && readerClosed(page) })
 	visible(t, p, "Needs you")
 	phoneHistoryAbsent(t, p, "First history reply", "Loading history…")
-	open = peer.enter(t, p)
+	open = peer.enter(t, p, "31")
 	conversationInReader(t, p, "First history reply", 320, 700) // replacement still held
 	visible(t, p, "Showing last received output.")
 	phoneHistoryAbsent(t, p, "Loading history…")
@@ -59,9 +59,7 @@ func TestPhoneRecentHistory(t *testing.T) {
 	p.Frame()
 	activity.setForeground(true)
 	resumed := readerCall(t, p, peer.opens)
-	if resumed.after != 31 {
-		t.Fatalf("reconnect requested after=%d, want the last held entry (31)", resumed.after)
-	}
+	resumed.wantOpen(t, "31")
 	visible(t, p, "Showing last received output.", "Older messages")
 	conversationInReader(t, p, "First history reply", 320, 700)
 	resumed.send <- readerWindow(31, "["+readerEntry(32, "Reconnected reply")+"]")
@@ -92,7 +90,7 @@ func TestPhoneRecentHistoryFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, peer, _ := mountRecentReader(t)
-			open := peer.enter(t, p)
+			open := peer.enter(t, p, "")
 			open.send <- readerWindow(25, "[]")
 			page := readerCall(t, p, peer.pages)
 			awaitPhone(t, p, func() bool { return p.HasExactText("Loading history…") })
@@ -126,7 +124,7 @@ func TestPhoneRecentHistoryEmpty(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, peer, _ := mountRecentReader(t)
-			open := peer.enter(t, p)
+			open := peer.enter(t, p, "")
 			phoneHistoryAbsent(t, p, "No messages yet.", "Loading history…", "Older messages")
 			open.send <- readerWindow(0, tc.entries)
 			awaitPhone(t, p, func() bool { return p.HasExactText("Running") })
@@ -141,9 +139,22 @@ func TestPhoneRecentHistoryEmpty(t *testing.T) {
 // Send and release replies from the mounted test, not from a sleep in the
 // handler. awaitPhone supplies only a deadlock guard around event delivery.
 type readerExchange struct {
-	after uint64
-	send  chan string
-	done  <-chan struct{}
+	body map[string]json.RawMessage
+	send chan string
+	done <-chan struct{}
+}
+
+func (call readerExchange) wantOpen(t *testing.T, wantAfter string) {
+	t.Helper()
+	wantLimit := ""
+	if wantAfter == "" {
+		wantLimit = "0"
+	}
+	after, limit := string(call.body["after"]), string(call.body["initialEntryLimit"])
+	if after != wantAfter || limit != wantLimit {
+		t.Errorf("reader open: got after=%q initialEntryLimit=%q, want after=%q initialEntryLimit=%q (empty means absent)",
+			after, limit, wantAfter, wantLimit)
+	}
 }
 
 type recentReaderPeer struct {
@@ -179,7 +190,7 @@ func mountRecentReader(t *testing.T) (*ui.Tester, *recentReaderPeer, *phoneActiv
 		case "/v1/open", "/v1/history":
 			stream := r.URL.Path == "/v1/open"
 			calls := peer.pages
-			var body struct{ After uint64 }
+			var body map[string]json.RawMessage
 			raw, err := io.ReadAll(r.Body) // consume the body so the server observes cancellation
 			if err != nil {
 				return
@@ -196,7 +207,7 @@ func mountRecentReader(t *testing.T) (*ui.Tester, *recentReaderPeer, *phoneActiv
 				w.Header().Set("Content-Type", "text/event-stream")
 			}
 			done := r.Context().Done()
-			call := readerExchange{body.After, make(chan string, 1), done}
+			call := readerExchange{body, make(chan string, 1), done}
 			select {
 			case calls <- call:
 			case <-done:
@@ -235,11 +246,13 @@ func mountRecentReader(t *testing.T) (*ui.Tester, *recentReaderPeer, *phoneActiv
 	return p, peer, activity
 }
 
-func (peer *recentReaderPeer) enter(t *testing.T, p *ui.Tester) readerExchange {
+func (peer *recentReaderPeer) enter(t *testing.T, p *ui.Tester, wantAfter string) readerExchange {
 	t.Helper()
 	peer.entered.Store(true)
 	tap(t, p, "Conversation reader #4")
-	return readerCall(t, p, peer.opens)
+	open := readerCall(t, p, peer.opens)
+	open.wantOpen(t, wantAfter)
+	return open
 }
 
 func readerCall(t *testing.T, p *ui.Tester, calls <-chan readerExchange) readerExchange {

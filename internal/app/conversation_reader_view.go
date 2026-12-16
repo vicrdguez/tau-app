@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -167,8 +168,14 @@ func (v readerViewport) Place(w, h float32) {
 }
 
 func (r *ConversationReader) drawRow(row item, _ ui.ListRow) {
-	// Trailing space and the summary are siblings of the cursor band.
+	// Prose gaps, trailing space and the summary are outside the cursor band.
 	ui.Column().Children(func() {
+		if row.MarkdownGap > 0 {
+			gap := ui.Box().Style(style.Height(row.MarkdownGap))
+			if row.InputLane {
+				gap.Style(r.bg("tint.input"))
+			}
+		}
 		switch row.Key.Kind {
 		case ReaderTool, ReaderToolGroup:
 			r.drawTool(row)
@@ -382,7 +389,8 @@ type tailPart struct {
 
 func (r *ConversationReader) drawTail() {
 	r.band(item{}, "", func() { r.drawHead(client.Entry{Kind: client.Agent}) })
-	ui.Column().Style(style.PaddingX(readerLane), style.Gap(8), r.fg("fg.muted")).Children(func() {
+	const tailGap = 8
+	ui.Column().Style(style.PaddingX(readerLane), style.Gap(tailGap), r.fg("fg.muted")).Children(func() {
 		if r.options.StreamMarkdown == nil {
 			r.drawStaticTail()
 			return
@@ -404,6 +412,17 @@ func (r *ConversationReader) drawTail() {
 			}
 			return out
 		}, slices.Equal)
+		previousText := ui.NewMemoFunc(func() map[key]key {
+			parts := keys.Get()
+			out := make(map[key]key)
+			for i := 1; i < len(parts); i++ {
+				if parts[i].kind == client.TextBlock && parts[i-1].kind == client.TextBlock {
+					out[parts[i]] = parts[i-1]
+				}
+			}
+			return out
+		}, maps.Equal)
+		documents := make(map[key]func() preparedTailMarkdown)
 		ui.For(keys.Get, func(k key) key { return k }, func(k key) {
 			text := r.store.Select(func(m *client.Model) string {
 				for _, b := range r.conv(m).Tail {
@@ -422,9 +441,20 @@ func (r *ConversationReader) drawTail() {
 				return text.Get()
 			}
 			if k.kind == client.TextBlock {
+				doc := ui.NewMemo(func() preparedTailMarkdown { return prepareTailMarkdown(source()) })
+				documents[k] = doc.Get
+				ui.OnCleanup(func() { delete(documents, k) })
 				r.options.StreamMarkdown(ReaderMarkdown{
 					Pin:       r.pin(ReaderStop{Kind: readerWriting, Block: k.index}),
 					EntryKind: client.Agent, Streaming: true, Muted: true, Read: source, Done: done.Get,
+					display: func() string { return doc.Get().display },
+					extraGap: func() float32 {
+						if prev, ok := previousText.Get()[k]; ok && documents[prev] != nil {
+							// The stack already supplies tailGap, including around thinking chrome.
+							return max(0, markdownGap(documents[prev]().last, doc.Get().first, false)-tailGap)
+						}
+						return 0
+					},
 				})
 			} else {
 				ui.Dynamic(func() {
