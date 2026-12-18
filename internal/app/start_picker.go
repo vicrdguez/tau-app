@@ -37,7 +37,7 @@ func (s *startPage) projectPicker(a *App) {
 		}
 		return rows
 	}, slices.Equal)
-	s.pick(a, PickerOptions{Title: "Choose a project", Subtitle: "for the new conversation", Noun: "project", Initial: string(s.shown().Project)}, rows.Get, s.choose)
+	s.pick(a, PickerOptions{Title: "Choose a project", Subtitle: "for the new conversation", Noun: "project", Initial: string(s.shown().Project), resultStatus: directoryPickerStatus(s.Model)}, rows.Get, s.choose)
 }
 
 func (s *startPage) workflowPicker(a *App) {
@@ -52,7 +52,7 @@ func (s *startPage) workflowPicker(a *App) {
 			if p.ID != project {
 				continue
 			}
-			for _, id := range eligibleWorkflows(p, m.Extensions) {
+			for _, id := range m.EligibleWorkflows(p) {
 				detail, _ := startOptionErrors(p, id)
 				if detail != "" {
 					detail = " · " + detail
@@ -72,7 +72,7 @@ func (s *startPage) workflowPicker(a *App) {
 	if current.Model != "" {
 		initial = string(current.Model)
 	}
-	s.pick(a, PickerOptions{Title: "Workflow or model", Noun: "choice", Initial: initial, Refresh: s.Client.RefreshCatalogue}, rows.Get,
+	s.pick(a, PickerOptions{Title: "Workflow or model", Noun: "choice", Initial: initial, Refresh: s.Client.RefreshCatalogue, resultStatus: directoryPickerStatus(s.Model)}, rows.Get,
 		func(p startSelection) {
 			if p.Model != "" {
 				p.Thinking = current.Thinking

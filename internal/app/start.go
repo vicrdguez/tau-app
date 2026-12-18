@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -71,7 +70,9 @@ type startAttempt struct {
 }
 
 type startPage struct {
-	PairedSession
+	Client       *client.Client
+	Model        *ui.Store[client.Model]
+	file         local.StartFile
 	doc          startDocument
 	intent       *ui.Signal[startSelection]
 	line         *ui.Memo[startLine]
@@ -94,9 +95,9 @@ type startPage struct {
 	opened     func(client.ConvRef)
 }
 
-func newStartPage(s PairedSession) *startPage {
-	p := &startPage{PairedSession: s}
-	data, err := s.Server.Read(local.Start)
+func newStartPage(c *client.Client, model *ui.Store[client.Model], file local.StartFile) *startPage {
+	p := &startPage{Client: c, Model: model, file: file}
+	data, err := file.Read()
 	if err == nil && data != nil {
 		err = json.Unmarshal(data, &p.doc)
 	}
@@ -119,8 +120,8 @@ func newStartPage(s PairedSession) *startPage {
 		attachments = draft.Attachments
 	}
 	p.attachments = ui.NewSignalFunc(attachments, slices.Equal)
-	p.line = s.Model.Select(func(m *client.Model) startLine { return p.selection(m, p.intent.Get()) })
-	p.writeReady = s.Model.Select((*client.Model).WriteReady)
+	p.line = model.Select(func(m *client.Model) startLine { return p.selection(m, p.intent.Get()) })
+	p.writeReady = model.Select((*client.Model).WriteReady)
 	return p
 }
 
@@ -131,7 +132,10 @@ func (s *startPage) selection(m *client.Model, picked startSelection) startLine 
 		return v
 	}
 	if len(m.Projects) == 0 {
-		v.block = startNoProjects
+		v.block = startLoading
+		if m.ProjectsCurrent() {
+			v.block = startNoProjects
+		}
 		return v
 	}
 	project := picked.Project
@@ -149,7 +153,7 @@ func (s *startPage) selection(m *client.Model, picked startSelection) startLine 
 	}
 	p := m.Projects[i]
 	v.Project = p.ID
-	workflows := eligibleWorkflows(p, m.Extensions)
+	workflows := m.EligibleWorkflows(p)
 	if picked.Project != p.ID || picked.startWith == (startWith{}) {
 		v.startWith = s.doc.LastWorkflow[p.ID]
 		if v.startWith.Workflow == "" && v.startWith.Model == "" && len(workflows) == 1 {
@@ -190,16 +194,6 @@ func (s *startPage) selection(m *client.Model, picked startSelection) startLine 
 		v.Thinking = "off"
 	}
 	return v
-}
-
-func eligibleWorkflows(p client.Project, extensions []client.Extension) []client.ExtensionID {
-	var rows []client.ExtensionID
-	for _, e := range p.Extensions {
-		if !e.Missing && slices.Contains(extensions, client.Extension{ID: e.ID, Workflow: true}) {
-			rows = append(rows, e.ID)
-		}
-	}
-	return rows
 }
 
 func startOptionErrors(p client.Project, workflow client.ExtensionID) (string, client.OptionKey) {
@@ -254,7 +248,7 @@ func (s *startPage) save() bool {
 	}
 	b, err := json.Marshal(s.doc)
 	if err == nil {
-		err = s.Server.Write(local.Start, b)
+		err = s.file.Write(b)
 	}
 	if err != nil {
 		s.saveError.Set("Cannot save the Start draft on this device.")
@@ -428,102 +422,10 @@ func (s *startPage) send(a *App, r Run) {
 	a.SetScope(StageRegion, keys.Start, keys.Normal)
 }
 
-func startNoReply(project client.ProjectID) string {
-	return "? No reply · a conversation may have been created; it would show as empty conversation in " + string(project)
-}
-
 func (s *startPage) goToOption(a *App, line startLine) {
 	if s.openOption != nil {
 		s.openOption(a, line.Project, line.option)
 	} else {
 		a.Say(line.diagnostic)
 	}
-}
-
-func (s *startPage) observe(app *App) {
-	s.observeAttachmentStart()
-	var restored client.WriteID
-	if draft := s.doc.StartDraft; draft != nil {
-		restored = draft.Create
-	}
-	outcome := s.Model.Select(func(m *client.Model) client.Pending {
-		id := s.attempt.Get().id
-		if id == "" {
-			id = restored
-		}
-		for _, row := range m.Outbox {
-			if row.ID == id {
-				return row
-			}
-		}
-		return client.Pending{}
-	})
-	ui.Watch(outcome.Get, func(p, _ client.Pending) {
-		if p.ID == "" || p.State == client.WriteSending {
-			return
-		}
-		attempt := s.attempt.Peek()
-		if p.ID == restored {
-			restored = ""
-			if attempt.id == "" && p.State == client.WriteUnknown {
-				s.failure.Set(startNoReply(p.Conv.Project))
-			}
-			return
-		}
-		if attempt.id != p.ID {
-			return
-		}
-		current := app.page.Peek() == attempt.owner && app.Focus() == StageRegion
-		if len(s.attachments.Peek()) != 0 {
-			switch p.State {
-			case client.WriteUnknown:
-				s.attempt.Set(startAttempt{})
-				s.failure.Set(startNoReply(p.Conv.Project))
-			case client.WriteRefused:
-				s.attempt.Set(startAttempt{})
-				s.failure.Set("Start refused · " + p.Refusal.Message)
-			}
-			return
-		}
-		s.attempt.Set(startAttempt{})
-		switch p.State {
-		case client.WriteDone:
-			if p.Started.ID == 0 {
-				return
-			}
-			if s.opened != nil {
-				s.opened(p.Started)
-			}
-			s.doc.LastProject = attempt.selection.Project
-			if s.doc.LastWorkflow == nil {
-				s.doc.LastWorkflow = make(map[client.ProjectID]startWith)
-			}
-			s.doc.LastWorkflow[s.doc.LastProject] = attempt.selection.startWith
-			s.doc.StartDraft = nil
-			s.attachments.Set(nil)
-			s.save()
-			s.reset.Set(s.reset.Peek() + 1)
-			if current {
-				app.Show(Route{Kind: RouteConversation, Conversation: p.Started})
-			}
-		case client.WriteUnknown:
-			s.failure.Set(startNoReply(attempt.selection.Project))
-		case client.WriteRefused:
-			if p.Refusal.Code == "options_invalid" {
-				s.failure.Set(fmt.Sprintf("%s can't start: its options are not all set or don't fit", attempt.selection.Workflow))
-				if current {
-					line := s.line.Peek()
-					if p.OptionProblem.Extension != "" {
-						line.option = startOptionKey(p.OptionProblem)
-					}
-					s.goToOption(app, line)
-				}
-			} else {
-				s.failure.Set("Start refused · " + p.Refusal.Message)
-			}
-		}
-		if current && p.State != client.WriteDone {
-			s.resumeField(app, attempt.field)
-		}
-	})
 }

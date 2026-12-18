@@ -21,6 +21,8 @@ const (
 	wireEndFailed   = "failed"
 )
 
+var errSnapshotComplete = errors.New("received the first stream frame")
+
 type wireStreamEnd struct {
 	kind   wireStreamEndKind
 	reason string    // ended, including unrecognized reasons from newer servers
@@ -47,11 +49,11 @@ func (w *wireTransport) stream(ctx context.Context, name string, body []byte, on
 		if reply.kind == wireDone {
 			reply = wireReply{err: errors.New("Tau returned a result instead of a stream")}
 		}
+		reply.status = resp.StatusCode
 		return wireStreamEnd{kind: wireStreamRejected, reply: reply}
 	}
 
 	var doc wireDocument
-	first := true
 	reader := newSSEReader(resp.Body)
 	for {
 		event, err := reader.next()
@@ -67,36 +69,15 @@ func (w *wireTransport) stream(ctx context.Context, name string, body []byte, on
 			}
 			continue
 		}
-		frame, err := parseWireFrame(event.data)
+		update, end, err := doc.applyFrame(event.data)
 		if err != nil {
 			return wireStreamEnd{kind: wireStreamBadFrame, err: err}
 		}
-		if frame.end != "" {
-			return wireStreamEnd{kind: wireStreamEnded, reason: frame.end}
+		if end != "" {
+			return wireStreamEnd{kind: wireStreamEnded, reason: end}
 		}
-		if first && !isWireSnapshot(frame.ops) {
-			return wireStreamEnd{kind: wireStreamBadFrame, err: errors.New("Tau stream did not begin with a replacement")}
-		}
-		update, err := doc.apply(frame.ops)
-		if err != nil {
-			return wireStreamEnd{kind: wireStreamBadFrame, err: err}
-		}
-		update.first = first
-		first = false
 		if err := onUpdate(update); err != nil {
 			return wireStreamEnd{kind: wireStreamBadFrame, err: err}
 		}
 	}
-}
-
-func isWireSnapshot(ops []any) bool {
-	if len(ops) != 1 {
-		return false
-	}
-	op, ok := ops[0].([]any)
-	if !ok || len(op) != 2 {
-		return false
-	}
-	verb, ok := op[0].(string)
-	return ok && verb == "r"
 }

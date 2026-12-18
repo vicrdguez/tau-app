@@ -1,91 +1,48 @@
 package app
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
 	"tau/internal/client"
+	"tau/internal/conversations"
 )
 
-func placeLabelFacts(m *client.Model, opts PlaceOptions, ref client.ConvRef) labelFacts {
-	text, known := m.FirstInput(ref)
-	live := slices.ContainsFunc(m.Open, func(c client.Conv) bool { return c.Ref == ref && c.StreamLive })
-	var start string
-	if !known && opts.StartLabel != nil {
-		start = opts.StartLabel(ref)
+func hiddenRuns(h homeLocal) map[client.ConvRef]bool {
+	hidden := make(map[client.ConvRef]bool, len(h.Runs))
+	for _, ref := range h.Runs {
+		hidden[ref] = true
 	}
-	return labelFacts{StreamLive: live, FirstInput: text, FirstInputKnown: known, StartText: start}
+	return hidden
 }
 
-func orderedConversations(m *client.Model) []client.ConvRow {
-	list := slices.Clone(m.Conversations)
-	slices.SortStableFunc(list, func(a, b client.ConvRow) int {
-		ai := slices.IndexFunc(m.Projects, func(p client.Project) bool { return p.ID == a.Ref.Project })
-		bi := slices.IndexFunc(m.Projects, func(p client.Project) bool { return p.ID == b.Ref.Project })
-		if n := cmp.Compare(ai, bi); n != 0 {
-			return n
-		}
-		return cmp.Compare(b.Ref.ID, a.Ref.ID)
-	})
-	return list
-}
-
-func groupedConversations(m *client.Model, opts PlaceOptions, pref placePreference, h homeLocal, mode convListMode) convListing {
-	hidden := make(map[client.ConvRef]bool)
-	if !pref.Hidden {
-		for _, ref := range h.Runs {
-			hidden[ref] = true
-		}
-	}
-	return convItems(m, convListOptions{
-		Mode: mode, Project: pref.Filter.Project, State: pref.Filter.State, Hidden: hidden,
-		Ready: convReadiness{Conversations: placeReceived(m, RouteConversations, pref.Filter.Project), Inbox: m.InboxAt.Present},
-		Facts: func(ref client.ConvRef) labelFacts { return placeLabelFacts(m, opts, ref) },
-	})
-}
-
-func changeRows(m *client.Model, list convListing, pref placePreference, h homeLocal, group placeSection) []placeRow {
+func changeRows(m *client.Model, list conversations.Listing, state client.RunState, group placeSection) []placeRow {
 	var rows []placeRow
 	for _, item := range list.Items {
-		if item.Kind == projectHead {
-			var total, running, failed, shown int
-			for _, c := range m.Conversations {
-				if c.Ref.Project == item.Ref.Project {
-					total++
-					if c.State == client.Running {
-						running++
-					}
-					if c.State == client.Failed {
-						failed++
-					}
-					if stateMatches(c.State, pref.Filter.State) && (pref.Hidden || !slices.Contains(h.Runs, c.Ref)) {
-						shown++
-					}
-				}
-			}
+		if item.Kind == conversations.ProjectHead {
+			c := item.ProjectCounts
 			var counts []string
-			if pref.Filter.State != "" {
-				counts = append(counts, fmt.Sprintf("%d %s shown", shown, pref.Filter.State))
+			if state != "" {
+				counts = append(counts, fmt.Sprintf("%d %s shown", c.Shown, state))
 			} else {
-				if running > 0 {
-					counts = append(counts, fmt.Sprintf("%d running", running))
+				if c.Running > 0 {
+					counts = append(counts, fmt.Sprintf("%d running", c.Running))
 				}
-				if failed > 0 {
-					counts = append(counts, fmt.Sprintf("%d failed", failed))
+				if c.Failed > 0 {
+					counts = append(counts, fmt.Sprintf("%d failed", c.Failed))
 				}
 			}
-			counts = append(counts, fmt.Sprintf("%d in all", total))
-			rows = append(rows, placeRow{key: rowKey{group: group, target: Target{Project: item.Ref.Project}, chrome: "project"}, kind: placeProjectHead, project: item.Ref.Project, detail: strings.Join(counts, " · "), change: item})
+			counts = append(counts, fmt.Sprintf("%d in all", c.Total))
+			// Keep only the ordering identity; equality should use the drawn
+			// detail, not project counts this filter doesn't display.
+			change := conversations.Item{Ref: item.Ref, Kind: item.Kind}
+			rows = append(rows, placeRow{key: rowKey{group: group, target: Target{Project: item.Ref.Project}, chrome: "project"}, kind: placeProjectHead, project: item.Ref.Project, detail: strings.Join(counts, " · "), change: change})
 			continue
 		}
 		r := placeRow{key: rowKey{group: group, target: Target{Conv: item.Ref}}, kind: placeConversation, title: item.Label.Text, project: item.Ref.Project,
 			conv: item.Ref, state: item.State, change: item, muted: item.Label.Muted, needsLabel: item.Label.NeedsFirstInput,
-			hidden: item.State == client.Failed && slices.Contains(h.Runs, item.Ref)}
-		if i := slices.IndexFunc(m.Conversations, func(c client.ConvRow) bool { return c.Ref == item.Ref }); i >= 0 {
-			r.extension = convExtension(m, m.Conversations[i])
-		}
+			hidden: item.Hidden, extension: convExtension(m, item.Ref)}
 		var model client.ModelID
 		if r.homeModelSlot() {
 			model = m.HomeModel(r.conv)
@@ -99,9 +56,9 @@ func changeRows(m *client.Model, list convListing, pref placePreference, h homeL
 	return rows
 }
 
-func convExtension(m *client.Model, row client.ConvRow) string {
+func convExtension(m *client.Model, ref client.ConvRef) string {
 	for _, c := range m.Open {
-		if c.Ref != row.Ref {
+		if c.Ref != ref {
 			continue
 		}
 		for _, s := range c.Settings {
@@ -114,11 +71,11 @@ func convExtension(m *client.Model, row client.ConvRow) string {
 		}
 	}
 	for _, p := range m.Projects {
-		if p.ID != row.Ref.Project {
+		if p.ID != ref.Project {
 			continue
 		}
 		for i := len(p.Timeline.Entries) - 1; i >= 0; i-- {
-			if e := p.Timeline.Entries[i]; e.Related == row.Ref {
+			if e := p.Timeline.Entries[i]; e.Related == ref {
 				if ext := extensionOfKind(e.RecordKind, "."); ext != "" {
 					return placePlain(ext)
 				}
@@ -132,7 +89,7 @@ func convExtension(m *client.Model, row client.ConvRow) string {
 // late ownership combines previously separate heads. Never flatten a group
 // or append a member before the head just to keep an old index stable.
 func freezeChangeRows(old, fresh []placeRow) []placeRow {
-	var a, b []convItem
+	var a, b []conversations.Item
 	byRef := make(map[client.ConvRef]placeRow, len(fresh))
 	for _, r := range old {
 		a = append(a, r.change)
@@ -152,7 +109,9 @@ func freezeChangeRows(old, fresh []placeRow) []placeRow {
 func (v *placeView) groupMotion(a *App, r Run) {
 	n := signedPlaceCount(r)
 	if v.kind == RouteConversations {
-		v.move(a, r, func(row placeRow) bool { return row.kind == placeConversation && row.change.Kind != member }, n)
+		v.move(a, r, func(row placeRow) bool {
+			return row.kind == placeConversation && row.change.Kind != conversations.Member
+		}, n)
 		return
 	}
 	rows := v.items.Peek()
@@ -162,7 +121,7 @@ func (v *placeView) groupMotion(a *App, r Run) {
 		if !row.stop() {
 			continue
 		}
-		if row.key.group != previous || row.key.group == runningSection && row.kind == placeConversation && row.change.Kind != member {
+		if row.key.group != previous || row.key.group == runningSection && row.kind == placeConversation && row.change.Kind != conversations.Member {
 			heads[row.key] = true
 		}
 		previous = row.key.group

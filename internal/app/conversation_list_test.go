@@ -19,7 +19,7 @@ func receivedChanges() client.Model {
 
 func TestChanges09NativeClickFrozenPollAndEnter(t *testing.T) {
 	store := ui.NewStore(receivedChanges())
-	p := NewListPlaces(PlaceOptions{Server: placeServer(t)})
+	p := newTestListPlaces(placeServer(t), PlaceOptions{})
 	tt, a := mountPlaces(t, store, p, RouteConversations, 880, true)
 	p.SetPlaceFilter(a, RouteConversations, PlaceFilter{State: client.Failed})
 	tt.Frame()
@@ -63,7 +63,7 @@ func TestChanges10MountIgnoresStreamingAndEqualPoll(t *testing.T) {
 	m := receivedChanges()
 	m.Open = []client.Conv{{Ref: convRef("p", 3), Name: "Live", StreamLive: true, Tail: []client.Block{{Kind: client.TextBlock, Text: "a"}}}}
 	store := ui.NewStore(m)
-	tt, _ := mountPlaces(t, store, NewListPlaces(PlaceOptions{Server: placeServer(t)}), RouteConversations, 720, false)
+	tt, _ := mountPlaces(t, store, newTestListPlaces(placeServer(t), PlaceOptions{}), RouteConversations, 720, false)
 	for _, tc := range []struct {
 		name   string
 		update func(*client.Model)
@@ -102,11 +102,11 @@ func TestChanges12LiveRenameUpdatesListAndSharedPeekLabel(t *testing.T) {
 	store := ui.NewStore(m)
 	peek := func(a *App, get func() PlacePeek) {
 		name := a.Model.Select(func(m *client.Model) string {
-			return labelOf(m, get().Conversation, placeLabelFacts(m, PlaceOptions{}, get().Conversation)).Text
+			return workspaceConvFace(m, get().Conversation).text
 		})
 		ui.Text(name)
 	}
-	tt, _ := mountPlaces(t, store, NewListPlaces(PlaceOptions{Server: placeServer(t), Peek: peek}), RouteConversations, 1190, false)
+	tt, _ := mountPlaces(t, store, newTestListPlaces(placeServer(t), PlaceOptions{Peek: peek}), RouteConversations, 1190, false)
 	tt.Key(0, ui.KeyBracketRight)
 	tt.Key(0, ui.KeyG)
 	tt.Advance(310 * time.Millisecond)
@@ -128,7 +128,7 @@ func TestConversationListCountsAndGroupJumps(t *testing.T) {
 	m := receivedChanges()
 	m.InboxAt = client.Stamp{}
 	store := ui.NewStore(m)
-	tt, a := mountPlaces(t, store, NewListPlaces(PlaceOptions{Server: placeServer(t)}), RouteConversations, 710, false)
+	tt, a := mountPlaces(t, store, newTestListPlaces(placeServer(t), PlaceOptions{}), RouteConversations, 710, false)
 	placeText(t, tt, "counting…")
 	store.Update(func(m *client.Model) { m.InboxAt = placeStamp })
 	tt.Frame()
@@ -163,7 +163,7 @@ func TestConversationListNativeLayoutAndHomeRunningPeek(t *testing.T) {
 	m.Conversations = append(m.Conversations, polled("p", 8, 3, "Second worker", client.Running))
 	for _, kind := range []RouteKind{RouteConversations, RouteHome} {
 		store := ui.NewStore(m)
-		p := NewListPlaces(PlaceOptions{Server: placeServer(t), Peek: func(_ *App, _ func() PlacePeek) {}})
+		p := newTestListPlaces(placeServer(t), PlaceOptions{Peek: func(_ *App, _ func() PlacePeek) {}})
 		tt, a := mountPlaces(t, store, p, kind, 380, false)
 		root := convBounds(t, tt, "#3")
 		member := convBounds(t, tt, "Running child")

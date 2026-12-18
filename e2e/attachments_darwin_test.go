@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -263,6 +264,8 @@ func TestNativeAttachmentJourney(t *testing.T) {
 	right.Wait("96 × 48 pixels")
 	attachmentPixels(right, "reader-historical-note-snapshot", "#00ffff", "#ff0000")
 	right.Key("Escape")
+	// Focusing scrolls the figure past the full-width note into view for the click.
+	right.Run("focus", right.Element(`[button] "Inspect Toolbar mockup"`), "--settle")
 	attachmentClick(right, "Inspect Toolbar mockup")
 	right.Wait("96 × 48 pixels")
 	attachmentPixels(right, "reader-historical-figure", "#ff00ff", "#00ff00")
@@ -442,9 +445,19 @@ func attachmentCalls(o *observer, name string) int {
 
 func attachmentFocus(w *window, label string) string {
 	w.t.Helper()
+	button := fmt.Sprintf("[button] %q ", label)
 	for _, line := range strings.Split(w.Run("snapshot", "--full"), "\n") {
-		if strings.Contains(line, `[button] "`+label+`" focused`) {
-			if _, id, ok := strings.Cut(line, " id="); ok {
+		_, node, _ := strings.Cut(strings.TrimSpace(line), " ")
+		attrs, ok := strings.CutPrefix(node, button)
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(attrs)
+		if !slices.Contains(fields, "focused") {
+			continue
+		}
+		for _, field := range fields {
+			if id, ok := strings.CutPrefix(field, "id="); ok && id != "" {
 				return id
 			}
 		}

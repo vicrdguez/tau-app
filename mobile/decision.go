@@ -26,6 +26,7 @@ type decisionReader struct {
 	late          *ui.Signal[bool]
 	editing       *ui.Signal[*noteEdit]
 	figure        *ui.Signal[decisionFigure]
+	figureReads   map[client.SnapshotID]*figureRead
 	page          *page
 	review        *ui.Signal[*phoneAnswerReview]
 	answerProblem *ui.Signal[string]
@@ -66,6 +67,7 @@ func (r decisionRoute) view(a *app) {
 	})
 	ui.Shortcut(0, ui.KeyBack, p.back)
 	ui.Shortcut(0, ui.KeyEscape, p.back)
+	p.mountFigureReads()
 	phoneScreen(p.bar, p.body, nil)
 	ui.DialogFor(p.editing, p.noteEditor)
 	ui.DialogFor(p.figure, p.figureView)

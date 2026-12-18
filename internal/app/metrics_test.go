@@ -15,6 +15,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/local"
+	"tau/internal/metrics"
 )
 
 func metricStamp(ms int64) client.Stamp { return client.Stamp{Millis: ms, Present: true} }
@@ -24,69 +25,19 @@ func metricSample(ms int64, n uint64, sum, lo, hi string) client.Sample {
 	return client.Sample{At: metricStamp(ms), Count: n, Sum: v(sum), Min: v(lo), Max: v(hi)}
 }
 
-func TestFT1FT4FT5MetricsBucketFacts(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		rows       []client.Sample
-		want, note string
-	}{
-		{"weighted mean and extrema", []client.Sample{metricSample(0, 3, "60", "10", "30"), metricSample(10000, 1, "100", "100", "100")}, "4 measurements · mean 40 · max 100", ""},
-		{"null sum keeps the count", []client.Sample{metricSample(0, 3, "60", "10", "30"), metricSample(10000, 1, "", "100", "100")}, "4 measurements · mean unknown · max 100", "a measurement was not a finite number"},
-		{"null min does not poison mean", []client.Sample{metricSample(0, 1, "25", "", "25")}, "1 measurement · mean 25 · max 25", "a measurement was not a finite number"},
-		{"measured zero", []client.Sample{metricSample(0, 1, "0", "0", "0")}, "1 measurement · mean 0 · max 0", ""},
-		{"no measurements", nil, "no measurements", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			q := client.Query{Project: "proj", Metric: "work.wait", Range: client.Hour1, OffsetMinutes: 330}
-			c := metricChart{Project: q.Project, Metric: q.Metric, Range: q.Range}
-			s := client.Series{Query: q, Kind: "histogram", Samples: tc.rows, ReceivedAt: metricStamp(63000)}
-			cut := rollupMetrics(s).cut(c, s.Kind, s.Unit)
-			if got := cut.readout(58, client.Scalar{}); !strings.Contains(got, tc.want) || strings.Contains(got, "so far") {
-				t.Errorf("previous bucket: %q, want %q", got, tc.want)
-			}
-			if got := cut.readout(59, client.Scalar{}); !strings.Contains(got, "05:31 to now · so far no measurements") {
-				t.Errorf("newest bucket at offset +05:30: %q", got)
-			}
-			if got := strings.Join(cut.unknownNotes(), " "); strings.Contains(got, "unknown:") != (tc.note != "") || !strings.Contains(got, tc.note) {
-				t.Errorf("unknown note = %q, want %q", got, tc.note)
-			}
-		})
-	}
-}
-
-func TestMetricsKnownBucketsUseTheirOwnWeightsAndExactTotals(t *testing.T) {
-	q := client.Query{Project: "proj", Metric: "t", Range: client.Hour1}
-	c := metricChart{Project: q.Project, Metric: q.Metric, Range: q.Range}
-	histogram := client.Series{Query: q, ReceivedAt: metricStamp(123000), Kind: "histogram", Samples: []client.Sample{
-		metricSample(0, 3, "60", "10", "30"), metricSample(10000, 1, "100", "100", "100"),
-		metricSample(60000, 20, "", "1", "400"), metricSample(120000, 1, "20", "20", "20"),
-	}}
-	cut := rollupMetrics(histogram).cut(c, histogram.Kind, histogram.Unit)
-	if got := cut.summary([]string{"outcome", "task"}); got != "25 measurements in the last hour, merged over every outcome and task · mean 36 · max 400 · min 1" {
-		t.Fatalf("summary = %q", got)
-	}
-	counter := client.Series{Query: q, ReceivedAt: metricStamp(3000), Kind: "upDownCounter", Samples: []client.Sample{
-		metricSample(0, 1, "9007199254740993.01", "1", "1"), metricSample(0, 1, "-9007199254740993", "-1", "-1"),
-	}}
-	signed := rollupMetrics(counter).cut(c, counter.Kind, counter.Unit)
-	if got := signed.summary(nil); got != "net change +0.01 in the last hour" {
-		t.Fatal(got)
-	}
-}
-
 func TestFT6FT7FT8FT9MetricsPlotsAndCopy(t *testing.T) {
 	for _, tc := range []struct {
 		kind    string
-		def     metricPlot
+		def     metrics.Plot
 		options int
 		limits  string
 	}{
-		{"counter", metricPlot{"total", "bars"}, 3, "one measurement"},
-		{"histogram", metricPlot{"mean", "band"}, 6, "percentiles"},
-		{"upDownCounter", metricPlot{"total", "bars"}, 2, "level"},
+		{"counter", metrics.Plot{Stat: "total", Mark: "bars"}, 3, "one measurement"},
+		{"histogram", metrics.Plot{Stat: "mean", Mark: "band"}, 6, "percentiles"},
+		{"upDownCounter", metrics.Plot{Stat: "total", Mark: "bars"}, 2, "level"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			p := metricPlots(tc.kind)
+			p := metrics.Plots(tc.kind)
 			if len(p) != tc.options || p[0] != tc.def {
 				t.Fatalf("plots: %v", p)
 			}
@@ -95,30 +46,32 @@ func TestFT6FT7FT8FT9MetricsPlotsAndCopy(t *testing.T) {
 					t.Errorf("non-additive bar: %v", v)
 				}
 			}
-			if got := metricLimits(tc.kind); !strings.Contains(got, tc.limits) {
+			c := metrics.Chart{Project: "proj", Metric: "m", Range: client.Hour1}
+			model := client.Model{MetricDefs: []client.MetricDef{{Source: "tau", Name: c.Metric, Kind: tc.kind}}}
+			if got := (&metricsPage{}).drawn(model, c, 0).Limits(); !strings.Contains(got, tc.limits) {
 				t.Fatal(got)
 			}
 		})
 	}
 	model := metricsFixtureModel()
-	c := metricChart{Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1,
-		Filters: map[string]client.Scalar{"phase": {Kind: client.StringScalar, Text: "implement"}}, By: "task"}
+	c := metrics.Chart{Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1, By: "task"}
+	c = c.WithFilter("phase", client.Scalar{Kind: client.StringScalar, Text: "implement"})
 	d := (&metricsPage{}).drawn(model, c, 0)
 	for _, want := range []string{"last hour", "where phase is implement", "merged over every outcome", "measurements", "mean", "max", "min"} {
-		if !strings.Contains(d.summary, want) {
-			t.Errorf("missing %q in %q", want, d.summary)
+		if !strings.Contains(d.Summary(), want) {
+			t.Errorf("missing %q in %q", want, d.Summary())
 		}
 	}
-	if !strings.Contains(d.figure, " · max ") {
-		t.Errorf("pin figure: %q", d.figure)
+	if !strings.Contains(d.Figure(), " · max ") {
+		t.Errorf("pin figure: %q", d.Figure())
 	}
-	if got := metricPlotWords(metricPlot{"total", "bars"}, "upDownCounter", client.Hour1); !strings.Contains(got, "net change") || strings.Contains(got, "level") {
+	if got := (metrics.Plot{Stat: "total", Mark: "bars"}).Words("upDownCounter", client.Hour1); !strings.Contains(got, "net change") || strings.Contains(got, "level") {
 		t.Fatal(got)
 	}
 }
 
 func TestFT2FT3FT12MetricsDisplayUsesExactSlotAndHonestReadStates(t *testing.T) {
-	c := metricChart{Project: "scratch", Metric: "a.metric", Range: client.Hour1}
+	c := metrics.Chart{Project: "scratch", Metric: "a.metric", Range: client.Hour1}
 	q := client.Query{Project: c.Project, Metric: c.Metric, Range: c.Range}
 	for _, tc := range []struct {
 		name string
@@ -136,24 +89,13 @@ func TestFT2FT3FT12MetricsDisplayUsesExactSlotAndHonestReadStates(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := (&metricsPage{}).drawn(client.Model{Metrics: []client.Series{tc.row}}, c, 0)
-			if !strings.Contains(d.summary, tc.want) {
-				t.Fatalf("got %q, want %q", d.summary, tc.want)
+			if !strings.Contains(d.Summary(), tc.want) {
+				t.Fatalf("got %q, want %q", d.Summary(), tc.want)
 			}
-			if tc.name == "failed refresh" && !strings.Contains(d.figure, "as of 16:40") {
-				t.Fatal(d.figure)
+			if tc.name == "failed refresh" && !strings.Contains(d.Figure(), "as of 16:40") {
+				t.Fatal(d.Figure())
 			}
 		})
-	}
-}
-
-func TestFT16MetricsStripOrderFrozenAcrossRefresh(t *testing.T) {
-	a, b, c := client.Scalar{Kind: client.StringScalar, Text: "a"}, client.Scalar{Kind: client.StringScalar, Text: "b"}, client.Scalar{Kind: client.StringScalar, Text: "c"}
-	before := metricStripOrder(nil, []client.Scalar{a, b})
-	if got := metricStripOrder(before, []client.Scalar{b, c, a}); !slices.Equal(got, []client.Scalar{a, b, c}) {
-		t.Fatal(got)
-	}
-	if got := metricStripOrder(nil, []client.Scalar{b, c, a}); !slices.Equal(got, []client.Scalar{b, c, a}) {
-		t.Fatal(got)
 	}
 }
 
@@ -193,13 +135,13 @@ func TestFT13FT18FT19MetricsPinsPersistenceAndOneUndo(t *testing.T) {
 	other := metricsServer(t, p, "https://b.example")
 	model := ui.NewStore(metricsFixtureModel())
 	opts := metricsOptions{Model: model}
-	m := newMetricsPage(s, opts)
-	a := metricChart{Project: "render-core", Metric: "pi.ai.tokens", Range: client.Days7}
-	b := metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}
+	m := newMetricsPage(s.MetricsFile(), opts)
+	a := metrics.Chart{Project: "render-core", Metric: "pi.ai.tokens", Range: client.Days7}
+	b := metrics.Chart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}
 	m.open(a, "")
 	m.Run("chart.pin", 0, 1, "")
 	m.remember(b)
-	m = newMetricsPage(s, opts)
+	m = newMetricsPage(s.MetricsFile(), opts)
 	picker := m.metricPicker(b.Project, false)
 	if len(picker.Rows) == 0 || picker.Rows[0].Group != "Not pinned" || !strings.Contains(picker.Rows[0].Title, string(b.Metric)) {
 		t.Fatalf("last unpinned did not lead: %+v", picker.Rows)
@@ -207,17 +149,17 @@ func TestFT13FT18FT19MetricsPinsPersistenceAndOneUndo(t *testing.T) {
 	picker.Rows[0].Choose()
 	m.Run("chart.pin", 0, 1, "")
 	m.current.Set(nil)
-	if newMetricsPage(s, opts).saved.Peek().Unpinned != nil {
+	if _, ok := newMetricsPage(s.MetricsFile(), opts).saved.Peek().Unpinned(); ok {
 		t.Fatal("pin left a Not pinned entry")
 	}
-	if got := newMetricsPage(other, opts).saved.Peek().Pins; len(got) != 0 {
+	if got := newMetricsPage(other.MetricsFile(), opts).visiblePins(); len(got) != 0 {
 		t.Fatal(got)
 	}
-	m.Run("metrics.unpin", 0, 1, a.key())
+	m.Run("metrics.unpin", 0, 1, a.Key())
 	m.Run("metrics.restore", 0, 1, "")
 	m.Run("metrics.restore", 0, 1, "")
-	pins := newMetricsPage(s, opts).saved.Peek().Pins
-	if len(pins) != 2 || pins[0].key() != a.key() || pins[1].key() != b.key() {
+	pins := newMetricsPage(s.MetricsFile(), opts).visiblePins()
+	if len(pins) != 2 || pins[0].Key() != a.Key() || pins[1].Key() != b.Key() {
 		t.Fatalf("restore did not return to original position once: %+v", pins)
 	}
 	if err := s.Forget(); err != nil {
@@ -247,13 +189,13 @@ func TestFT13MetricsDoesNotOverwriteUnreadablePins(t *testing.T) {
 	if err := os.WriteFile(paths[0], []byte(damaged), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := newMetricsPage(s, metricsOptions{Model: ui.NewStore(client.Model{})})
+	m := newMetricsPage(s.MetricsFile(), metricsOptions{Model: ui.NewStore(client.Model{})})
 	tt := ui.NewTester(m.Mount, 580, 300)
 	defer tt.Close()
 	if !tt.HasText("Pinned charts on this device couldn't be read.") {
 		t.Fatal(tt.Texts())
 	}
-	c := metricChart{Project: "a", Metric: "b", Range: client.Days7}
+	c := metrics.Chart{Project: "a", Metric: "b", Range: client.Days7}
 	m.open(c, "")
 	m.Run("chart.pin", 0, 1, "")
 	m.remember(c)
@@ -271,8 +213,8 @@ func TestFT1FT8FT12FT14MetricsNativeBoardPlotGapsAndCursor(t *testing.T) {
 			s := metricsServer(t, local.Memory(), "https://a.example")
 			model := ui.NewStore(metricsFixtureModel())
 			keys := ui.NewSignal(true)
-			m := newMetricsPage(s, metricsOptions{Model: model, Offset: func() int { return 0 }, Variant: func() Variant { return tc.v }, StageKeys: keys.Get})
-			m.open(metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}, "")
+			m := newMetricsPage(s.MetricsFile(), metricsOptions{Model: model, Offset: func() int { return 0 }, Variant: func() Variant { return tc.v }, StageKeys: keys.Get})
+			m.open(metrics.Chart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}, "")
 			m.Run("chart.pin", 0, 1, "")
 			m.current.Set(nil)
 			tt := ui.NewTester(m.Mount, tc.w, tc.h)
@@ -348,8 +290,8 @@ func TestFT10FT11MetricsDeclaresOnlyVisibleExactQueriesAndCutsLocally(t *testing
 	var watches [][]client.Query
 	var picker metricsPicker
 	var echo string
-	m := newMetricsPage(s, metricsOptions{Model: model, Offset: func() int { return 0 }, Watch: func(q []client.Query) { watches = append(watches, slices.Clone(q)) }, Picker: func(p metricsPicker) { picker = p }, Echo: func(s string) { echo = s }})
-	for _, c := range []metricChart{{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}, {Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1}, {Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1, By: "task"}} {
+	m := newMetricsPage(s.MetricsFile(), metricsOptions{Model: model, Offset: func() int { return 0 }, Watch: func(q []client.Query) { watches = append(watches, slices.Clone(q)) }, Picker: func(p metricsPicker) { picker = p }, Echo: func(s string) { echo = s }})
+	for _, c := range []metrics.Chart{{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1}, {Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1}, {Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1, By: "task"}} {
 		m.open(c, "")
 		m.Run("chart.pin", 0, 1, "")
 		m.current.Set(nil)

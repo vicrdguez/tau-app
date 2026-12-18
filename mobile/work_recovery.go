@@ -135,12 +135,25 @@ func (r startCheckRoute) view(a *app) {
 		}
 		return list
 	}, slices.Equal)
-	m := a.model.Peek()
-	baseline := max(startProject(&m, r.project).ConversationsAt.Millis, writeByID(m, r.id).At.Millis)
-	fresh := a.model.Select(func(m *client.Model) bool {
-		at := startProject(m, r.project).ConversationsAt
-		return at.Present && at.Millis > baseline
+	baseline := ui.NewSignal[*int64](nil)
+	cancel := ui.Current().After(0, func() {
+		if a.page.Peek() == owner && a.client != nil {
+			// Sample at dispatch, not mount: an earlier read may have landed
+			// while this callback was queued. The refresh cancels any still in flight.
+			m := a.model.Peek()
+			after := max(startProject(&m, r.project).ConversationsAt.Millis, writeByID(m, r.id).At.Millis)
+			a.client.RefreshConversations(r.project)
+			baseline.Set(&after)
+		}
 	})
+	ui.OnCleanup(cancel)
+	fresh := ui.NewMemo(func() bool {
+		after := baseline.Get()
+		m := a.model.Get()
+		at := startProject(&m, r.project).ConversationsAt
+		return after != nil && at.Present && at.Millis > *after
+	})
+	current := a.model.Select(func(m *client.Model) bool { return m.ConversationsCurrent(r.project) })
 	ready := a.model.Select((*client.Model).WriteReady)
 	failure := ui.NewSignal("")
 	phoneScreen(func() { workBar(a, "Check project") }, func() {
@@ -149,12 +162,16 @@ func (r startCheckRoute) view(a *app) {
 		ui.Show(func() bool { return !fresh.Get() }, func() {
 			noticeText("Waiting for a refreshed conversation list. The list below may be too old to show this start.")
 		})
-		ui.Show(func() bool { return !ready.Get() }, func() {
-			noticeText("Not live. This list shows last received conversations.")
+		ui.Dynamic(func() {
+			if !ready.Get() {
+				noticeText("Not live. This list shows last received conversations.")
+			} else if fresh.Get() && !current.Get() {
+				noticeText("Conversations aren't up to date.")
+			}
 		})
 		ui.For(rows.Get, func(c client.ConvRow) client.ConvRef { return c.Ref }, func(c client.ConvRow) {
 			label := fmt.Sprintf("Conversation %s #%d", c.Ref.Project, c.Ref.ID)
-			summaryRow(label, content.Plain(cmp.Or(c.Name, "Empty conversation")), fmt.Sprintf("#%d", c.Ref.ID), "", c.State,
+			summaryRow(label, cmp.Or(content.Plain(c.Name), fmt.Sprintf("Conversation #%d", c.Ref.ID)), fmt.Sprintf("#%d", c.Ref.ID), "", c.State,
 				func() { a.open(conversationRoute{ref: c.Ref}) })
 		})
 		ui.DynamicOn(failure.Get, func(s string) {

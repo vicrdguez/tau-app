@@ -22,7 +22,7 @@ func TestFM1HomeWireFixture(t *testing.T) {
 		m := ui.NewStore(client.Model{})
 		epoch = epoch.UTC()
 		clock := func() time.Time { return epoch }
-		p := NewListPlaces(PlaceOptions{Server: server, Now: func() time.Time { return clock() }})
+		p := newTestListPlaces(server, PlaceOptions{Now: func() time.Time { return clock() }})
 		tt, a := mountPlaces(t, m, p, RouteHome, width, true, func(a *App) {
 			born := a.ctx.Now()
 			clock = func() time.Time { return epoch.Add(a.ctx.Now().Sub(born)) }
@@ -57,7 +57,7 @@ func TestFM1HomeWireFixture(t *testing.T) {
 				placeKey(tt, ui.KeyJ)
 			}
 		}
-		restored := NewListPlaces(PlaceOptions{Server: server})
+		restored := newTestListPlaces(server, PlaceOptions{})
 		if got := restored.places[RouteHome].Peek().Cursor.Decision.ID; got != "w2:2:mygo-release#2" {
 			t.Fatal("Demo cursor did not save", got)
 		}

@@ -65,21 +65,44 @@ func findObjects(m *client.Model) []foundObject {
 	return append(found, events...)
 }
 
+func findQuery(query string) (byte, string) {
+	q := strings.TrimSpace(query)
+	if len(q) >= 2 && q[1] == ':' && strings.ContainsRune("pcde", rune(q[0])) {
+		return q[0], q[2:]
+	}
+	return 0, q
+}
+
+func findResultsCurrent(m *client.Model, prefix byte) bool {
+	switch prefix {
+	case 'p':
+		return m.ProjectsCurrent()
+	case 'c':
+		return placeData(m, RouteConversations, "").current
+	case 'd':
+		return m.InboxLive()
+	case 'e':
+		return placeData(m, RouteTimeline, "").current
+	default:
+		return findResultsCurrent(m, 'p') && findResultsCurrent(m, 'c') && findResultsCurrent(m, 'd') && findResultsCurrent(m, 'e')
+	}
+}
+
 func (a *App) openFind(r Run) {
 	if a.Model == nil {
 		a.Say("no held data")
 		return
 	}
 	held := a.Model.SelectFunc(findObjects, slices.Equal)
+	var c *client.Client
+	if a.workspace != nil {
+		c = a.workspace.opts.Client
+	}
 	a.openPicker(PickerOptions{
 		Title: "Find", Subtitle: "projects, conversations, decisions, events",
 		Label: "Search projects, conversations, decisions and events", Placeholder: "type to search", Noun: "result", Keep: r.Target,
 		Rows: func(query string) []PickerRow {
-			q := strings.TrimSpace(query)
-			var prefix byte
-			if len(q) >= 2 && q[1] == ':' && strings.ContainsRune("pcde", rune(q[0])) {
-				prefix, q = q[0], q[2:]
-			}
+			prefix, q := findQuery(query)
 			var rows []PickerRow
 			for _, f := range held.Get() {
 				if prefix != 0 && f.kind != prefix {
@@ -119,5 +142,24 @@ func (a *App) openFind(r Run) {
 			}
 			a.Say("no longer available")
 		},
-	}, pickerControls{empty: "No results.", icon: func(name string) { sidebarIcon(a, name, 14) }})
+		resultStatus: func(query string) string {
+			prefix, _ := findQuery(query)
+			current := a.Model.Select(func(m *client.Model) bool { return findResultsCurrent(m, prefix) }).Get()
+			if !current {
+				return "Results may be out of date"
+			}
+			return ""
+		},
+	}, pickerControls{
+		empty: "No results.", liveResults: true, icon: func(name string) { sidebarIcon(a, name, 14) },
+		mount: func(p *picker) {
+			// Float content survives the exit animation. Only the top, open
+			// Find owns demand, and project/decision/chat-only queries don't.
+			owner := a.panel.Peek().modal
+			mountEventDemand(a.ctx, c, func() eventDemand {
+				prefix, _ := findQuery(p.query.Get())
+				return eventDemand{active: owner != nil && a.top.Get() == owner && (prefix == 0 || prefix == 'e')}
+			})
+		},
+	})
 }

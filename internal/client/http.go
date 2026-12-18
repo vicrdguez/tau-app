@@ -124,7 +124,9 @@ func (w *wireTransport) call(ctx context.Context, name string, body []byte) wire
 	if err := checkWireProtocol(resp.Header); err != nil {
 		return wireReply{err: err}
 	}
-	return readWireReply(resp.Body)
+	reply := readWireReply(resp.Body)
+	reply.status = resp.StatusCode
+	return reply
 }
 
 // handshake succeeds only with a non-nil call list. The original reply lets

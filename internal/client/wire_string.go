@@ -12,7 +12,7 @@ import (
 
 // Only strings with unpaired surrogates need wireString. It holds UTF-8
 // plus a three-byte encoding of each lone UTF-16 surrogate (WTF-8).
-// Pairs are always stored as a single scalar. No WTF-8 leaves the wire layer.
+// Pairs are stored as a single scalar. Display strings never contain WTF-8.
 type wireString string
 
 func wireText(v any) (string, bool) {
@@ -132,12 +132,16 @@ func readWireValue(d *json.Decoder, raw []byte) (any, error) {
 	return token, nil
 }
 
+func hasWireSurrogateEscape(raw []byte) bool {
+	return bytes.Contains(raw, []byte(`\ud`)) || bytes.Contains(raw, []byte(`\uD`))
+}
+
 func decodeWireFrameValue(raw []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber() // keep IDs and op offsets exact
 	var value any
 	var err error
-	if bytes.Contains(raw, []byte(`\ud`)) || bytes.Contains(raw, []byte(`\uD`)) {
+	if hasWireSurrogateEscape(raw) {
 		// Validate nesting depth and grammar before walking individual tokens.
 		if !json.Valid(raw) {
 			return nil, errWireFrame

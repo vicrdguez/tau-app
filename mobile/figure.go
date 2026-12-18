@@ -3,8 +3,6 @@ package main
 import (
 	"strings"
 
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"tau/internal/client"
@@ -14,6 +12,47 @@ import (
 type decisionFigure struct {
 	id    client.SnapshotID
 	label string
+}
+
+type inlineDecisionFigure struct {
+	decisionFigure
+	caption string
+}
+
+// Only a whole image paragraph can replace a passage's prose. In particular,
+// a link to the same snapshot is inspectable but must not prefetch its bytes.
+func standaloneFigure(doc *parser.Document, i int) inlineDecisionFigure {
+	if doc.Block(i).Kind != parser.Paragraph {
+		return inlineDecisionFigure{}
+	}
+	in := doc.Inlines(i)
+	if len(in) == 0 || in[0].Kind != parser.Image || in[0].Next != len(in) {
+		return inlineDecisionFigure{}
+	}
+	if id := publishedPNG(in[0]); id != "" {
+		alt := figureAlt(in[1:])
+		return inlineDecisionFigure{namedFigure(id, alt), content.Escape(alt)}
+	}
+	return inlineDecisionFigure{}
+}
+
+func publishedPNG(n parser.Inline) client.SnapshotID {
+	if id, ok := client.ParseAttachmentSource(n.Dest); !n.Pending && ok && strings.HasSuffix(string(id), ".png") {
+		return id
+	}
+	return ""
+}
+
+func figureAlt(in []parser.Inline) string {
+	return strings.Join(strings.Fields(parser.PlainText(in)), " ")
+}
+
+func namedFigure(id client.SnapshotID, alt string) decisionFigure {
+	label := content.Plain(alt)
+	if label == "" {
+		label = "Published figure"
+	}
+	return decisionFigure{id, label}
 }
 
 // Inspect only figures in parsed Markdown, never text resembling a URL in
@@ -28,15 +67,11 @@ func passageFigures(doc *parser.Document, i int) []decisionFigure {
 			if n.Kind != parser.Image && n.Kind != parser.Link {
 				continue
 			}
-			id, ok := client.ParseAttachmentSource(n.Dest)
-			if !ok || !strings.HasSuffix(string(id), ".png") || seen[id] {
+			id := publishedPNG(n)
+			if id == "" || seen[id] {
 				continue
 			}
-			label := content.Plain(strings.Join(strings.Fields(parser.PlainText(in[j+1:n.Next])), " "))
-			if label == "" {
-				label = "Published figure"
-			}
-			figures = append(figures, decisionFigure{id, label})
+			figures = append(figures, namedFigure(id, figureAlt(in[j+1:n.Next])))
 			seen[id] = true
 		}
 		for child := range doc.Children(i) {
@@ -45,58 +80,4 @@ func passageFigures(doc *parser.Document, i int) []decisionFigure {
 	}
 	visit(i)
 	return figures
-}
-
-func (p *decisionReader) figureView(f decisionFigure, panel ui.Element) {
-	close := func() { p.figure.Set(decisionFigure{}) }
-	bitmap, failed := ui.NewSignal[*ui.Bitmap](nil), ui.NewSignal(false)
-	c := ui.Current()
-	var release func()
-	active := true
-	c.Post(func() {
-		if !active {
-			return
-		}
-		// The route supplies the project; the source supplies only a validated
-		// immutable attachment ID. No URL loader or local file access.
-		cancel, err := p.a.client.GetAttachment(p.ref.Project, f.id, func(data client.AttachmentData, err error) {
-			if err != nil || data.Kind() != client.AttachmentPNG {
-				failed.Set(true)
-				return
-			}
-			img, err := ui.DecodeBitmap([]byte(data.Bytes()))
-			if err != nil {
-				failed.Set(true)
-				return
-			}
-			bitmap.Set(img)
-		})
-		if err != nil {
-			failed.Set(true)
-			return
-		}
-		release = cancel
-	})
-	ui.OnCleanup(func() {
-		active = false
-		if release != nil {
-			release()
-		}
-	})
-	phoneDecisionSheet(panel, "Published figure", 540, close).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			ui.Text(f.label).Role(ui.RoleHeading).Style(style.FontSize(19), style.Grow(1), style.MinWidth(0), style.MaxLines(2))
-			decisionAction("Close", close)
-		})
-		ui.Dynamic(func() {
-			switch img := bitmap.Get(); {
-			case img != nil:
-				ui.Image(img).Label("Published image: "+f.label).Style(style.Width(style.Fill), style.Grow(1), style.Basis(0), style.MinHeight(0))
-			case failed.Get():
-				errorLine("Couldn't load this figure from " + string(p.ref.Project) + ".")
-			default:
-				noticeText("Loading published figure…")
-			}
-		})
-	})
 }

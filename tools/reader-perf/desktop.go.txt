@@ -1,0 +1,205 @@
+package app
+
+import (
+	"fmt"
+	"github.com/egoist/mygo/ui"
+	"os"
+	"strconv"
+	"strings"
+	"tau/design"
+	"tau/internal/client"
+	"tau/internal/keys"
+	"tau/internal/local"
+	"testing"
+	"time"
+)
+
+func TestSpeed(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := strconv.Atoi(os.Getenv("ID"))
+	ref := client.ConvRef{Project: client.ProjectID(os.Getenv("PROJECT")), ID: client.ConversationID(id)}
+	store := ui.NewStore(client.Model{})
+	profile := local.Memory()
+	paired, err := profile.Remember(os.Getenv("URL"), "reader", os.Getenv("TOKEN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	km, err := keys.Load(design.Keymap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := os.Getenv("KIND") == "live"
+	reconnect := os.Getenv("KIND") == "reconnect"
+	scale := os.Getenv("KIND") == "projects" || live || reconnect
+	var dialed *client.Client
+	var sent, last time.Time
+	var firstPartial time.Duration
+	var gaps []time.Duration
+	var size int
+	var worst time.Duration
+	reply := strings.Repeat("12345678", 128)
+	i := 58
+	if os.Getenv("KIND") == "small" {
+		i = 4
+	}
+	marker := fmt.Sprintf("fixture %d ", i)
+	expected := marker + strings.Repeat("x", 1600-len(marker))
+	var first, has, ready, glob time.Duration
+	var frames, maxFrame int
+	var app *App
+	warm := strings.HasPrefix(os.Getenv("KIND"), "switch")
+	start := time.Now()
+	tt := ui.NewTester(func() {
+		ctx := ui.Current()
+		c := client.Dial(client.Env{Local: paired, After: ctx.After, Post: ctx.Post, Commit: store.Update, Now: ctx.Now})
+		dialed = c
+		ui.OnCleanup(c.Close)
+		shell := ShellOptions{Model: store, Keys: km, ReduceMotion: true,
+			Initial: Route{Kind: RouteConversation, Conversation: ref},
+			Pages:   Pages{Conversation: ConversationScreen(ConversationOptions{Client: c, Drafts: LoadConversationDrafts(paired.ComposerDraftsFile())}), Home: Screen{Ctx: keys.List, View: func(*App, Route) { ui.Text("Home") }}}}
+		InstallCommands(&shell, profile)
+		if warm {
+			shell.Initial = Route{Kind: RouteHome}
+		}
+		app = Mount(shell)
+	}, 1250, 940)
+	defer tt.Close()
+	if warm {
+		for {
+			m := store.Peek()
+			if m.InboxLive() && len(m.Conversations) > 0 && m.WriteReady() {
+				break
+			}
+			if time.Since(start) > 3*time.Second {
+				t.Fatal("no existing session")
+			}
+			time.Sleep(time.Millisecond * 16)
+			tt.Frame()
+		}
+		if len(store.Peek().Open) > 0 {
+			t.Fatal("prefetched chat")
+		}
+		start = time.Now()
+		if !app.Navigate(Route{Kind: RouteConversation, Conversation: ref}) {
+			t.Fatal("could not navigate")
+		}
+		tt.Frame()
+	}
+	tick := time.NewTicker(time.Millisecond * 16)
+	defer tick.Stop()
+	for time.Since(start) < 12*time.Second {
+		<-tick.C
+		begin := time.Now()
+		tt.Frame()
+		elapsed := time.Since(start)
+		maxFrame = max(maxFrame, int(time.Since(begin)/time.Microsecond))
+		frames++
+		m := store.Peek()
+		c := conversationIn(m.Open, ref)
+		if c.StreamLive && first == 0 {
+			first = elapsed
+		}
+		if c.StreamLive && len(c.Entries) >= 6 && has == 0 {
+			has = elapsed
+		}
+		if c.StreamLive && ready == 0 {
+			if scale {
+				if len(c.Entries) == 6 && c.Entries[5].RecordKind == "bench.result" && strings.Contains(c.Entries[5].Data, "5xxxx") {
+					ready = elapsed
+				}
+			} else {
+				for _, x := range tt.Texts() {
+					if x == expected {
+						if b, ok := tt.Find(x); ok && b.Y < 790 && b.Y+b.H > 150 && b.W > 0 {
+							ready = elapsed
+						}
+					}
+				}
+			}
+		}
+		if scale && glob == 0 && m.InboxLive() && len(m.Projects) == 32 && len(m.Conversations) == 32*12 {
+			glob = elapsed
+			for _, p := range m.Projects {
+				if !p.ConversationsAt.Present || p.ConversationsFailed || !p.FaultsAt.Present || len(p.Faults) != 0 {
+					glob = 0
+				}
+			}
+		}
+		if live && ready != 0 {
+			if sent.IsZero() && m.WriteReady() {
+				tt.Key(0, ui.KeyI)
+				tt.Type("speed reply")
+				sent = time.Now()
+				tt.Key(ui.Cmd, ui.KeyEnter)
+				tick.Reset(16 * time.Millisecond)
+				continue
+			}
+			for _, x := range tt.Texts() {
+				if len(x) < 8 || !strings.HasPrefix(reply, x) {
+					continue
+				}
+				b, ok := tt.Find(x)
+				if !ok || b.Y >= 790 || b.Y+b.H <= 150 || b.W <= 0 {
+					continue
+				}
+				if len(x) > size {
+					now := time.Now()
+					if last.IsZero() {
+						firstPartial = now.Sub(sent)
+					} else {
+						gaps = append(gaps, now.Sub(last))
+						worst = max(worst, now.Sub(last))
+					}
+					last = now
+					size = len(x)
+				}
+				if size == len(reply) && c.Live.State == client.Idle && len(c.Entries) >= 8 && len(gaps) > 2 && len(m.Outbox) == 1 && m.Outbox[0].Submission != 0 && m.Outbox[0].Refusal.Code == "" {
+					t.Logf("STREAM inputToFirst=%v terminal=%v gaps=%v worst=%v", firstPartial, time.Since(sent), gaps, worst)
+					live = false
+				}
+			}
+		}
+		if reconnect && ready != 0 && glob != 0 {
+			if sent.IsZero() {
+				sent = time.Now()
+				dialed.Reconnect()
+				continue
+			}
+			if time.Since(sent) < 500*time.Millisecond {
+				continue
+			}
+			if !m.InboxLive() || !m.WriteReady() || !c.StreamLive || len(m.Conversations) != 384 || len(c.Entries) != 6 {
+				t.Fatal("no reconnect")
+			}
+			t.Log("RECONNECTED")
+		}
+		if ready != 0 && (!scale || glob != 0) && !live {
+			if m.Authorization.Code != "" || m.ProjectsFailed || c.OlderError != "" || c.StreamRefusal.Code != "" {
+				t.Fatal("read failed")
+			}
+			timeLines := 0
+			for _, p := range m.Projects {
+				if p.Timeline.StreamLive {
+					timeLines++
+				}
+			}
+			t.Logf("RESULT live=%v six=%v ready=%v global=%v frames=%d maxFrameUs=%d entries=%d timelines=%d", first, has, ready, glob, frames, maxFrame, len(c.Entries), timeLines)
+			return
+		}
+		if frames == 110 {
+			t.Logf("live=%v ready=%v global=%v entries=%d projects=%d conversations=%d error=%v", first, ready, glob, len(c.Entries), len(m.Projects), len(m.Conversations), c.OlderError)
+			for _, s := range tt.Texts() {
+				if strings.HasPrefix(s, "fixture ") {
+					b, _ := tt.Find(s)
+					t.Logf("fixture %s len=%d bounds=%v", s[:12], len(s), b)
+				}
+			}
+			if len(c.Entries) > 0 {
+				t.Logf("last record=%s text=%.60s", c.Entries[len(c.Entries)-1].RecordKind, c.Entries[len(c.Entries)-1].Data)
+			}
+		}
+	}
+	t.Fatal("missing selected transcript or incorrect output")
+}

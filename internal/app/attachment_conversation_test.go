@@ -19,9 +19,9 @@ func TestAttachmentRestoreInputRestoresBytesToPinnedConversation(t *testing.T) {
 		model := ui.NewStore(client.Model{})
 		c := client.Demo(design.Fixture, client.Env{Local: server, Post: ctx.Post, After: ctx.After, Commit: model.Update})
 		ui.OnCleanup(c.Close)
-		d := LoadConversationDrafts(server)
+		d := LoadConversationDrafts(server.ComposerDraftsFile())
 		o := ConversationOptions{Client: c, Drafts: d}
-		InstallAttachments(PairedSession{Client: c, Model: model, Server: server}).InstallConversation(&o)
+		InstallAttachments(c, model).InstallConversation(&o)
 
 		ref := client.ConvRef{Project: "render-core", ID: 41}
 		f, err := client.NewAttachmentSnapshot(ref.Project, "nested/picture.png", string(testAttachmentPNG(t)))
@@ -32,7 +32,7 @@ func TestAttachmentRestoreInputRestoresBytesToPinnedConversation(t *testing.T) {
 		if err := d.RestoreInput(in); err != nil {
 			t.Fatal(err)
 		}
-		restored := LoadConversationDrafts(server).forRef(ref).Peek()
+		restored := LoadConversationDrafts(server.ComposerDraftsFile()).forRef(ref).Peek()
 		if len(restored.Attachments) != 1 || restored.Attachments[0] != f.Ref() || restored.Text != in.Text {
 			t.Fatal("restore lost the prompt or immutable reference")
 		}

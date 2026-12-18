@@ -326,6 +326,61 @@ func TestFC7DemoStreamEndsAndHeartbeat(t *testing.T) {
 	}
 }
 
+func TestDemoStreamRejectsPartialReplacementAndInvalidBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name, script, notice string
+		received             bool
+	}{
+		{"mixed first frame", `{"first":{"ops":[["r",{}],["s",["p"],{}]]}}`,
+			"demo stream did not begin with a replacement", false},
+		{"invalid later batch", `{"first":` + openInbox + `,"later":[{"ops":[["d",["p"]],["d",[]]]}]}`,
+			"chord op 1: invalid op shape", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, server, clock, err := client.DemoProfile(design.Fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var root, streams map[string]json.RawMessage
+			if err := json.Unmarshal(design.Fixture, &root); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(root["streams"], &streams); err != nil {
+				t.Fatal(err)
+			}
+			streams["inbox"] = json.RawMessage(tc.script)
+			root["streams"], err = json.Marshal(streams)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replay, err := json.Marshal(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := &demoLoop{now: clock}
+			var m client.Model
+			c := client.Demo(replay, client.Env{
+				Local: server, Now: func() time.Time { return l.now }, After: l.after,
+				Commit: func(apply func(*client.Model)) { apply(&m) },
+			})
+			defer c.Close()
+			l.advance(20 * time.Millisecond)
+			seen := m.InboxAt
+			if seen.Present != tc.received || m.InboxLive() != tc.received {
+				t.Fatalf("unexpected initial inbox receipt %v (live: %v)", seen, m.InboxLive())
+			}
+			l.advance(time.Second)
+			if m.InboxLive() || m.InboxAt != seen ||
+				!slices.ContainsFunc(m.Notices, func(n client.Notice) bool { return n.Code == "stream-cut" && n.Message == tc.notice }) {
+				t.Fatalf("bad frame did not end the inbox attempt: at=%v, notices=%+v", m.InboxAt, m.Notices)
+			}
+			if tc.received && (len(m.Inbox) != 1 || m.Inbox[0].Ref != writeDecision) {
+				t.Fatalf("invalid batch changed the last good inbox: %+v", m.Inbox)
+			}
+		})
+	}
+}
+
 func TestDemoProfileSeedsAndPersistsInMemory(t *testing.T) {
 	p, s, clock, err := client.DemoProfile(design.Fixture)
 	if err != nil {

@@ -8,7 +8,7 @@ func (c *Client) WatchHomeModels(refs []ConvRef) {
 	set := make(map[ConvRef]bool, len(refs))
 	var order []ConvRef
 	for _, ref := range refs {
-		if validConv(ref) && !set[ref] {
+		if validConv(ref) && !ref.IsServerChat() && !set[ref] {
 			set[ref] = true
 			order = append(order, ref)
 		}

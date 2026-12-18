@@ -12,6 +12,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 )
 
 // ReaderPin is the target to capture at the first key of a shell command.
@@ -35,6 +36,7 @@ const (
 	ReaderActivate ReaderActionKind = iota + 1
 	ReaderOlder
 	ReaderContinue
+	ReaderLoadEntry
 )
 
 type ReaderAction struct {
@@ -72,7 +74,6 @@ type ReaderOptions struct {
 	Markdown       func(ReaderMarkdown)
 	StreamMarkdown func(ReaderMarkdown)
 	CursorActive   func() bool
-	Selected       func(ReaderStop) bool
 	OnAnchor       func(ReaderPin, ui.Element)
 	OnPress        func()
 	ContinueWhy    func(client.TaskID) string
@@ -102,6 +103,7 @@ type ConversationReader struct {
 	store       *ui.Store[client.Model]
 	nav         *ReaderNavigation
 	position    *readerPosition
+	visual      *ui.Signal[ReaderStop] // fixed endpoint; the cursor is the other
 	options     ReaderOptions
 	chosen      *ui.Selector[ReaderStop]
 	cursor      *ui.Memo[ReaderStop]
@@ -125,10 +127,11 @@ func MountConversationReader(store *ui.Store[client.Model], ref client.ConvRef, 
 		p = &readerPosition{cursor: ui.NewSignal(ReaderStop{}), folds: ui.NewSignalFunc(folds(nil), maps.Equal)}
 		nav.byRef[ref] = p
 	}
-	r := &ConversationReader{ref: ref, store: store, nav: nav, position: p, options: options}
+	r := &ConversationReader{ref: ref, store: store, nav: nav, position: p, visual: ui.NewSignal(ReaderStop{}), options: options}
 	structure := store.SelectFunc(func(m *client.Model) shown {
 		c := r.conv(m)
-		s := shown{Entries: c.Entries, Blocks: c.Blocks, Tools: c.Tools, Gap: c.Gap, State: c.Live.State, Writing: c.Live.Writing}
+		s := shown{Entries: c.Entries, Blocks: c.Blocks, Tools: c.Tools, Gap: c.Gap,
+			State: c.Live.State, Writing: c.Live.Writing, Assistant: ref.IsServerChat()}
 		if s.State == client.Failed || s.State == client.Stopped {
 			s.Task, s.Reason, s.Detail = c.Live.Task, c.Live.Reason, c.Live.Detail
 		}
@@ -157,6 +160,24 @@ func MountConversationReader(store *ui.Store[client.Model], ref client.ConvRef, 
 		key, rows := p.cursor.Get(), r.visible.Get()
 		if key.selectable() && slices.ContainsFunc(rows, func(row item) bool { return row.Key == key }) {
 			return key
+		}
+		if key.Kind == ReaderDeferred {
+			// An explicit selection can stay on the loaded body. Keep this
+			// separate from exact pin lookup: a pending key must not retarget.
+			var group ReaderStop
+			for _, row := range r.rows.Get() {
+				if row.Key.Kind == ReaderToolGroup {
+					group = row.Key
+				}
+				if row.Key.selectable() && (row.Entry.ID == key.Entry || row.Result == key.Entry) {
+					if !row.Hidden {
+						return row.Key
+					}
+					if row.Key.Kind == ReaderTool && group.selectable() {
+						return group
+					}
+				}
+			}
 		}
 		return lastStop(rows)
 	})
@@ -199,6 +220,13 @@ func readerTranscript(s shown, f folds) []item {
 	}
 	rows := transcript(s, f)
 	foldLongReaderInputs(rows, s.Blocks, f)
+	var previous client.EntryID
+	for i := range rows {
+		row := &rows[i]
+		if !row.Hidden && row.Key.selectable() && row.Entry.ID != 0 && row.Entry.ID != previous {
+			row.StartEntry, previous = true, row.Entry.ID
+		}
+	}
 	for i := len(rows) - 1; len(cuts) != 0 && i >= 0; i-- {
 		row := &rows[i]
 		if row.Key.Kind != ReaderText {
@@ -217,6 +245,9 @@ func readerTranscript(s shown, f folds) []item {
 				cuts[ReaderStop{Entry: row.Key.Entry, Block: row.Key.Block}] = c
 			}
 		}
+	}
+	if s.Assistant {
+		shapeAssistantInputs(rows)
 	}
 	return rows
 }
@@ -243,7 +274,7 @@ func foldLongReaderInputs(rows []item, blocks []client.Block, f folds) {
 			body := &rows[j]
 			if body.Key.Kind == ReaderText && head.Source == "" {
 				line, _, _ := strings.Cut(body.Source, "\n")
-				head.Source = plainLabel(line)
+				head.Source = conversations.PlainLabel(line)
 			}
 			body.Hidden = true
 		}
@@ -268,10 +299,89 @@ func sameShown(a, b shown) bool {
 
 func (r *ConversationReader) pin(s ReaderStop) ReaderPin { return ReaderPin{Ref: r.ref, Stop: s} }
 
-// Cursor returns the explicit cursor pin, or the last stop if the reader
-// opened following the end without a saved cursor.
+// Cursor reactively reads the current visible pin. If the explicit cursor
+// isn't shown, it reads the latest selectable stop instead.
 func (r *ConversationReader) Cursor() ReaderPin {
-	return r.pin(r.cursor.Peek())
+	return r.pin(r.cursor.Get())
+}
+
+func (r *ConversationReader) HasStop(stop ReaderStop) bool {
+	_, ok := r.rowAt(stop)
+	return ok
+}
+
+// Restore remembers a saved stop even before its history has arrived.
+func (r *ConversationReader) Restore(stop ReaderStop) {
+	if stop.selectable() {
+		r.scrollTo(stop, style.Start, true)
+		r.position.cursor.Set(stop)
+	}
+}
+
+// Land accepts an external selection only if the stop is currently shown.
+// Landing on the effective cursor doesn't turn implicit follow into a pin.
+func (r *ConversationReader) Land(stop ReaderStop) bool {
+	if !r.Reveal(stop) {
+		return false
+	}
+	if stop != r.cursor.Peek() {
+		r.position.cursor.Set(stop)
+	}
+	return true
+}
+
+// Reveal brings an offscreen stop into view without selecting it.
+func (r *ConversationReader) Reveal(stop ReaderStop) bool {
+	return r.scrollTo(stop, style.End, false)
+}
+
+// AlignCursor repositions the viewport even when the cursor is already visible.
+func (r *ConversationReader) AlignCursor(align style.Alignment) {
+	r.scrollTo(r.cursor.Peek(), align, true)
+}
+
+func (r *ConversationReader) scrollTo(stop ReaderStop, align style.Alignment, force bool) bool {
+	if !stop.selectable() || !r.list.Valid() {
+		return false
+	}
+	if i := r.index(stop); i >= 0 {
+		first, last := r.list.Visible()
+		if force || i < first || i >= last {
+			r.list.ScrollTo(i, align)
+		}
+		return true
+	}
+	return false
+}
+
+func (r *ConversationReader) VisualActive() bool {
+	return r != nil && r.visual.Peek().selectable()
+}
+
+func (r *ConversationReader) BeginVisual() bool {
+	stop := r.cursor.Peek()
+	if !stop.selectable() || r.VisualActive() {
+		return false
+	}
+	r.visual.Set(stop)
+	r.position.cursor.Set(stop)
+	return true
+}
+
+func (r *ConversationReader) EndVisual() bool {
+	if !r.VisualActive() {
+		return false
+	}
+	r.visual.Set(ReaderStop{})
+	return true
+}
+
+// PinVisualEndpoint prevents follow from extending a selection as new stops
+// arrive after a Visual key has chosen its endpoint.
+func (r *ConversationReader) PinVisualEndpoint() {
+	if r.VisualActive() {
+		r.position.cursor.Set(r.cursor.Peek())
+	}
 }
 
 func lastStop(rows []item) ReaderStop {
@@ -283,7 +393,7 @@ func lastStop(rows []item) ReaderStop {
 	return ReaderStop{}
 }
 
-// Stops returns a snapshot for motions such as gg and for shell hints.
+// Stops returns the currently selectable stops in transcript order.
 func (r *ConversationReader) Stops() []ReaderStop { return stops(r.visible.Peek()) }
 
 func (r *ConversationReader) index(s ReaderStop) int {
@@ -323,9 +433,9 @@ func (r *ConversationReader) Select(key ReaderStop) bool {
 	return true
 }
 
-// Only an explicit move to the top (or a retry) asks for older history.
+// MoveToTop goes to the first stop and requests older history (or a retry).
 // Holding the top stop also keeps it in place when a delayed page arrives.
-func (r *ConversationReader) moveToTop() {
+func (r *ConversationReader) MoveToTop() {
 	if !r.list.Valid() {
 		return
 	}
@@ -353,9 +463,12 @@ func canRequestOlder(m *client.Model, c client.Conv) bool {
 		m.Authorization.Code == "" && m.Link.State != client.Revoked
 }
 
-// Move implements the transcript walk and message/tool jumps. Count can be
-// negative. The shell maps j/k and the jump commands to this method.
-func (r *ConversationReader) Move(count int, jump ReaderJump) bool {
+// Move walks from the first-key stop, or the current cursor if no stop was
+// pinned. A vanished pin must not redirect the motion to a new cursor.
+func (r *ConversationReader) Move(count int, jump ReaderJump, pin ReaderStop) bool {
+	if pin.selectable() && pin != r.cursor.Peek() && !r.Select(pin) {
+		return false
+	}
 	if count == 0 {
 		return false
 	}
@@ -381,7 +494,7 @@ func (r *ConversationReader) Move(count int, jump ReaderJump) bool {
 		}
 	}
 	if dir < 0 && at == 0 {
-		r.moveToTop()
+		r.MoveToTop()
 		return at != from
 	}
 	if at < 0 || at == from {
@@ -392,6 +505,41 @@ func (r *ConversationReader) Move(count int, jump ReaderJump) bool {
 		return true
 	}
 	return r.Select(keys[at])
+}
+
+// SelectInViewport lands at the start, center or end of the visible stops.
+func (r *ConversationReader) SelectInViewport(where style.Alignment) {
+	first, last := r.list.Visible()
+	rows := r.visible.Peek()
+	var stops []ReaderStop
+	for i := max(0, first); i < min(last, len(rows)); i++ {
+		if s := rows[i].Key; s.selectable() {
+			stops = append(stops, s)
+		}
+	}
+	if len(stops) == 0 {
+		return
+	}
+	i := 0
+	switch where {
+	case style.Center:
+		i = len(stops) / 2
+	case style.End:
+		i = len(stops) - 1
+	}
+	r.Select(stops[i])
+}
+
+func (r *ConversationReader) ScrollPages(count int) {
+	r.list.ScrollBy(r.list.LayoutBounds().H * float32(count))
+}
+
+func (r *ConversationReader) ScrollLines(count int) {
+	line := Type("prose").Line
+	if r.ref.IsServerChat() {
+		line = markdownBody(MarkdownAssistant).Line
+	}
+	r.list.ScrollBy(line * float32(count))
 }
 
 // Activate uses the pinned stop, not the row's current index or cursor. A
@@ -405,6 +553,13 @@ func (r *ConversationReader) Activate(p ReaderPin) bool {
 		return false
 	}
 	row := r.visible.Peek()[i]
+	if row.Key.Kind == ReaderDeferred {
+		if !row.Entry.Loading {
+			r.selectRow(p.Stop)
+			r.action(ReaderLoadEntry, p)
+		}
+		return true
+	}
 	if row.Foldable {
 		return r.SetFold(p, !row.Open)
 	}
@@ -431,6 +586,11 @@ func (r *ConversationReader) SetFold(p ReaderPin, open bool) bool {
 		}
 		if !row.Hidden {
 			r.Select(p.Stop)
+			if r.ref.IsServerChat() && open && !row.Open && p.Stop.Kind == ReaderTool {
+				// Measure the opened row next layout. For long evidence, show
+				// the header and start of the details rather than its end.
+				r.list.ScrollTo(r.index(p.Stop), style.Start)
+			}
 		}
 		return true
 	}

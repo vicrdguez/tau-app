@@ -223,8 +223,9 @@ func dialWire(ctx context.Context, s local.Server) (*wireTransport, handshakeRes
 		}
 	}
 	open := slices.Contains(calls, "open")
-	return w, handshakeResult{ready: true, probeOpen: open, compactOpen: open && slices.Contains(calls, "history"), capabilities: Capabilities{
+	return w, handshakeResult{ready: true, projectActivity: slices.Contains(calls, "projectActivity"), probeOpen: open, compactOpen: open && slices.Contains(calls, "history"), capabilities: Capabilities{
 		PutAttachment: slices.Contains(calls, "putAttachment"),
 		GetAttachment: slices.Contains(calls, "getAttachment"),
+		ServerChat:    slices.Contains(calls, "serverChat"),
 	}}
 }

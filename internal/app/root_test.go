@@ -163,7 +163,8 @@ func TestRootModalFieldDispatchAndPinnedTarget(t *testing.T) {
 		},
 	}
 	tt := ui.NewTester(func() {
-		a = Mount(ShellOptions{Keys: km, Initial: Route{Kind: RouteHome}, Target: first, Pages: Pages{Home: stage}, ReduceMotion: true})
+		a = Mount(ShellOptions{Keys: km, Initial: Route{Kind: RouteHome}, Target: first,
+			Pages: Pages{Home: stage, Conversations: stage}, ReduceMotion: true})
 	}, 820, 640)
 	t.Cleanup(tt.Close)
 	tt.Type(" ") // leader starts the resolved recover.pair command
@@ -179,6 +180,57 @@ func TestRootModalFieldDispatchAndPinnedTarget(t *testing.T) {
 	tt.Type("p")
 	if len(runs) != 1 || !tt.HasExactText("target no longer available") {
 		t.Fatal("editor command bypassed shell availability")
+	}
+
+	tt.Type(" ")
+	tt.Type("r")
+	a.Show(Route{Kind: RouteConversations}) // same field context, different mount
+	a.SetTarget(StageRegion, first)
+	tt.Frame()
+	if !tt.Focused("Test draft") {
+		t.Fatal("the new field did not receive native focus")
+	}
+	tt.Type("p")
+	if len(runs) != 1 {
+		t.Fatalf("the old field's pending chord crossed the screen change: %+v", runs)
+	}
+	tt.Type(" ")
+	tt.Type("r")
+	tt.Type("p")
+	if len(runs) != 2 || runs[1].Route.Kind != RouteConversations || runs[1].Target != first || runs[1].Click {
+		t.Fatalf("the new field did not dispatch a fresh key on its own screen: %+v", runs)
+	}
+}
+
+func TestRootModalFieldRestoresHostAfterUnmount(t *testing.T) {
+	bound := ui.NewSignal(true)
+	var shell, host int
+	field := NewModalField(ModalFieldOptions{Context: keys.Field, Label: "Draft",
+		OnCommit: func(FieldSnapshot) { host++ }})
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(bound.Get, func(bound bool) {
+			if !bound {
+				field.View().AutoFocus()
+				return
+			}
+			Mount(ShellOptions{Keys: defaultEditorKeys(), Initial: Route{Kind: RouteHome}, ReduceMotion: true,
+				Pages: Pages{Home: Screen{Ctx: keys.Field, View: func(a *App, _ Route) {
+					a.FieldView(StageRegion, field, true).AutoFocus()
+				}, Run: map[keys.CommandID]Handler{"float.close": func(*App, Run) { shell++ }}}}})
+		})
+	}, 820, 640)
+	t.Cleanup(tt.Close)
+	// Escape first exits Insert, then dispatches the Normal host command.
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyEscape)
+	if shell != 1 {
+		t.Fatalf("mounted field dispatched %d shell commands, want one", shell)
+	}
+	bound.Set(false)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	if host != 1 || shell != 1 || !tt.Focused("Draft") {
+		t.Fatalf("standalone field did not regain input: commits=%d shell=%d", host, shell)
 	}
 }
 

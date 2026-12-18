@@ -9,6 +9,7 @@ const (
 	StreamInbox StreamKind = iota
 	StreamTimeline
 	StreamOpen
+	StreamActivity
 )
 
 type StreamPhase uint8
@@ -44,6 +45,8 @@ func (m *Model) StreamStatuses() []StreamStatus {
 			row.Kind = StreamTimeline
 		case openStream:
 			row.Kind = StreamOpen
+		case activityStream:
+			row.Kind = StreamActivity
 		}
 		switch {
 		case s.live:

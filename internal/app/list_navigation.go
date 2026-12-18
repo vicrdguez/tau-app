@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
@@ -43,6 +44,17 @@ func (p *ListPlaces) screen(k RouteKind) Screen {
 func (v *placeView) mount(a *App, _ Route) {
 	p, k := v.owner, v.kind
 	pref := p.places[k]
+	switch k {
+	case RouteHome, RouteConversations:
+		mountEventDemand(a.ctx, p.Client, func() eventDemand { return eventDemand{active: true} })
+	case RouteTimeline:
+		mountEventDemand(a.ctx, p.Client, func() eventDemand {
+			if p.away.Get().Base.Present {
+				return eventDemand{active: true} // the since-visit line is global
+			}
+			return eventDemand{project: pref.Get().Filter.Project, active: true}
+		})
+	}
 	// No list has Select or OnActivate. The shell owns focus and every key;
 	// the list only virtualizes paint and scrolls to the shell's typed stop.
 	snap := a.Model.SelectFunc(func(m *client.Model) placeSnapshot {
@@ -50,13 +62,13 @@ func (v *placeView) mount(a *App, _ Route) {
 	}, snapshotEqual)
 	var prev []placeRow
 	var lastFilter PlaceFilter
-	var lastHidden, allTimelineRead bool
+	var lastHidden, initiallyReady bool
 	v.items = ui.NewMemoFunc(func() []placeRow {
 		snapshot := snap.Get()
 		fresh := snapshot.rows
 		state := pref.Get()
-		timelineReady := k != RouteTimeline || !rowsHaveUnknown(fresh, snapshot.empty)
-		if a.CursorActive(StageRegion) && lastFilter == state.Filter && lastHidden == state.Hidden && allTimelineRead && timelineReady {
+		sameFilter := lastFilter == state.Filter && lastHidden == state.Hidden
+		if a.CursorActive(StageRegion) && sameFilter && (k == RouteHome || initiallyReady) {
 			group := noSection // all sections in a single-place list
 			if k == RouteHome {
 				if i := rowAt(prev, a.Target(StageRegion)); i >= 0 {
@@ -69,7 +81,8 @@ func (v *placeView) mount(a *App, _ Route) {
 				fresh = freezePlaceRows(prev, fresh, group)
 			}
 		}
-		prev, lastFilter, lastHidden, allTimelineRead = fresh, state.Filter, state.Hidden, timelineReady
+		initiallyReady = sameFilter && initiallyReady || !snapshot.pending
+		prev, lastFilter, lastHidden = fresh, state.Filter, state.Hidden
 		return fresh
 	}, slices.Equal)
 	now := ui.NewSignal(p.now(a))
@@ -132,26 +145,26 @@ func (v *placeView) mount(a *App, _ Route) {
 		return false
 	})
 	first := true
-	ui.WatchFunc(v.items.Get, func(rows, before []placeRow) {
+	type cursorRows struct {
+		rows    []placeRow
+		pending bool
+	}
+	ui.WatchFunc(func() cursorRows { return cursorRows{v.items.Get(), snap.Get().pending} }, func(next, before cursorRows) {
 		frame.Start()
 		target := a.Target(StageRegion)
 		if first {
 			first = false
 			// Restore this device's saved stop on mount, not in the view body.
 			// An explicit target from a jump or link takes precedence.
-			if saved := pref.Peek().Cursor; target == (Route{Kind: k}).target() && saved != (Target{}) {
+			if saved := pref.Peek().Cursor; target == defaultTarget(Route{Kind: k}) && saved != (Target{}) {
 				a.SetTarget(StageRegion, saved)
-				target = saved
 			}
 		}
-		if target != (Route{Kind: k}).target() && rowsHaveUnknown(rows, snap.Get().empty) && rowAt(rows, target) < 0 && rowAt(before, target) < 0 {
-			return
-		}
-		v.reconcile(a, rows, before)
-	}, slices.Equal)
+		v.reconcile(a, next.rows, before.rows, next.pending)
+	}, func(a, b cursorRows) bool { return a.pending == b.pending && slices.Equal(a.rows, b.rows) })
 	ui.Watch(a.Focus, func(on, _ Region) {
 		if on == StageRegion {
-			v.reconcile(a, v.items.Peek(), nil)
+			v.reconcile(a, v.items.Peek(), nil, snap.Peek().pending)
 		}
 	})
 	ui.Watch(func() Target { return a.Target(StageRegion) }, func(t, _ Target) { v.reveal(a, t, 0) })
@@ -165,10 +178,6 @@ func (v *placeView) mount(a *App, _ Route) {
 			}
 		}
 	})
-}
-
-func rowsHaveUnknown(rows []placeRow, empty string) bool {
-	return empty == nothingReceived || slices.ContainsFunc(rows, func(r placeRow) bool { return r.title == nothingReceived && r.kind == placeMessage })
 }
 
 func freezePlaceRows(old, fresh []placeRow, section placeSection) []placeRow {
@@ -219,18 +228,30 @@ func (v *placeView) header(a *App, snapshot func() placeSnapshot) {
 			ui.Text(func() string { return fmt.Sprint(snapshot().counts.Needs) }).Style(
 				Type("mono.small").Style(), style.TextColor(a.paint("state.attn")), style.Shrink(0))
 		})
+		ui.Text(func() string { return snapshot().status }).Role(ui.RoleStatus).
+			Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")), style.SingleLine(true))
+		if v.kind == RouteTimeline {
+			// A new stamp must not move the entire event viewport to make room
+			// for the old receipt. Keep it inside the fixed-height heading.
+			ui.Text(func() string { return placeReceiptLabel(snapshot().freshness) }).
+				Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")), style.SingleLine(true))
+		}
 	})
-	ui.Show(func() bool { return snapshot().subtitle != "" || snapshot().freshness.Present }, func() {
+	ui.Show(func() bool {
+		return snapshot().subtitle != "" || v.kind != RouteTimeline && snapshot().freshness.Present
+	}, func() {
 		ui.Row().Style(style.Height(22), style.Gap(12), style.PaddingX(12), style.Align(style.Center)).Children(func() {
 			ui.Text(func() string { return snapshot().subtitle }).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
-			ui.Text(func() string {
-				if at := snapshot().freshness; at.Present {
-					return "as of " + time.UnixMilli(at.Millis).Format("15:04")
-				}
-				return ""
-			}).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
+			ui.Text(func() string { return placeReceiptLabel(snapshot().freshness) }).Style(Type("ui.small").Style(), style.TextColor(a.paint("fg.alt")))
 		})
 	})
+}
+
+func placeReceiptLabel(at client.Stamp) string {
+	if at.Present {
+		return "as of " + time.UnixMilli(at.Millis).Format("15:04")
+	}
+	return ""
 }
 
 func (v *placeView) empty(a *App, snapshot func() placeSnapshot) {
@@ -244,7 +265,7 @@ func (v *placeView) empty(a *App, snapshot func() placeSnapshot) {
 		})
 		ui.DynamicOn(func() string {
 			s, f := snapshot(), pref.Get().Filter
-			if s.empty == "" || s.empty == nothingReceived || s.counts.Failed > 0 || f == (PlaceFilter{}) {
+			if s.empty == "" || s.pending || s.counts.Failed > 0 || f == (PlaceFilter{}) {
 				return ""
 			}
 			if f.State != "" {
@@ -269,6 +290,9 @@ func (v *placeView) sinceLine(a *App, clock func() time.Time) {
 		}
 		f := facts.Get()
 		out := []string{"◷", "Since " + time.UnixMilli(s.Base.Millis).In(clock().Location()).Format("15:04") + " on this device", "away " + placeDuration(s.AwayMS)}
+		if f.Pending {
+			out = append(out, "counts "+activityStale)
+		}
 		if f.Decisions > 0 {
 			out = append(out, fmt.Sprintf("%d new for you", f.Decisions))
 		}
@@ -310,7 +334,7 @@ func (v *placeView) sinceLine(a *App, clock func() time.Time) {
 func rowAt(rows []placeRow, t Target) int {
 	return slices.IndexFunc(rows, func(r placeRow) bool { return r.stop() && r.key.target == t })
 }
-func (v *placeView) reconcile(a *App, rows, before []placeRow) {
+func (v *placeView) reconcile(a *App, rows, before []placeRow, pending bool) {
 	if !a.CursorActive(StageRegion) {
 		return
 	}
@@ -319,6 +343,14 @@ func (v *placeView) reconcile(a *App, rows, before []placeRow) {
 		return
 	}
 	at := rowAt(before, t)
+	if pending && at < 0 {
+		if t != defaultTarget(Route{Kind: v.kind}) {
+			return // a saved stop may not be in the first reply
+		}
+		if v.kind != RouteHome && v.kind != RouteTimeline {
+			return // don't auto-select from an incomplete initial list
+		}
+	}
 	if at >= 0 && before[at].kind == placeNeed {
 		a.Say("answered elsewhere")
 	}
@@ -338,8 +370,8 @@ func (v *placeView) reconcile(a *App, rows, before []placeRow) {
 	}
 	if i := slices.IndexFunc(rows, placeRow.stop); i >= 0 {
 		v.selectTarget(a, rows[i].key.target, false, false)
-	} else if t != (Route{Kind: v.kind}).target() {
-		a.SetTarget(StageRegion, (Route{Kind: v.kind}).target())
+	} else if t != defaultTarget(Route{Kind: v.kind}) {
+		a.SetTarget(StageRegion, defaultTarget(Route{Kind: v.kind}))
 	}
 }
 
@@ -483,7 +515,7 @@ func (v *placeView) hide(a *App, r Run) {
 	default:
 		return
 	}
-	v.reconcile(a, v.items.Peek(), rows)
+	v.reconcile(a, v.items.Peek(), rows, false)
 	pref := p.places[v.kind].Peek()
 	pref.Cursor = a.Target(StageRegion)
 	p.update(a, v.kind, pref)
@@ -604,7 +636,7 @@ func (v *placeView) builtin(a *App, r Run) bool {
 					return false
 				}
 				v.selectTarget(a, t, true, false)
-				a.left(spot{route: r.Route, target: r.Target})
+				a.left(spot{Route: r.Route, Target: r.Target})
 				return true
 			})
 		}
@@ -666,7 +698,7 @@ func (v *placeView) mountPeek(a *App, inFloat bool) {
 	if inFloat {
 		ui.Watch(func() Target { return shown.Get().key.target }, func(t, _ Target) { a.SetTarget(FloatRegion, t) })
 	}
-	ui.DynamicOn(func() convItem { return shown.Get().change }, func(item convItem) { changePeek(a, item) })
+	ui.DynamicOn(func() conversations.Item { return shown.Get().change }, func(item conversations.Item) { changePeek(a, item) })
 	v.owner.Peek(a, func() PlacePeek {
 		r := shown.Get()
 		return PlacePeek{Target: r.key.target, Conversation: r.conv, Decision: r.decision, Title: r.title, Kind: r.extension, Text: r.detail, At: r.at, ByTask: r.byTask}
@@ -679,9 +711,10 @@ func (v *placeView) pageOlder(a *App) {
 	// after paint, and the client owns cursors, in-flight and end-of-log state.
 	loaded := a.Model.SelectFunc(func(m *client.Model) []client.ConvRef {
 		var refs []client.ConvRef
+		id := p.Filter(v.kind).Project
 		for _, pr := range m.Projects {
 			c := pr.Timeline
-			if (p.Filter(v.kind).Project == "" || pr.ID == p.Filter(v.kind).Project) && c.StreamLive && c.Ref.ID != 0 && !c.OlderDone && !c.OlderPending {
+			if (id == "" || pr.ID == id) && c.Ref.ID != 0 && len(c.Entries) > 0 && m.EventsCurrent(pr.ID) && !c.OlderDone && !c.OlderPending {
 				refs = append(refs, c.Ref)
 			}
 		}

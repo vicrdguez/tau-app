@@ -1,4 +1,4 @@
-package app
+package metrics
 
 import (
 	"cmp"
@@ -14,91 +14,6 @@ import (
 	"tau/internal/client"
 	"tau/internal/content"
 )
-
-type metricChart struct {
-	Project client.ProjectID
-	Metric  client.MetricName
-	Range   client.MetricRange
-	By      string
-	Filters map[string]client.Scalar // immutable once part of a chart
-	Plot    metricPlot               // zero: follow the kind's default
-}
-
-type metricPlot struct {
-	Stat string `json:"stat"`
-	Mark string `json:"mark"`
-}
-
-func (c metricChart) query(offset int) client.Query {
-	return client.Query{Project: c.Project, Metric: c.Metric, Range: c.Range, OffsetMinutes: offset}
-}
-
-type metricRangeSpec struct {
-	id, words, bucket, refresh string
-	minutes, n                 int
-}
-
-var metricRanges = [...]metricRangeSpec{
-	client.Hour1:   {"1h", "last hour", "1 min", "10 s", 1, 60},
-	client.Hours24: {"24h", "last 24 hours", "15 min", "1 min", 15, 96},
-	client.Days7:   {"7d", "last 7 days", "2 h", "5 min", 120, 84},
-}
-
-func metricPlots(kind string) []metricPlot {
-	switch kind {
-	case "counter":
-		return []metricPlot{{"total", "bars"}, {"total", "line"}, {"count", "bars"}}
-	case "histogram":
-		return []metricPlot{{"mean", "band"}, {"mean", "line"}, {"min", "line"}, {"max", "line"}, {"count", "bars"}, {"total", "bars"}}
-	case "upDownCounter":
-		return []metricPlot{{"total", "bars"}, {"total", "line"}}
-	default:
-		return nil
-	}
-}
-
-func (p metricPlot) inUse(kind string) metricPlot {
-	ps := metricPlots(kind)
-	if len(ps) != 0 && !slices.Contains(ps, p) {
-		return ps[0]
-	}
-	return p
-}
-
-func metricPlotWords(p metricPlot, kind string, r client.MetricRange) string {
-	used := p.inUse(kind)
-	if used == (metricPlot{}) {
-		return "default"
-	}
-	stat := used.Stat
-	if kind == "upDownCounter" {
-		stat = "net change"
-	}
-	mark := " as " + used.Mark
-	if used.Mark == "line" {
-		mark = " as a line"
-	} else if used.Mark == "band" {
-		mark = " over min to max"
-	}
-	lead := ""
-	if p != used {
-		lead = "default: "
-	}
-	return lead + stat + " per " + metricRanges[r].bucket + mark
-}
-
-func metricLimits(kind string) string {
-	switch kind {
-	case "counter":
-		return "A counter keeps totals per bucket. It can't show the value of one measurement or a rate finer than a bucket."
-	case "histogram":
-		return "A histogram keeps count, sum, min and max. It can't show percentiles, a median or the distribution's shape."
-	case "upDownCounter":
-		return "An upDownCounter keeps net change. It can't show the level (for example, tasks active now)."
-	default:
-		return "The server hasn't described how this metric was measured."
-	}
-}
 
 // A nil count is a gap. In a populated bucket a nil field is unknown, not 0.
 // Numbers are immutable: they retain the server's decimals through merging and
@@ -184,7 +99,7 @@ func newMetricWindow(q client.Query, at client.Stamp) metricWindow {
 	step := int64(r.minutes) * 60_000
 	local := at.Millis + int64(q.OffsetMinutes)*60_000
 	rem := (local%step + step) % step
-	return metricWindow{at.Millis - rem - int64(r.n-1)*step, step, r.n, time.FixedZone("", q.OffsetMinutes*60)}
+	return metricWindow{at.Millis - rem - int64(r.Buckets-1)*step, step, r.Buckets, time.FixedZone("", q.OffsetMinutes*60)}
 }
 
 func (w metricWindow) at(i int) time.Time {
@@ -262,21 +177,21 @@ type metricTrack struct {
 }
 
 type metricCut struct {
-	chart      metricChart
+	chart      Chart
 	window     metricWindow
 	kind, unit string
-	plot       metricPlot
+	plot       Plot
 	all        metricTrack
 	strips     []metricTrack
 }
 
-func (cube metricCube) cut(c metricChart, kind, unit string) metricCut {
+func (cube metricCube) cut(c Chart, kind, unit string) metricCut {
 	d := metricCut{chart: c, window: cube.window, kind: kind, unit: unit, plot: c.Plot.inUse(kind)}
 	d.all.cells = make([]metricBucket, cube.window.n)
 	strips := map[client.Scalar][]metricBucket{}
 	for set, cells := range cube.sets {
 		attrs := cube.attrs[set]
-		if !metricKeeps(c.Filters, attrs) {
+		if !metricKeeps(c.filters, attrs) {
 			continue
 		}
 		var strip []metricBucket
@@ -397,7 +312,7 @@ func metricValue(v client.Scalar) string {
 		if v.Text == "" {
 			return `""`
 		}
-		return metricPlain(v.Text)
+		return content.Plain(v.Text)
 	case client.NumberScalar:
 		return v.Number
 	case client.BoolScalar:
@@ -407,12 +322,10 @@ func metricValue(v client.Scalar) string {
 	}
 }
 
-func metricPlain(s string) string { return content.Plain(s) }
-
-func metricKept(c metricChart, sep string) string {
+func (c Chart) Kept() string {
 	var parts []string
-	for _, k := range slices.Sorted(maps.Keys(c.Filters)) {
-		parts = append(parts, metricPlain(k)+sep+metricValue(c.Filters[k]))
+	for _, k := range slices.Sorted(maps.Keys(c.filters)) {
+		parts = append(parts, content.Plain(k)+" "+metricValue(c.filters[k]))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -438,18 +351,18 @@ func (d metricCut) summaryLead() string {
 
 func (d metricCut) summary(attrs []string) string {
 	t := d.all.total
-	s := d.summaryLead() + " in the " + metricRanges[d.chart.Range].words
-	if len(d.chart.Filters) != 0 {
+	s := d.summaryLead() + " in the " + metricRanges[d.chart.Range].Words
+	if len(d.chart.filters) != 0 {
 		var kept []string
-		for _, k := range slices.Sorted(maps.Keys(d.chart.Filters)) {
-			kept = append(kept, metricPlain(k)+" is "+metricValue(d.chart.Filters[k]))
+		for _, k := range slices.Sorted(maps.Keys(d.chart.filters)) {
+			kept = append(kept, content.Plain(k)+" is "+metricValue(d.chart.filters[k]))
 		}
 		s += " where " + metricList(kept)
 	}
 	var merged []string
 	for _, name := range attrs {
-		if _, kept := d.chart.Filters[name]; !kept && name != d.chart.By {
-			merged = append(merged, metricPlain(name))
+		if _, kept := d.chart.filters[name]; !kept && name != d.chart.By {
+			merged = append(merged, content.Plain(name))
 		}
 	}
 	if len(merged) > 0 {
@@ -537,7 +450,7 @@ func (d metricCut) readout(i int, key client.Scalar) string {
 	}
 	value := describe(d.all.cells[i])
 	if row := slices.IndexFunc(d.strips, func(row metricTrack) bool { return row.key == key }); row >= 0 {
-		value = metricValue(key) + " " + describe(d.strips[row].cells[i]) + " · every " + metricPlain(d.chart.By) + " " + value
+		value = metricValue(key) + " " + describe(d.strips[row].cells[i]) + " · every " + content.Plain(d.chart.By) + " " + value
 	}
 	if i == d.window.n-1 {
 		value = "so far " + value
@@ -577,7 +490,7 @@ func metricAmount(n *big.Rat, unit string) string {
 		// Do not print a nonzero value as 0 on float conversion.
 		s := new(big.Float).SetRat(n).Text('e', 2)
 		if unit != "" {
-			s += " " + metricPlain(unit)
+			s += " " + content.Plain(unit)
 		}
 		return s
 	}
@@ -666,7 +579,7 @@ func metricSpace(s string) string {
 	if s == "" {
 		return ""
 	}
-	return " " + metricPlain(s)
+	return " " + content.Plain(s)
 }
 
 func metricDigits(v float64) string {

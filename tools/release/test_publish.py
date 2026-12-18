@@ -319,19 +319,22 @@ class PublishCLI(unittest.TestCase):
         self.rejected("RELEASE_ARTIFACT_SHA256", RELEASE_ARTIFACT_SHA256="{")
         self.rejected("RELEASE_ARTIFACT_SHA256", RELEASE_ARTIFACT_SHA256="{}")
         path.unlink()
-        self.rejected(self.apk)
+        self.rejected(f"release publisher: artifact inventory differs in {self.artifacts}: "
+                      f"missing={[self.apk]}, extra=[]\n")
+        not_regular = f"release publisher: {self.apk} must be a regular file, not a directory or symlink\n"
         path.mkdir()
-        self.rejected(self.apk)
+        self.rejected(not_regular)
         path.rmdir()
         identical = self.work / "identical.apk"
         identical.write_bytes(self.payloads[self.apk])
         path.symlink_to(identical)
-        self.rejected(self.apk)
+        self.rejected(not_regular)
         path.unlink()
+        empty_or_changed = f"release publisher: {self.apk} is empty or differs from the verified job's SHA-256\n"
         path.write_bytes(b"")
-        self.rejected(self.apk)
+        self.rejected(empty_or_changed)
         path.write_bytes(b"same name, not the verified apk")
-        self.rejected(self.apk)
+        self.rejected(empty_or_changed)
         path.write_bytes(self.payloads[self.apk])
         (self.artifacts / "SHA256SUMS").write_text("untrusted check file")
         self.rejected("SHA256SUMS")

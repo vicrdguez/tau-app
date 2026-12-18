@@ -32,6 +32,7 @@ type noteTarget struct{ Start, End int }
 
 type decisionPassage struct {
 	target  noteTarget
+	inline  inlineDecisionFigure
 	figures []decisionFigure
 }
 
@@ -46,11 +47,10 @@ func newDecisionBasis(row client.Decision) *decisionBasis {
 	}
 	doc := parser.New(content.MarkdownExtensions)
 	doc.Set(basis.source)
-	for i := range doc.Children(0) {
-		start, end := content.BlockBytes(doc, i)
-		if start < end {
-			basis.passages = append(basis.passages, decisionPassage{noteTarget{start, end}, passageFigures(doc, i)})
-		}
+	for p := range content.Passages(doc) {
+		basis.passages = append(basis.passages, decisionPassage{
+			target: noteTarget(p.ByteSpan), inline: standaloneFigure(doc, p.Block), figures: passageFigures(doc, p.Block),
+		})
 	}
 	return basis
 }

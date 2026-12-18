@@ -19,23 +19,26 @@ func markdownDocument(src string) *parser.Document {
 // prose. Byte ranges always refer to the original document.
 func markdownBlocks(src string) []MarkdownBlock {
 	visible, _ := content.Clip(src)
-	return markdownBlocksIn(markdownDocument(visible))
+	return markdownBlocksIn(markdownDocument(visible), false)
 }
 
-func markdownBlocksIn(d *parser.Document) []MarkdownBlock {
+func markdownBlocksIn(d *parser.Document, figures bool) []MarkdownBlock {
 	visible := d.Source()
 	var out []MarkdownBlock
 	previous := parser.Root
-	for i := range d.Children(0) {
-		a, z := content.BlockBytes(d, i)
-		if a == z || d.Block(i).Kind == parser.Paragraph && d.LineCount(i) == 0 {
+	for p := range content.Passages(d) {
+		kind := d.Block(p.Block).Kind
+		if kind == parser.Paragraph && d.LineCount(p.Block) == 0 {
 			continue
 		}
-		kind := d.Block(i).Kind
-		out = append(out, MarkdownBlock{
-			Range: MarkdownRange{a, z}, Kind: kind, raw: visible[a:z],
-			Text: readerBlockText(d, i), gap: markdownGap(previous, kind, false),
-		})
+		b := MarkdownBlock{
+			Range: MarkdownRange(p.ByteSpan), Kind: kind, raw: visible[p.Start:p.End],
+			Text: readerBlockText(d, p.Block), gap: markdownGap(previous, kind, false),
+		}
+		if figures {
+			b.figure = publishedFigure(d, p.Block)
+		}
+		out = append(out, b)
 		previous = kind
 	}
 	return out
@@ -71,7 +74,7 @@ func readerInlineText(n parser.Inline) string {
 func (s *MarkdownSurface) ConfirmBlock(start int) bool {
 	blocks := s.Blocks()
 	if i := basisBlock(blocks, start); i >= 0 {
-		return s.requestLink(firstMarkdownLink(blocks[i].raw))
+		return s.requestLink(firstMarkdownLink(blocks[i].raw + blocks[i].referenceContext))
 	}
 	return false
 }

@@ -84,7 +84,7 @@ func TestSidebarFoldPointerKeepsStartEditor(t *testing.T) {
 func TestSidebarFoldNavigation(t *testing.T) {
 	server := workspaceServer(t, foldWorkspace)
 	profile := local.Memory()
-	places := NewListPlaces(PlaceOptions{Server: server})
+	places := newTestListPlaces(server, PlaceOptions{})
 	peek := func(_ *App, read func() PlacePeek) { ui.Text(func() string { return "Peek: " + read().Title }) }
 	tt, a, _ := workspaceTest(t, 1280, server, workD, foldModel(), WorkspaceOptions{Places: places, Peek: peek}, nil,
 		func(o *ShellOptions) { InstallCommands(o, profile) })
@@ -95,7 +95,7 @@ func TestSidebarFoldNavigation(t *testing.T) {
 	press("<C-h>za")
 	box := foldHeading(t, tt, "alpha", false)
 	alpha := a.Target(SidebarRegion)
-	if alpha == project.target() || alpha == workD.target() || a.Route() != workD || a.Focus() != SidebarRegion {
+	if alpha == defaultTarget(project) || alpha == defaultTarget(workD) || a.Route() != workD || a.Focus() != SidebarRegion {
 		t.Fatalf("za did not replace the pinned item with a distinct heading: %+v", alpha)
 	}
 	for _, fragment := range []string{"Review the failed migration", "Confirm the compatibility decision"} {
@@ -164,7 +164,7 @@ func TestSidebarFoldNavigation(t *testing.T) {
 	at(alpha) // expanding keeps the heading under the cursor
 	foldHeading(t, tt, "alpha", true)
 	press("j")
-	at(workA.target())
+	at(defaultTarget(workA))
 	press("]g[g")
 	at(alpha)
 	press("l")
@@ -180,7 +180,7 @@ func TestSidebarFoldNavigation(t *testing.T) {
 		press("j")
 	}
 	tt.Advance(350 * time.Millisecond)
-	if a.Focus() != FloatRegion || a.Target(SidebarRegion) != foldGamma.target() || !tt.HasExactText("Peek: Review the Gamma follow-up") {
+	if a.Focus() != FloatRegion || a.Target(SidebarRegion) != defaultTarget(foldGamma) || !tt.HasExactText("Peek: Review the Gamma follow-up") {
 		t.Fatalf("Peek j did not skip folded Beta: %q", tt.Texts())
 	}
 	for range 3 {
@@ -212,14 +212,14 @@ func TestSidebarFoldCloseAndJump(t *testing.T) {
 	press := func(s string) { coveragePress(t, tt, s) }
 	home := Route{Kind: RouteHome}
 	press("<C-h>2]gj")
-	foldAt(t, a, workB.target(), home)
+	foldAt(t, a, defaultTarget(workB), home)
 	gs(tt)
 	typeHint(tt, hintAt(t, tt, a, "Server")) // creates a jump from Beta's item
 	tt.ClickAt(foldHeading(t, tt, "beta", true).Center())
 	press("<C-o>")
 	foldHeading(t, tt, "beta", false)
 	beta := a.Target(SidebarRegion)
-	if beta == workB.target() || beta == (Target{Sidebar: SidebarServer}) {
+	if beta == defaultTarget(workB) || beta == (Target{Sidebar: SidebarServer}) {
 		t.Fatal("jump to a now-hidden child didn't land on its heading")
 	}
 	press("x") // Beta is a context-only heading
@@ -286,7 +286,7 @@ func TestSidebarFoldWorkspaceRestart(t *testing.T) {
 	foldHeading(t, tt, "beta", false)
 	requireResizeLayout(t, tt, 248, 248, 1032)
 	coveragePress(t, tt, "<C-h>zaj")
-	foldAt(t, a, workB.target(), workB)
+	foldAt(t, a, defaultTarget(workB), workB)
 	if !tt.HasExactText("Renamed while folded #7") {
 		t.Fatal("folding stopped background label retention")
 	}

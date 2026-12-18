@@ -1,10 +1,8 @@
 package app
 
 import (
-	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,20 +21,28 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 	}
 	return map[keys.CommandID]Handler{
 		"recover.retry": wrap(func(v *conversationView, r Run) {
-			if err := v.slot.opts.Client.Retry(r.Target.Write); err != nil {
-				v.a.Say(err.Error())
-			}
+			v.retryWrite(r.Target.Write)
 		}),
 		"composer.focus":    wrap(func(v *conversationView, _ Run) { v.compose() }),
 		"composer.send":     wrap(func(v *conversationView, _ Run) { v.sendInput(v.drawnMode) }),
 		"composer.followup": wrap(func(v *conversationView, _ Run) { v.sendInput(client.FollowUp) }),
-		"float.close":       wrap(func(v *conversationView, _ Run) { v.leaveVisual(); v.focusReader() }),
-		"conv.stop": wrap(func(v *conversationView, r Run) {
-			if v.sendWrite(client.Stop{Conv: v.ref, Task: r.Target.Task}) {
-				v.stopped.Set(r.Target.Task)
+		"float.close": wrap(func(v *conversationView, _ Run) {
+			if v.historyActive() {
+				v.closeAssistantHistory(0)
+			} else {
+				v.leaveVisual()
+				v.focusReader()
 			}
 		}),
-		"conv.continue":  wrap(func(v *conversationView, _ Run) { v.sendWrite(client.Continue{Conv: v.ref}) }),
+		"assistant.history":      wrap(func(v *conversationView, _ Run) { v.openAssistantHistory() }),
+		"assistant.history_move": wrap(func(v *conversationView, r Run) { v.moveAssistantHistory(r) }),
+		"assistant.history_jump": wrap(func(v *conversationView, _ Run) {
+			if v.history != nil {
+				v.closeAssistantHistory(v.history.chosen.Peek())
+			}
+		}),
+		"conv.stop":      wrap(func(v *conversationView, r Run) { v.runControl("conv.stop", r.Target) }),
+		"conv.continue":  wrap(func(v *conversationView, r Run) { v.runControl("conv.continue", r.Target) }),
 		"conv.model":     wrap(func(v *conversationView, r Run) { v.pickModel(r.Target) }),
 		"conv.thinking":  wrap(func(v *conversationView, r Run) { v.pickThinking(r.Target) }),
 		"toggle.details": wrap(func(v *conversationView, _ Run) { v.toggleDetails() }),
@@ -58,12 +64,18 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 			case "zM":
 				v.reader.FoldAll(false)
 			default:
-				v.reader.Activate(p)
+				if p.Stop.Kind != ReaderDeferred {
+					v.reader.Activate(p)
+				}
 			}
 		}),
-		"message.next":  wrap(func(v *conversationView, r Run) { v.moveTo(pinnedCount(r), ReaderMessages, r.Target.Stop) }),
-		"toolcall.next": wrap(func(v *conversationView, r Run) { v.moveTo(pinnedCount(r), ReaderTools, r.Target.Stop) }),
-		"yank":          wrap(func(v *conversationView, r Run) { v.yankBlocks(r) }),
+		"message.next": wrap(func(v *conversationView, r Run) {
+			v.reader.Move(pinnedCount(r), ReaderMessages, r.Target.Stop)
+		}),
+		"toolcall.next": wrap(func(v *conversationView, r Run) {
+			v.reader.Move(pinnedCount(r), ReaderTools, r.Target.Stop)
+		}),
+		"yank": wrap(func(v *conversationView, r Run) { v.yankBlocks(r) }),
 		"yank.clipboard": wrap(func(v *conversationView, r Run) {
 			if v.composing.Peek() {
 				// The ModalField consumes the pending Vim operator and owns its
@@ -94,7 +106,9 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 		}),
 		"decision.next": wrap(func(v *conversationView, r Run) { v.nextDecision(r) }),
 		"link.external": wrap(func(v *conversationView, r Run) {
-			if !v.linkAt(r.Target.Stop) {
+			if dest := v.reader.FirstLink(r.Target.Stop); dest != "" {
+				v.confirmLink(r.Target.Stop, dest)
+			} else {
 				v.a.Say("no openable link in this block")
 			}
 		}),
@@ -103,11 +117,57 @@ func (s *conversationSlot) commands() map[keys.CommandID]Handler {
 
 func (s *conversationSlot) why(a *App, r Run) string {
 	v := s.view(a, r.Route)
+	if r.Command == "assistant.history" {
+		switch {
+		case !s.assistant:
+			// Q is a no-op in project readers. The command catalogue still
+			// explains why the action is unavailable here.
+			if len(r.Keys) == 0 {
+				return "only in Tau Assistant"
+			}
+			return ""
+		case v == nil || v.reader == nil:
+			return "no messages to read yet"
+		case v.stage.scope.Get() != (keyScope{keys.Conversation, keys.Normal}) || v.composing.Get():
+			return "only in the Normal reader"
+		}
+	}
 	if v == nil {
 		if r.Command == "conv.stop" || r.Command == "conv.continue" || r.Command == "conv.model" || r.Command == "conv.thinking" {
 			return "conversation is not open"
 		}
 		return ""
+	}
+	if v.historyActive() {
+		switch r.Command {
+		case "peek", "yank", "yank.clipboard", "goto.linked", "decision.next", "hint.pane":
+			return "close History to read the conversation"
+		case "assistant.history_jump":
+			if v.history == nil || v.history.chosen.Get() == 0 {
+				return "no message selected"
+			}
+		}
+	}
+	if s.assistant {
+		switch r.Command {
+		case "conv.thinking", "toggle.details", "decision.next", "goto.linked":
+			return "not available in Tau Assistant"
+		case "composer.send", "composer.followup":
+			if v.slot.opts.Drafts.loadErr != nil {
+				return "could not read composer drafts"
+			}
+			return v.assistantSendWhy()
+		}
+		if v.reader == nil {
+			switch r.Command {
+			case "toggle.follow", "list.open", "fold.toggle", "message.next", "toolcall.next", "link.external", "yank":
+				return "no messages to read yet"
+			case "peek", "yank.clipboard":
+				if !v.composing.Get() {
+					return "no messages to read yet"
+				}
+			}
+		}
 	}
 	switch r.Command {
 	case "conv.stop", "conv.continue":
@@ -116,9 +176,11 @@ func (s *conversationSlot) why(a *App, r Run) string {
 		}
 		return v.whyRun(r.Command, r.Target.Task)
 	case "conv.model", "conv.thinking":
-		return v.modelWhy()
+		if !s.assistant {
+			return v.modelWhy()
+		}
 	case "goto.linked":
-		if r.Target.Stop.selectable() && !v.hasStop(r.Target.Stop) {
+		if r.Target.Stop.selectable() && !v.reader.HasStop(r.Target.Stop) {
 			return "that transcript stop is no longer shown"
 		}
 	case "recover.retry":
@@ -144,7 +206,7 @@ func (s *conversationSlot) why(a *App, r Run) string {
 		if r.Command == "fold.toggle" && (sequence(r) == "zR" || sequence(r) == "zM") {
 			return ""
 		}
-		if r.Target.Conv != v.ref || !v.hasStop(r.Target.Stop) {
+		if r.Target.Conv != v.ref || !v.reader.HasStop(r.Target.Stop) {
 			return "that transcript stop is no longer shown"
 		}
 	}
@@ -159,6 +221,9 @@ func (v *conversationView) whyRun(cmd keys.CommandID, task client.TaskID) string
 	if !f.authorized {
 		return "not authorized to write"
 	}
+	if v.slot.assistant && !f.writeReady {
+		return "shared chat is read-only"
+	}
 	if task == 0 || task != f.run.Task {
 		return "the run has changed"
 	}
@@ -169,10 +234,43 @@ func (v *conversationView) whyRun(cmd keys.CommandID, task client.TaskID) string
 		if v.stopped.Get() == task {
 			return "stop already sent for this run"
 		}
-	} else if f.run.State != client.Failed && f.run.State != client.Stopped {
-		return "no failed or stopped run"
+	} else {
+		if f.run.State != client.Failed && f.run.State != client.Stopped {
+			return "no failed or stopped run"
+		}
+		if v.slot.assistant && !f.inputReady {
+			return "Continue needs a ready shared model"
+		}
 	}
 	return ""
+}
+
+func (v *conversationView) runControl(cmd keys.CommandID, t Target) {
+	if v.slot.view(v.a, v.stage.route) != v || t.Conv != v.ref {
+		return
+	}
+	if why := v.whyRun(cmd, t.Task); why != "" {
+		v.a.Say(why)
+		return
+	}
+	if cmd == "conv.stop" {
+		if v.sendWrite(client.Stop{Conv: v.ref, Task: t.Task}) {
+			v.stopped.Set(t.Task)
+		}
+	} else {
+		v.sendWrite(client.Continue{Conv: v.ref})
+	}
+}
+
+func (v *conversationView) retryWrite(id client.WriteID) {
+	if v.slot.assistant && (v.slot.view(v.a, v.stage.route) != v || !slices.ContainsFunc(v.a.Model.Peek().Outbox, func(p client.Pending) bool {
+		return p.Conv == v.ref && p.ID == id && p.CanRetry
+	})) {
+		return
+	}
+	if err := v.slot.opts.Client.Retry(id); err != nil {
+		v.a.Say(err.Error())
+	}
 }
 
 func sequence(r Run) string { return strings.Join(keysToStrings(r.Keys), "") }
@@ -187,41 +285,8 @@ func pinnedCount(r Run) int {
 
 func (v *conversationView) pin(t Target) ReaderPin { return ReaderPin{Ref: t.Conv, Stop: t.Stop} }
 
-func (v *conversationView) rowAt(stop ReaderStop) (item, bool) {
-	if v.reader != nil && stop.selectable() {
-		rows := v.reader.visible.Peek()
-		if at := slices.IndexFunc(rows, func(row item) bool { return row.Key == stop }); at >= 0 {
-			return rows[at], true
-		}
-	}
-	return item{}, false
-}
-
-func (v *conversationView) hasStop(stop ReaderStop) bool { _, ok := v.rowAt(stop); return ok }
-
-func (v *conversationView) reveal(stop ReaderStop, align style.Alignment) bool {
-	if v.reader == nil || !v.reader.list.Valid() || !stop.selectable() {
-		return false
-	}
-	if i := v.reader.index(stop); i >= 0 {
-		first, last := v.reader.list.Visible()
-		if i < first || i >= last || align != style.End {
-			v.reader.list.ScrollTo(i, align)
-		}
-		return true
-	}
-	return false
-}
-
-func (v *conversationView) moveTo(n int, kind ReaderJump, from ReaderStop) bool {
-	if from.selectable() && from != v.reader.Cursor().Stop && !v.reader.Select(from) {
-		return false
-	}
-	return v.reader.Move(n, kind)
-}
-
 func (v *conversationView) openDetail(t Target) bool {
-	if t.Stop.selectable() {
+	if v.slot.assistant || t.Stop.selectable() {
 		return false
 	}
 	if t.Conv != v.ref {
@@ -249,15 +314,12 @@ func (v *conversationView) goRelated(t Target) bool {
 	if v.openDetail(t) {
 		return true
 	}
-	row, ok := v.rowAt(t.Stop)
-	if !ok {
-		return false
+	decision, related := v.reader.Related(t.Stop)
+	if decision != (client.DecisionRef{}) {
+		return v.a.Show(Route{Kind: RouteDecision, Decision: decision})
 	}
-	if row.Entry.Decision != (client.DecisionRef{}) {
-		return v.a.Show(Route{Kind: RouteDecision, Decision: row.Entry.Decision})
-	}
-	if row.Entry.Related != (client.ConvRef{}) && row.Entry.Related != v.ref {
-		return v.a.Show(Route{Kind: RouteConversation, Conversation: row.Entry.Related})
+	if related != (client.ConvRef{}) && related != v.ref {
+		return v.a.Show(Route{Kind: RouteConversation, Conversation: related})
 	}
 	return false
 }
@@ -281,185 +343,66 @@ func (v *conversationView) nextDecision(r Run) {
 }
 
 func (v *conversationView) leaveVisual() {
-	if v.selection.Peek().selectable() {
-		v.selection.Set(ReaderStop{})
+	if v.reader != nil && v.reader.EndVisual() {
 		v.a.SetScope(StageRegion, keys.Conversation, keys.Normal)
 	}
 }
 
-func blockRange(rows []item, from, to ReaderStop) []item {
-	if !from.selectable() || !to.selectable() {
-		return nil
-	}
-	a := slices.IndexFunc(rows, func(row item) bool { return row.Key == from })
-	b := slices.IndexFunc(rows, func(row item) bool { return row.Key == to })
-	if a < 0 || b < 0 {
-		return nil
-	}
-	return rows[min(a, b) : max(a, b)+1]
-}
-
-func (v *conversationView) isVisualStop(s ReaderStop) bool {
-	anchor := v.selection.Get()
-	if !anchor.selectable() || v.reader == nil {
-		return false
-	}
-	return slices.ContainsFunc(blockRange(v.reader.visible.Get(), anchor, v.reader.cursor.Get()), func(row item) bool {
-		return row.Key == s
-	})
-}
-
-func (v *conversationView) rowSource(row item) string {
-	switch row.Key.Kind {
-	case ReaderTool:
-		if row.Outcome == toolRunning {
-			for _, t := range v.reader.convModel().Tools {
-				if t.Call == row.Key.Call {
-					return t.Output
-				}
-			}
-		}
-		if row.Output != "" {
-			return row.Output
-		}
-		return row.Block.Arguments
-	case ReaderToolGroup:
-		return row.Label
-	case ReaderHead:
-		if row.Entry.Kind == client.Record {
-			return row.Entry.Data
-		}
-		if row.Entry.Kind == client.Input {
-			return "input"
-		}
-		return "agent"
-	default:
-		if row.Source != "" {
-			return row.Source
-		}
-		return row.Label
-	}
-}
-
-func (r *ConversationReader) convModel() client.Conv {
-	m := r.store.Peek()
-	return r.conv(&m)
-}
-
 func (v *conversationView) yankBlocks(r Run) {
-	stop := r.Target.Stop
-	if anchor := v.selection.Peek(); anchor.selectable() {
-		v.copyBlocks(anchor, stop)
+	if source, active, incomplete := v.reader.VisualSource(r.Target.Stop); active {
+		if incomplete {
+			v.a.Say("Not copied: selection contains an entry that isn't loaded")
+		} else if source != "" {
+			v.a.ctx.WriteClipboard(source)
+		}
 		v.leaveVisual()
 		return
 	}
-	row, ok := v.rowAt(stop)
-	if !ok {
+	stop := r.Target.Stop
+	if stop.Kind == ReaderDeferred {
+		v.a.Say("Not copied: entry isn't loaded")
 		return
 	}
-	source := v.rowSource(row)
+	kind := ReaderBlockSource
 	switch sequence(r) {
-	case "yim", "yam":
-		source = v.messageSource(stop, sequence(r) == "yam")
 	case "yy":
-		if stop.Kind == ReaderHead {
-			source = v.messageSource(stop, false)
-		}
-	case "yip", "yap":
-		if stop.Kind != ReaderText {
-			return
-		}
-		if sequence(r) == "yap" {
-			// Around-paragraph takes following whitespace, never preceding whitespace.
-			document := row.Block.Text
-			rest := document[row.Start+len(source):]
-			source = document[row.Start : len(document)-len(strings.TrimLeftFunc(rest, unicode.IsSpace))]
-		}
+		kind = ReaderLineSource
+	case "yim":
+		kind = ReaderInnerMessage
+	case "yam":
+		kind = ReaderAroundMessage
+	case "yip":
+		kind = ReaderInnerParagraph
+	case "yap":
+		kind = ReaderAroundParagraph
 	}
-	if source != "" {
+	if source, partial := v.reader.Source(stop, kind); source != "" {
 		v.a.ctx.WriteClipboard(source)
-	}
-}
-
-// A message is an input, a record or an agent turn. Its text comes from the
-// original parts, not the displayed rows (which can be clipped or folded).
-func (v *conversationView) messageSource(stop ReaderStop, around bool) string {
-	rows := v.reader.rows.Peek()
-	at := slices.IndexFunc(rows, func(row item) bool { return row.Key == stop })
-	if at < 0 {
-		return ""
-	}
-	for at > 0 && rows[at].Key.Kind != ReaderHead && !rows[at-1].EndMessage {
-		at--
-	}
-	if rows[at].Key.Kind != ReaderHead {
-		return ""
-	}
-	entries := map[client.EntryID]bool{}
-	for _, row := range rows[at:] {
-		if row.Entry.ID != 0 {
-			entries[row.Entry.ID] = true
+		if partial {
+			v.a.Say("Copied loaded message text only · some entries aren't loaded")
 		}
-		if row.EndMessage {
-			break
-		}
-	}
-	var parts []string
-	for _, b := range v.reader.convModel().Blocks {
-		if entries[b.Entry] && b.Kind == client.TextBlock {
-			text := b.Text
-			if !around {
-				text = strings.TrimRightFunc(text, unicode.IsSpace)
-			}
-			parts = append(parts, text)
-		}
-	}
-	return strings.Join(parts, "\n\n")
-}
-
-func (v *conversationView) copyBlocks(from, to ReaderStop) {
-	var out strings.Builder
-	var prev item
-	for _, row := range blockRange(v.reader.visible.Peek(), from, to) {
-		if !row.Key.selectable() {
-			continue
-		}
-		source := v.rowSource(row)
-		if source == "" {
-			continue
-		}
-		if out.Len() != 0 {
-			// Consecutive Markdown blocks from one part retain the original
-			// separator. Independent transcript stops have no shared source.
-			if prev.Key.Kind == ReaderText && row.Key.Kind == ReaderText &&
-				prev.Key.Entry == row.Key.Entry && prev.Key.Block == row.Key.Block {
-				out.WriteString(row.Block.Text[prev.Start+len(prev.Source) : row.Start])
-			} else {
-				out.WriteByte('\n')
-			}
-		}
-		out.WriteString(source)
-		prev = row
-	}
-	if out.Len() != 0 {
-		v.a.ctx.WriteClipboard(out.String())
 	}
 }
 
 func (v *conversationView) builtin(r Run) bool {
+	key := sequence(r)
+	if v.historyActive() {
+		if key == "<Up>" || key == "<Down>" {
+			v.moveAssistantHistory(r)
+			return true
+		}
+		return false
+	}
 	if v.reader == nil {
 		return false
 	}
-	key, count := sequence(r), int(max(1, r.Count))
-	stop := v.reader.Cursor().Stop
+	count := int(max(1, r.Count))
 	switch key {
 	case "<Esc>":
 		v.leaveVisual()
 		return true
 	case "v", "V":
-		if stop.selectable() && !v.selection.Peek().selectable() {
-			v.selection.Set(stop)
-			v.reader.position.cursor.Set(stop)
+		if v.reader.BeginVisual() {
 			v.a.SetScope(StageRegion, keys.Conversation, keys.Visual)
 		}
 		return true
@@ -470,25 +413,37 @@ func (v *conversationView) builtin(r Run) bool {
 		if key == "k" || key == "<Up>" || key == "{" || key == "<C-u>" {
 			count = -count
 		}
-		v.moveTo(count, ReaderAllStops, r.Target.Stop)
+		v.reader.Move(count, ReaderAllStops, r.Target.Stop)
 	case "gg":
-		v.reader.moveToTop()
+		v.reader.MoveToTop()
 	case "G":
 		v.reader.ScrollToEnd()
-	case "H", "M", "L":
-		v.viewportStop(key)
+	case "H":
+		v.reader.SelectInViewport(style.Start)
+	case "M":
+		v.reader.SelectInViewport(style.Center)
+	case "L":
+		v.reader.SelectInViewport(style.End)
 	case "zz":
-		v.reveal(stop, style.Center)
+		v.reader.AlignCursor(style.Center)
 	case "zt":
-		v.reveal(stop, style.Start)
+		v.reader.AlignCursor(style.Start)
 	case "zb":
-		if at := v.reader.index(stop); at >= 0 {
-			v.reader.list.ScrollTo(at, style.End)
-		}
-	case "<C-f>", "<C-b>", "<C-e>", "<C-y>":
-		v.scrollReader(key, count)
+		v.reader.AlignCursor(style.End)
+	case "<C-f>":
+		v.reader.ScrollPages(count)
+	case "<C-b>":
+		v.reader.ScrollPages(-count)
+	case "<C-e>":
+		v.reader.ScrollLines(count)
+	case "<C-y>":
+		v.reader.ScrollLines(-count)
 	case "/", "?":
-		v.promptSearch("Search conversation", func(q string) {
+		title := "Search conversation"
+		if hasDeferredEntries(v.reader.convModel()) {
+			title = "Search loaded text"
+		}
+		v.promptSearch(title, func(q string) {
 			v.search, v.searchBack = q, key == "?"
 			v.jumpFind(q, v.searchBack, 1)
 		})
@@ -497,44 +452,8 @@ func (v *conversationView) builtin(r Run) bool {
 	default:
 		return false
 	}
-	if v.selection.Peek().selectable() {
-		// Follow can keep the viewport at the end, but newly arrived rows
-		// must not move a Visual endpoint after a key chose it.
-		v.reader.position.cursor.Set(v.reader.Cursor().Stop)
-	}
+	v.reader.PinVisualEndpoint()
 	return true
-}
-
-func (v *conversationView) viewportStop(key string) {
-	first, last := v.reader.list.Visible()
-	rows := v.reader.visible.Peek()
-	var stops []ReaderStop
-	for i := max(0, first); i < min(last, len(rows)); i++ {
-		if s := rows[i].Key; s.selectable() {
-			stops = append(stops, s)
-		}
-	}
-	if len(stops) == 0 {
-		return
-	}
-	i := 0
-	if key == "M" {
-		i = len(stops) / 2
-	} else if key == "L" {
-		i = len(stops) - 1
-	}
-	v.reader.Select(stops[i])
-}
-
-func (v *conversationView) scrollReader(key string, count int) {
-	step := v.reader.list.LayoutBounds().H
-	if key == "<C-e>" || key == "<C-y>" {
-		step = Type("prose").Line
-	}
-	if key == "<C-b>" || key == "<C-y>" {
-		step = -step
-	}
-	v.reader.list.ScrollBy(step * float32(count))
 }
 
 func (v *conversationView) promptSearch(title string, submit func(string)) {
@@ -557,61 +476,12 @@ func (v *conversationView) promptSearch(title string, submit func(string)) {
 
 func (v *conversationView) jumpFind(query string, backward bool, count int) {
 	before := v.a.here()
-	v.find(query, backward, count)
+	if query != "" && !v.reader.Find(query, backward, count) {
+		if hasDeferredEntries(v.reader.convModel()) {
+			v.a.Say("pattern not found in loaded text: " + query)
+		} else {
+			v.a.Say("pattern not found: " + query)
+		}
+	}
 	v.a.left(before)
 }
-
-func (v *conversationView) find(query string, backward bool, count int) {
-	if query == "" {
-		return
-	}
-	var hits []int
-	for i, row := range v.reader.visible.Peek() {
-		if row.Key.selectable() && v.matchesSearch(row, query) {
-			hits = append(hits, i)
-		}
-	}
-	if len(hits) == 0 {
-		v.a.Say("pattern not found: " + query)
-		return
-	}
-	current := v.reader.index(v.reader.Cursor().Stop)
-	at := 0
-	if backward {
-		at = len(hits) - 1
-		for i := len(hits) - 1; i >= 0; i-- {
-			if hits[i] < current {
-				at = i
-				break
-			}
-		}
-		at = ((at-(count-1))%len(hits) + len(hits)) % len(hits)
-	} else {
-		for i, hit := range hits {
-			if hit > current {
-				at = i
-				break
-			}
-		}
-		at = (at + count - 1) % len(hits)
-	}
-	v.reader.Select(v.reader.visible.Peek()[hits[at]].Key)
-}
-
-func (v *conversationView) matchesSearch(row item, query string) bool {
-	source := v.rowSource(row)
-	if strings.Contains(source, query) {
-		return true
-	}
-	if row.Key.Kind == ReaderText {
-		doc := markdownDocument(source)
-		for i := range doc.Children(0) {
-			if strings.Contains(readerBlockText(doc, i), query) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func taskString(t client.TaskID) string { return fmt.Sprint(t) }

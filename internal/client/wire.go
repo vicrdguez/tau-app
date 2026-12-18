@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -22,6 +24,7 @@ const (
 // refusal details there, then post domain values instead of this envelope.
 type wireReply struct {
 	kind          wireOutcome
+	status        int    // HTTP status, unset for Demo and injected replies
 	code, message string // supplied by the server for refused and unknown
 	err           error  // local transport, protocol or unreadable reply
 	result        json.RawMessage
@@ -85,6 +88,19 @@ func parseWireProblem(raw json.RawMessage, kind wireOutcome) wireReply {
 		return wireReply{err: errWireEnvelope}
 	}
 	return wireReply{kind: kind, code: *code, message: *message, detail: problem}
+}
+
+// Only a diagnostic for the exact additional property means the peer
+// doesn't recognize the feature. Other bad requests must remain visible.
+func (r wireReply) rejectsField(path string) bool {
+	if r.status != http.StatusBadRequest || r.kind != wireRefused || r.code != "bad_request" {
+		return false
+	}
+	var problems []Problem
+	found, err := r.decodeDetail("errors", &problems)
+	return found && err == nil && slices.ContainsFunc(problems, func(p Problem) bool {
+		return p.Path == path && p.Keyword == "additionalProperties"
+	})
 }
 
 func (r wireReply) decodeResult(dst any) error {

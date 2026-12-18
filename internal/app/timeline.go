@@ -42,6 +42,28 @@ func eventRows(m *client.Model, project client.ProjectID, group placeSection) []
 	return rows
 }
 
+func timelineLastReceipt(m *client.Model, id client.ProjectID, last client.Stamp) client.Stamp {
+	// A settled snapshot is current without a live Timeline stream. A
+	// standing Timeline subscription that was cut still shows its last
+	// receipt (including on hosts that don't publish project activity).
+	streams := m.StreamStatuses()
+	for _, p := range m.Projects {
+		if id != "" && p.ID != id {
+			continue
+		}
+		at := p.Timeline.ReceivedAt
+		if !at.Present || last.Present && last.Millis <= at.Millis {
+			continue
+		}
+		if !m.EventsCurrent(p.ID) || slices.ContainsFunc(streams, func(s client.StreamStatus) bool {
+			return s.Kind == client.StreamTimeline && s.Project == p.ID && s.Phase != client.StreamLive
+		}) {
+			last = at
+		}
+	}
+	return last
+}
+
 func newestPlaceStamp(a, b client.Stamp) int {
 	if a.Present != b.Present {
 		if a.Present {

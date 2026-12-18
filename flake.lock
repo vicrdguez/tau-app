@@ -40,10 +40,10 @@
       },
       "locked": {
         "lastModified": 1797234658,
-        "narHash": "sha256-HQ7Z+c0CWjNidY0D9VlBMj8NpcYziHmj4aNfrMsd0Z8=",
+        "narHash": "sha256-6+Rqt6zGf97MaHhOqthkW2HDlm2Bu5142WAMRFv6w9U=",
         "owner": "vicrdguez",
         "repo": "tau",
-        "rev": "8071964fc7c06f2a4c9922c4b68c67c3e64be40c",
+        "rev": "4943ca607879ca9c58b7a607acd342df7675d8f2",
         "type": "github"
       },
       "original": {

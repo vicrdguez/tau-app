@@ -130,10 +130,10 @@ func (w *WorkspaceState) serverLineButton(a *App, sidebar bool) {
 		return (v.link.State == client.Offline || v.link.State == client.Retrying) && v.link.At.Present
 	})
 	abnormal := ui.NewMemo(func() string { return s.Get().text(now()) })
-	address, _ := url.Parse(w.server.URL())
+	address, _ := url.Parse(w.opts.ServerURL)
 	calm := "not connected"
 	if address != nil && address.Host != "" {
-		calm = content.Plain(w.server.Device()) + " → " + content.Plain(address.Host) + " ⌄"
+		calm = content.Plain(w.opts.Device) + " → " + content.Plain(address.Host) + " ⌄"
 	}
 	line := func() {
 		text := func() string {
@@ -173,14 +173,14 @@ func (w *WorkspaceState) openServer(a *App, _ Run) {
 		Head: func() {
 			ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
 				a.text("Server", "float.title", "fg.default")
-				a.text(content.Plain(w.server.URL()), "ui.small", "fg.muted").Style(style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				a.text(content.Plain(w.opts.ServerURL), "ui.small", "fg.muted").Style(style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
 			})
 		},
 		Body: func() {
 			// floatStage owns the actual scrolling viewport. Keyboard scrolling
 			// uses its nearest scroll ancestor, not a second nested viewport.
 			ui.Column().Style(style.PaddingX(24), style.PaddingY(8), style.Gap(4)).Children(func() {
-				workspaceServerRow(a, "Device", func() string { return content.Plain(w.server.Device()) })
+				workspaceServerRow(a, "Device", func() string { return content.Plain(w.opts.Device) })
 				workspaceServerRow(a, "Protocol", func() string { return "protocol " + client.ProtocolVersion() })
 				workspaceServerRow(a, "Connected at", func() string {
 					if l := info.Get(); l.State == client.LiveLink {
@@ -239,6 +239,8 @@ func workspaceStreamName(s client.StreamStatus) (name, identity string) {
 	switch s.Kind {
 	case client.StreamInbox:
 		return "Inbox", ""
+	case client.StreamActivity:
+		return "Project activity", ""
 	case client.StreamTimeline:
 		return "Timeline", content.Plain(string(s.Project)) + " · "
 	default:

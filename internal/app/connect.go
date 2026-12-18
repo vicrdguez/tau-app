@@ -6,11 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"tau/internal/client"
 	"tau/internal/edit"
@@ -64,7 +62,7 @@ func (f *connectForm) submit(a *App, _ Run) {
 		f.server.Focus()
 		return
 	}
-	triedServer := f.server.state.Version()
+	triedServer := f.server.Version()
 	canonical, err := local.CanonicalURL(address)
 	if err != nil {
 		area, message := connectFailure(client.PairInvalidAddress, "")
@@ -100,7 +98,7 @@ func plainHTTP(address string) bool {
 
 func (f *connectForm) pair(address string, triedServer uint64, allowHTTP bool) {
 	code := strings.TrimSpace(f.code.Snapshot().Text)
-	triedCode := f.code.state.Version()
+	triedCode := f.code.Version()
 	origin := connectOrigin(address, code)
 	f.problem.Set(connectProblem{})
 	f.pairing.Set(true)
@@ -119,29 +117,13 @@ func (f *connectForm) pair(address string, triedServer uint64, allowHTTP bool) {
 			tried := triedServer
 			if area == connectCodeArea {
 				tried = triedCode
-			} else if f.code.state.Version() == triedCode {
-				f.clearCode(true)
+			} else if f.code.Version() == triedCode {
+				f.code.erase(true)
 			}
 			f.problem.Set(connectProblem{area: area, message: message, tried: tried})
 			f.pairing.Set(false)
 		})
 	}()
-}
-
-// Reset drops undo and redo; a fresh grammar drops the modal register.
-// Neither clearing nor receiving a reply moves focus.
-func (f *connectForm) clearCode(keepInsert bool) {
-	field := f.code
-	insert := keepInsert && field.grammar.Mode() == edit.Insert
-	field.leave()
-	field.state.Buffer.Reset("")
-	field.state.Select(0, 0)
-	field.grammar = edit.New(edit.SingleLine)
-	if insert {
-		field.BeginInsert()
-	} else {
-		field.observeNative()
-	}
 }
 
 // For diagnostics, show only the origin of the canonical request URL. Even
@@ -237,23 +219,25 @@ func connectFailure(err error, origin string) (connectProblemArea, string) {
 }
 
 func (f *connectForm) view(a *App, _ Route) {
-	field := func(label, text string, next func() *ModalField) *ModalField {
-		return NewModalField(ModalFieldOptions{
-			Context: keys.Connect, Variant: a.theme.Peek(),
-			Label: label, Text: text, Selection: edit.Selection{Anchor: len(text), Head: len(text)},
-			OnFocusMove: func(bool) { next().Focus() },
-		})
-	}
-	f.server = field("Server address", f.root.address, func() *ModalField { return f.code })
-	f.code = field("Pairing code", "", func() *ModalField { return f.server })
-	ui.OnCleanup(func() { f.clearCode(false) })
+	address := f.root.address
+	f.server = NewModalField(ModalFieldOptions{
+		Context: keys.Connect, Variant: a.theme.Peek(), Label: "Server address", Text: address,
+		Selection:   edit.Selection{Anchor: len(address), Head: len(address)},
+		OnFocusMove: func(bool) { f.code.Focus() },
+	})
+	f.code = NewModalField(ModalFieldOptions{
+		Context: keys.Connect, Variant: a.theme.Peek(), Label: "Pairing code",
+		OnFocusMove: func(bool) { f.server.Focus() },
+		maskColor:   func() style.Color { return a.Color("fg.default") },
+	})
+	ui.OnCleanup(func() { f.code.erase(false) })
 	ui.Column().Style(style.Size(style.Percent(100)), style.Overflow(style.Scroll),
 		style.Align(style.Center), style.PaddingX(20)).Children(func() {
 		ui.Column().Style(style.Width(style.Percent(100)), style.MaxWidth(600), style.Shrink(0),
 			style.PaddingTop(96), style.PaddingBottom(24), style.Gap(16)).Children(func() {
 			a.wordmark()
 			a.text("Connect to a tau server", "title.page", "state.attn")
-			f.drawField(a, "Server", f.server, false)
+			f.drawField(a, "Server", f.server)
 			ui.Show(func() bool {
 				url, _ := local.CanonicalURL(f.server.Snapshot().Text)
 				return plainHTTP(url)
@@ -261,7 +245,7 @@ func (f *connectForm) view(a *App, _ Route) {
 				a.text(connectWarning, "prose.small", "fg.default").Style(style.MarginLeft(120))
 			})
 			f.drawProblem(a, connectServerArea)
-			f.drawField(a, "Pairing code", f.code, true)
+			f.drawField(a, "Pairing code", f.code)
 			f.drawProblem(a, connectCodeArea)
 			f.drawProblem(a, connectFormArea)
 			a.text("On the server’s machine, run tau device pair <name> with a new name for this device, such as laptop. The code works once, for 10 minutes. This device’s token is kept in the system credential store.", "prose", "fg.alt")
@@ -281,9 +265,9 @@ func (f *connectForm) drawProblem(a *App, area connectProblemArea) {
 		}
 		switch area {
 		case connectServerArea:
-			return f.server.state.Version() == p.tried
+			return f.server.Version() == p.tried
 		case connectCodeArea:
-			return f.code.state.Version() == p.tried
+			return f.code.Version() == p.tried
 		default:
 			return true
 		}
@@ -293,46 +277,16 @@ func (f *connectForm) drawProblem(a *App, area connectProblemArea) {
 	})
 }
 
-func (f *connectForm) drawField(a *App, label string, field *ModalField, masked bool) {
+func (f *connectForm) drawField(a *App, label string, field *ModalField) {
 	ui.Row().Style(style.Align(style.Center)).Children(func() {
 		a.text(label, "ui.small", "kind.you").Style(style.Width(120)).AccessHidden(true)
-		font := Type("float.input")
-		field.state.Font = editor.Font{Family: font.Family, Size: font.Size, Weight: int(font.Weight)}
-		field.state.LineHeight = font.Line / font.Size
-		field.state.Theme.Background = a.theme.Peek().Color("surface.sunken")
-		if masked {
-			field.state.Theme.Text = style.Transparent // also conceals uncommitted native text
-			input := field.state.OnInput
-			field.state.OnInput = func(ev editor.InputEvent) bool {
-				if ev.Kind == editor.InputCommand && (ev.Text == "copy" || ev.Text == "cut") ||
-					ev.Kind == editor.InputKeyDown && ev.Mods&ui.Cmd != 0 && (ev.Key == ui.KeyC || ev.Key == ui.KeyX) {
-					return true
-				}
-				return input(ev)
-			}
-		}
 		el := a.FieldView(StageRegion, field, true).Style(style.Height(30), style.Grow(1), style.MinWidth(0),
 			style.BorderWidth(1), style.BorderColor(func() style.Color {
-				if field.mount.root.Focused() && field.Snapshot().Mode == edit.Insert {
+				if field.focused() && field.Snapshot().Mode == edit.Insert {
 					return a.Color("state.attn")
 				}
 				return a.Color("border.hairline")
 			}))
-		if masked {
-			el.Access(nil).ContextMenu(func(*ui.Menu) {}).Description("Masked pairing code")
-			ui.Watch(field.state.Version, func(_, _ uint64) {
-				text := field.state.Buffer.String()
-				if text == "" && (field.state.Buffer.CanUndo() || field.state.Buffer.CanRedo()) {
-					f.clearCode(true)
-				}
-				var bullets []editor.Replacement
-				for i := range text {
-					_, width := utf8.DecodeRuneInString(text[i:])
-					bullets = append(bullets, editor.Replacement{Start: i, End: i + width, Text: "•", Color: a.Color("fg.default")})
-				}
-				field.state.SetReplacements(bullets)
-			})
-		}
 		if field == f.server {
 			el.AutoFocus()
 		}

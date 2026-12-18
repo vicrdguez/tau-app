@@ -5,16 +5,17 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/content"
 )
 
-func chooseAttachmentPath(kind attachFileKind) (string, error) {
+func chooseAttachmentPath(kind attachfiles.Kind) (string, error) {
 	title := "Choose a file"
-	if kind == attachFolder {
+	if kind == attachfiles.Folder {
 		title = "Choose a folder"
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title: title, Directory: kind == attachFolder, ButtonLabel: "Review", ShowHiddenFiles: true,
+		Title: title, Directory: kind == attachfiles.Folder, ButtonLabel: "Review", ShowHiddenFiles: true,
 	})
 	if err != nil || len(paths) == 0 {
 		return "", err
@@ -23,13 +24,13 @@ func chooseAttachmentPath(kind attachFileKind) (string, error) {
 }
 
 type attachmentPick struct {
-	kind   attachFileKind
-	accept func([]attachSnapshot) error
+	kind   attachfiles.Kind
+	accept func([]attachfiles.Snapshot) error
 }
 
 // The review opens on the initiating click. Chooser, scan and copy results
 // fill that same panel; none opens a new panel or takes the keyboard.
-func mountAttachmentReview(choose func(attachFileKind) (string, error)) func(attachFileKind, func([]attachSnapshot) error) {
+func mountAttachmentReview(choose func(attachfiles.Kind) (string, error)) func(attachfiles.Kind, func([]attachfiles.Snapshot) error) {
 	ctx := ui.Current()
 	open := ui.NewSignal(false)
 	var pick attachmentPick
@@ -45,14 +46,14 @@ func mountAttachmentReview(choose func(attachFileKind) (string, error)) func(att
 			})
 		}
 		close := func() { open.Set(false) }
-		rows := ui.NewSignalFunc[[]attachCandidate](nil, nil)
+		rows := ui.NewSignalFunc[[]attachfiles.Candidate](nil, nil)
 		status := ui.NewSignal("Choose a path on this device…")
 		locked := ui.NewSignal(false)
 		go func() {
 			path, err := choose(job.kind)
-			var found []attachCandidate
+			var found []attachfiles.Candidate
 			if err == nil && path != "" {
-				found, err = scanAttachFiles(path, job.kind)
+				found, err = attachfiles.Scan(path, job.kind)
 			}
 			post(func() {
 				switch {
@@ -77,11 +78,11 @@ func mountAttachmentReview(choose func(attachFileKind) (string, error)) func(att
 				})
 				ui.Show(func() bool { return status.Get() != "" }, func() { ui.Text(status.Get) })
 				ui.Show(func() bool { return len(rows.Get()) != 0 }, func() {
-					mountAttachFilesBody(rows.Peek(), func(chosen []attachCandidate) {
+					mountAttachFilesBody(rows.Peek(), func(chosen []attachfiles.Candidate) {
 						locked.Set(true)
 						status.Set("Copying selected files…")
 						go func() {
-							files, err := captureAttachFiles(chosen)
+							files, err := attachfiles.Capture(chosen)
 							post(func() {
 								if err == nil {
 									err = job.accept(files)
@@ -98,7 +99,7 @@ func mountAttachmentReview(choose func(attachFileKind) (string, error)) func(att
 				})
 			})
 	})
-	return func(kind attachFileKind, accept func([]attachSnapshot) error) {
+	return func(kind attachfiles.Kind, accept func([]attachfiles.Snapshot) error) {
 		if !open.Peek() {
 			pick = attachmentPick{kind, accept}
 			open.Set(true)

@@ -19,7 +19,7 @@ import (
 // NewPeek supplies the same read-only body to PlaceOptions.Peek and
 // WorkspaceOptions.Peek. Create it once per paired shell. The caller owns
 // placement, settling, and navigation; a zero target has no preview.
-func NewPeek(s PairedSession) func(*App, func() PlacePeek) {
+func NewPeek(c *client.Client) func(*App, func() PlacePeek) {
 	// The rail and float can exchange mounts in one UI update. Only the
 	// current mount may replace or release the session's Peek subscription.
 	var owner *ui.Memo[peekSubject]
@@ -27,12 +27,12 @@ func NewPeek(s PairedSession) func(*App, func() PlacePeek) {
 	show := func(ref client.ConvRef) {
 		if ref != open {
 			open = ref
-			s.Client.Show(client.Peek, ref)
+			c.Show(client.Peek, ref)
 		}
 	}
 	return func(a *App, read func() PlacePeek) {
 		subject := ui.NewMemo(func() peekSubject { return peekSubjectOf(read()) })
-		if s.Client != nil {
+		if c != nil {
 			owner = subject
 			ui.Watch(subject.Get, func(next, _ peekSubject) {
 				// Store readers and the UI tree have finished settling by then.
@@ -43,13 +43,13 @@ func NewPeek(s PairedSession) func(*App, func() PlacePeek) {
 					show(next.conv)
 					m := a.Model.Peek()
 					if next.conv.ID != 0 && workspaceConvFace(&m, next.conv).lookup {
-						s.Client.WantLabel(next.conv)
+						c.WantLabel(next.conv)
 					}
 					if next.decision.ID != "" {
-						s.Client.ReadDecision(next.decision)
+						c.ReadDecision(next.decision)
 					}
 					if next.project != "" {
-						s.Client.ReadOptions(next.project)
+						c.ReadOptions(next.project)
 					}
 				})
 			})
@@ -125,18 +125,12 @@ func peekSubjectOf(row PlacePeek) peekSubject {
 // Start's editor enters Insert on focus. If the shared command actually
 // opens a float, reuse Start's existing picker return path for its caret/mode.
 func (s *startPage) peek(a *App, r Run) {
-	h := a.global["peek"]
-	if h == nil {
-		a.Say("No item to peek")
-		return
-	}
 	if s.field == nil {
-		h(a, r)
+		a.runGlobalPeek(r)
 		return
 	}
 	before := s.field.Snapshot()
-	h(a, r)
-	if a.Focus() == FloatRegion {
+	if a.runGlobalPeek(r) && a.Focus() == FloatRegion {
 		s.pickerCaret = &before
 	}
 }
@@ -301,10 +295,8 @@ func peekDecision(a *App, ref client.DecisionRef, read func() PlacePeek) {
 	})
 	choices := a.Model.Select(func(m *client.Model) string {
 		var labels []string
-		for _, c := range m.Choices {
-			if c.Decision == ref {
-				labels = append(labels, content.Plain(string(c.ID)))
-			}
+		for _, c := range m.DecisionChoices(ref) {
+			labels = append(labels, content.Plain(string(c.ID)))
 		}
 		return strings.Join(labels, " · ")
 	})

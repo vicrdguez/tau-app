@@ -37,7 +37,7 @@ class Handoff(unittest.TestCase):
     def digests(names):
         return {name: hashlib.sha256(name.encode()).hexdigest() for name in names}
 
-    def cli(self, *args, ok=True, **env):
+    def cli(self, *args, ok=True, diagnostic=None, **env):
         output = self.work / "output"
         output.write_text("")
         result = subprocess.run(
@@ -49,7 +49,10 @@ class Handoff(unittest.TestCase):
         )
         if not ok:
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("release handoff:", result.stderr)
+            if diagnostic is None:
+                self.assertIn("release handoff:", result.stderr)
+            else:
+                self.assertEqual(result.stderr, f"release handoff: {diagnostic}\n")
             self.assertEqual(output.read_text(), "")
             return
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -57,28 +60,52 @@ class Handoff(unittest.TestCase):
             line.split("=", 1) for line in output.read_text().splitlines())}
 
     def test_hashes_only_expected_verified_files(self):
-        self.assertEqual(self.cli("hash", "desktop", self.desktop), {"sha256": self.desktop_sha})
-        self.assertEqual(self.cli("hash", "android", self.android), {"sha256": self.android_sha})
-        self.cli("hash", "desktop", self.android, ok=False)
+        self.assertEqual(self.cli("hash", "desktop", self.desktop, DESKTOP_SHA256=""),
+                         {"sha256": self.desktop_sha})
+        data = b"\x00\xff" * (512 * 1024) + b"tail"
+        (self.android / APK).write_bytes(data)
+        self.assertEqual(self.cli("hash", "android", self.android),
+                         {"sha256": {APK: hashlib.sha256(data).hexdigest()}})
+        diagnostic = f"incorrect verified artifact inventory in {self.android}"
+        self.cli("hash", "desktop", self.android, ok=False, diagnostic=diagnostic)
         (self.android / "sidecar").touch()
-        self.cli("hash", "android", self.android, ok=False)
+        self.cli("hash", "android", self.android, ok=False, diagnostic=diagnostic)
 
     def test_hash_rejects_symlink_empty_and_directory(self):
         path = self.android / APK
         path.unlink()
+        diagnostic = f"{APK} must be a nonempty regular file"
         path.symlink_to(self.desktop / DESKTOP[0])
-        self.cli("hash", "android", self.android, ok=False)
+        self.cli("hash", "android", self.android, ok=False, diagnostic=diagnostic)
         path.unlink()
         path.touch()
-        self.cli("hash", "android", self.android, ok=False)
+        self.cli("hash", "android", self.android, ok=False, diagnostic=diagnostic)
         path.unlink()
         path.mkdir()
-        self.cli("hash", "android", self.android, ok=False)
+        self.cli("hash", "android", self.android, ok=False, diagnostic=diagnostic)
 
     def test_download_must_match_original_bytes(self):
-        self.cli("check-desktop", self.desktop)
-        (self.desktop / f"tau-app-{VERSION}-linux-arm64.tar.gz").write_text("different bytes")
-        self.cli("check-desktop", self.desktop, ok=False)
+        self.assertEqual(self.cli("check-desktop", self.desktop), {})
+        name = f"tau-app-{VERSION}-linux-arm64.tar.gz"
+        (self.desktop / name).write_text("x" * len(name))
+        self.cli("check-desktop", self.desktop, ok=False,
+                 diagnostic=f"{name} is empty or differs from the verified job's SHA-256")
+        later = self.desktop / "update-linux-arm64.json"
+        later.unlink()
+        later.mkdir()
+        self.cli("check-desktop", self.desktop, ok=False,
+                 diagnostic=f"{name} is empty or differs from the verified job's SHA-256")
+
+    def test_download_requires_exact_inventory_before_checking_bytes(self):
+        missing = sorted(DESKTOP)[-2:]
+        for name in reversed(missing):
+            (self.desktop / name).unlink()
+        for name in ("z-extra", "a-extra"):
+            (self.desktop / name).touch()
+        (self.desktop / DESKTOP[0]).write_bytes(b"")
+        self.cli("check-desktop", self.desktop, ok=False,
+                 diagnostic=f"artifact inventory differs in {self.desktop}: "
+                            f"missing={missing}, extra=['a-extra', 'z-extra']")
 
     def test_combines_job_outputs_not_files_or_stale_maps(self):
         self.assertEqual(self.cli("combine"), {"sha256": self.desktop_sha | self.android_sha})

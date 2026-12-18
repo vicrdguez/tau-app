@@ -11,6 +11,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
@@ -30,9 +31,11 @@ type ConversationOptions struct {
 }
 
 type conversationSlot struct {
-	opts    ConversationOptions
-	nav     ReaderNavigation
-	current *conversationView
+	opts        ConversationOptions
+	assistant   bool
+	historyOpen *ui.Signal[bool] // shared with the Assistant's Screen.Header
+	nav         ReaderNavigation
+	current     *conversationView
 }
 
 type conversationView struct {
@@ -41,6 +44,7 @@ type conversationView struct {
 	stage   *regionState
 	ref     client.ConvRef
 	reader  *ConversationReader
+	history *assistantHistory
 	facts   *ui.Memo[conversationFacts]
 	measure func() float32
 	variant func() Variant
@@ -48,7 +52,6 @@ type conversationView struct {
 	composer   *ui.Signal[*ModalField]
 	draft      *ui.Signal[ConversationDraft]
 	composing  *ui.Signal[bool]
-	selection  *ui.Signal[ReaderStop] // Visual's fixed endpoint; the reader cursor is the other
 	write      *ui.Memo[client.Pending]
 	search     string
 	searchBack bool
@@ -65,6 +68,9 @@ type conversationFacts struct {
 	agent      client.AgentSettings
 	owner      client.Owner
 	authorized bool
+	writeReady bool
+	inputReady bool
+	canSend    bool
 }
 
 // ConversationScreen is the stage view for RouteConversation. The view owns
@@ -74,12 +80,16 @@ func ConversationScreen(o ConversationOptions) Screen {
 	if o.Client == nil || o.Drafts == nil {
 		panic("ConversationScreen requires the paired client and draft store")
 	}
-	s := &conversationSlot{opts: o}
-	if s.opts.Details == nil {
-		s.opts.Details = ui.NewSignal(false)
+	if o.Details == nil {
+		o.Details = ui.NewSignal(false)
 	}
+	s := &conversationSlot{opts: o}
+	return s.screen(s.mount, s.header)
+}
+
+func (s *conversationSlot) screen(mount, header func(*App, Route)) Screen {
 	return Screen{
-		Ctx: keys.Conversation, View: s.mount, Header: s.header,
+		Ctx: keys.Conversation, View: mount, Header: header,
 		Run: s.commands(), Why: s.why,
 		Builtin: func(a *App, r Run) bool {
 			if v := s.view(a, r.Route); v != nil {
@@ -88,8 +98,8 @@ func ConversationScreen(o ConversationOptions) Screen {
 			return false
 		},
 		Reveal: func(a *App, t Target, _ float32) {
-			if v := s.view(a, a.Route()); v != nil && v.ref == t.Conv {
-				v.reveal(t.Stop, style.End)
+			if v := s.view(a, a.Route()); v != nil && v.reader != nil && !v.historyActive() && v.ref == t.Conv {
+				v.reader.Reveal(t.Stop)
 			}
 		},
 	}
@@ -105,65 +115,41 @@ func conversationIn(rows []client.Conv, ref client.ConvRef) client.Conv {
 }
 
 func (s *conversationSlot) view(a *App, route Route) *conversationView {
-	if v := s.current; v != nil && v.a == a && route.Kind == RouteConversation && v.ref == route.Conversation && a.page.Peek() == v.stage {
-		return v
+	if v := s.current; v != nil && v.a == a && v.stage.route == route && a.page.Peek() == v.stage {
+		if s.assistant && v.ref == a.Model.Peek().ServerChat.Ref || !s.assistant && v.ref == route.Conversation {
+			return v
+		}
 	}
 	return nil
 }
 
-func (s *conversationSlot) mount(a *App, route Route) {
-	v := &conversationView{a: a, slot: s, stage: a.page.Peek(), ref: route.Conversation,
-		variant:   a.theme.Get,
-		selection: ui.NewSignal(ReaderStop{}), composing: ui.NewSignal(false), stopped: ui.NewSignal(client.TaskID(0)),
+func (s *conversationSlot) mountView(a *App, ref client.ConvRef) *conversationView {
+	v := &conversationView{a: a, slot: s, stage: a.page.Peek(), ref: ref,
+		variant: a.theme.Get, composing: ui.NewSignal(false), stopped: ui.NewSignal(client.TaskID(0)),
 	}
 	s.current = v
 	// The stage opens in the reader, not its registered native input.
-	v.stage.last = v.stage.host
+	v.stage.preferFocus(v.stage.host)
 	v.facts = a.Model.Select(func(m *client.Model) conversationFacts {
 		c := conversationIn(m.Open, v.ref)
 		run := c.Live
 		// Tail shape and tool output are not title/composer dependencies.
 		run.Writing, run.Generation, run.TailAt = false, 0, client.Stamp{}
 		f := conversationFacts{live: c.StreamLive, seen: c.ReceivedAt, refusal: c.StreamRefusal, run: run, agent: c.Agent, authorized: m.Authorization.Code == "" && m.Link.State != client.Revoked}
-		if i := slices.IndexFunc(m.Conversations, func(c client.ConvRow) bool { return c.Ref == v.ref }); i >= 0 {
+		if s.assistant {
+			if v.ref == m.ServerChat.Ref {
+				f.writeReady = m.ConversationWriteReady(v.ref)
+				f.inputReady = m.ServerChatInputReady()
+				f.canSend = m.CanSendServerChatInput()
+			}
+		} else if i := slices.IndexFunc(m.Conversations, func(c client.ConvRow) bool { return c.Ref == v.ref }); i >= 0 {
 			f.owner = m.Conversations[i].Owner
 		}
 		return f
 	})
-	name := a.Model.Select(func(m *client.Model) label {
-		f := labelFacts{StreamLive: conversationIn(m.Open, v.ref).StreamLive}
-		for _, l := range m.Labels {
-			if l.Ref == v.ref {
-				f.FirstInputKnown, f.FirstInput = true, l.Text
-				break
-			}
-		}
-		return labelOf(m, v.ref, f)
-	})
-	// Show/WantLabel can publish the store; run them as event-loop actions,
-	// not during a reactive mount. Cleanup cancels unopened stages too.
-	show := a.ctx.After(0, func() { s.opts.Client.Show(client.Stage, v.ref) })
-	var want func()
-	ui.Watch(func() bool {
-		f := v.facts.Get()
-		return (f.seen.Present || f.refusal.Code != "") && name.Get().NeedsFirstInput
-	}, func(need, _ bool) {
-		if need && want == nil {
-			want = a.ctx.After(0, func() {
-				if name.Peek().NeedsFirstInput {
-					s.opts.Client.WantLabel(v.ref)
-				}
-			})
-		}
-	})
 	ui.OnCleanup(func() {
-		show()
-		if want != nil {
-			want()
-		}
 		if s.current == v {
 			s.current = nil
-			s.opts.Client.Show(client.Stage, client.ConvRef{})
 		}
 	})
 	modeFrame := ui.OnFrame(func(ui.Frame) bool { v.drawnMode = v.inputMode(); return false })
@@ -179,6 +165,45 @@ func (s *conversationSlot) mount(a *App, route Route) {
 	})
 	v.draft = s.opts.Drafts.forRef(v.ref)
 	v.composer = ui.NewSignal(v.newComposer(v.draft.Peek()))
+	return v
+}
+
+// Client calls may publish to the store; defer entry until the view is
+// mounted. Cancel a not-yet-opened entry and release only the watch on exit.
+func (s *conversationSlot) watchStage(a *App, open func()) {
+	cancel := a.ctx.After(0, open)
+	ui.OnCleanup(func() {
+		cancel()
+		s.opts.Client.Show(client.Stage, client.ConvRef{})
+	})
+}
+
+func (s *conversationSlot) mount(a *App, route Route) {
+	v := s.mountView(a, route.Conversation)
+	s.watchStage(a, func() { s.opts.Client.Show(client.Stage, v.ref) })
+	name := a.Model.Select(func(m *client.Model) conversations.Label {
+		text, known := m.FirstInput(v.ref)
+		f := conversations.LabelFacts{StreamLive: conversationIn(m.Open, v.ref).StreamLive, FirstInput: text, FirstInputKnown: known}
+		return conversations.LabelOf(m, v.ref, f)
+	})
+	var want func()
+	ui.Watch(func() bool {
+		f := v.facts.Get()
+		return (f.seen.Present || f.refusal.Code != "") && name.Get().NeedsFirstInput
+	}, func(need, _ bool) {
+		if need && want == nil {
+			want = a.ctx.After(0, func() {
+				if name.Peek().NeedsFirstInput {
+					s.opts.Client.WantLabel(v.ref)
+				}
+			})
+		}
+	})
+	ui.OnCleanup(func() {
+		if want != nil {
+			want()
+		}
+	})
 
 	panel := ui.NewAnimated(float32(0), ui.Animation{Spring: floatPanelSpring})
 	ui.Watch(s.opts.Details.Get, func(on, _ bool) {
@@ -216,53 +241,66 @@ func (s *conversationSlot) mount(a *App, route Route) {
 		ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0),
 			style.Left(func() float32 { return layout.Get()[0] }), style.Width(func() float32 { return layout.Get()[1] })).Children(func() {
 			v.title(name.Get)
-			restore := ui.Untrack(func() ReaderStop { return a.Target(StageRegion).Stop })
-			// Publishing the reader cursor is not a request to reveal it.
-			var published Target
-			publish := func(t Target) {
-				published = t
-				a.SetTarget(StageRegion, t)
-			}
-			var anchor func(ReaderPin, ui.Element)
-			if s.opts.RegisterHint != nil {
-				anchor = v.readerAnchor
-			}
-			markdown := func(row ReaderMarkdown) { v.markdown(row) }
-			v.reader = MountConversationReader(a.Model, v.ref, &s.nav, ReaderOptions{
-				Variant: v.variant, Measure: v.measure, MotionEnabled: a.motion, Now: s.opts.Now, InColumn: true,
-				Markdown: markdown, StreamMarkdown: markdown,
-				CursorActive: v.transcriptCursorActive,
-				Selected:     v.isVisualStop, OnPress: v.focusReader, OnAnchor: anchor,
-				OnSelect: func(p ReaderPin) {
-					publish(ui.Untrack(func() Target { return v.targetFor(p.Stop) }))
-				},
-				ContinueWhy: func(task client.TaskID) string { return v.whyRun("conv.continue", task) },
-				OnAction:    v.readerAction,
-			})
-			if restore.selectable() {
-				v.reveal(restore, style.Start)
-				v.reader.position.cursor.Set(restore)
-			}
-			ui.Watch(func() Target { return a.Target(StageRegion) }, func(t, _ Target) {
-				if t == published {
-					return
-				}
-				// External selections (hints and jump returns) still reveal their stop.
-				if t.Conv == v.ref && t.Stop.selectable() && v.reveal(t.Stop, style.End) {
-					if t.Stop != v.reader.Cursor().Stop {
-						v.reader.position.cursor.Set(t.Stop)
-					}
-					publish(ui.Untrack(func() Target { return v.targetFor(t.Stop) }))
-				}
-			})
-			ui.Watch(func() Target {
-				return v.targetFor(v.reader.cursor.Get())
-			}, func(t, _ Target) { publish(t) })
+			v.mountReader()
 			v.inputRows()
 			v.composerView()
 		})
 		ui.Show(func() bool { return s.opts.Details.Get() || panelWidth() > 0 }, func() { v.details(panelWidth) })
 	})
+}
+
+// mountReader binds the mounted reader and the stage target. Ignore our own
+// publications: refreshing the cursor or its task/write facts must not reveal
+// a stop the user has scrolled away from.
+func (v *conversationView) mountReader() {
+	a, s := v.a, v.slot
+	restore := ui.Untrack(func() ReaderStop { return a.Target(StageRegion).Stop })
+	if s.assistant {
+		// Assistant has a separate reader position, not a workspace item.
+		restore = ReaderStop{}
+		if p := s.nav.byRef[v.ref]; p != nil && s.nav.Paused() {
+			restore = p.cursor.Peek()
+		}
+	}
+	var published Target
+	publish := func(t Target) {
+		published = t
+		a.SetTarget(StageRegion, t)
+	}
+	var anchor func(ReaderPin, ui.Element)
+	if s.opts.RegisterHint != nil {
+		anchor = v.readerAnchor
+	}
+	markdown := func(row ReaderMarkdown) { v.markdown(row) }
+	r := MountConversationReader(a.Model, v.ref, &s.nav, ReaderOptions{
+		Variant: v.variant, Measure: v.measure, MotionEnabled: a.motion, Now: s.opts.Now, InColumn: true,
+		Markdown: markdown, StreamMarkdown: markdown,
+		CursorActive: v.transcriptCursorActive,
+		OnPress:      v.focusReader, OnAnchor: anchor,
+		OnSelect: func(p ReaderPin) {
+			publish(ui.Untrack(func() Target { return v.targetFor(p.Stop) }))
+		},
+		ContinueWhy: func(task client.TaskID) string { return v.whyRun("conv.continue", task) },
+		OnAction:    v.readerAction,
+	})
+	v.reader = r
+	r.Restore(restore)
+	if s.assistant {
+		v.keepAssistantPosition(r, restore)
+	}
+	// OnSelect publishes during the input action for jump capture. The cursor
+	// watch also publishes implicit follow and task/write changes without input.
+	ui.Watch(func() Target { return a.Target(StageRegion) }, func(t, _ Target) {
+		if !v.historyActive() && t != published && t.Conv == v.ref && r.Land(t.Stop) {
+			publish(ui.Untrack(func() Target { return v.targetFor(t.Stop) }))
+		}
+	})
+	ui.Watch(func() Target {
+		if v.historyActive() {
+			return Target{}
+		}
+		return v.targetFor(r.Cursor().Stop)
+	}, func(t, _ Target) { publish(t) })
 }
 
 func (s *conversationSlot) header(a *App, route Route) {
@@ -295,7 +333,11 @@ func (s *conversationSlot) headerAnchor(a *App, route Route, task client.TaskID,
 }
 
 func (v *conversationView) readerAnchor(pin ReaderPin, el ui.Element) {
-	v.registerHint(Target{Project: pin.Ref.Project, Conv: pin.Ref, Entry: pin.Stop.Entry, Call: pin.Stop.Call, Stop: pin.Stop}, el)
+	t := Target{Conv: pin.Ref, Entry: pin.Stop.Entry, Call: pin.Stop.Call, Stop: pin.Stop}
+	if !v.slot.assistant {
+		t.Project = pin.Ref.Project
+	}
+	v.registerHint(t, el)
 }
 
 func (v *conversationView) registerHint(t Target, el ui.Element) {
@@ -307,7 +349,7 @@ func (v *conversationView) registerHint(t Target, el ui.Element) {
 	}
 }
 
-func (v *conversationView) title(name func() label) {
+func (v *conversationView) title(name func() conversations.Label) {
 	a := v.a
 	ui.Column().Style(style.PaddingLeft(40), style.PaddingRight(16), style.PaddingTop(28), style.PaddingBottom(24), style.Gap(4), style.Shrink(0)).Children(func() {
 		ui.Text(func() string {
@@ -383,7 +425,11 @@ func shortConversationModel(id client.ModelID) string {
 }
 
 func (v *conversationView) targetFor(stop ReaderStop) Target {
-	return Target{Project: v.ref.Project, Conv: v.ref, Entry: stop.Entry, Call: stop.Call, Stop: stop, Task: v.facts.Get().run.Task, Write: v.write.Get().ID}
+	t := Target{Conv: v.ref, Entry: stop.Entry, Call: stop.Call, Stop: stop, Task: v.facts.Get().run.Task, Write: v.write.Get().ID}
+	if !v.slot.assistant {
+		t.Project = v.ref.Project
+	}
+	return t
 }
 
 func (v *conversationView) transcriptCursorActive() bool {
@@ -391,16 +437,27 @@ func (v *conversationView) transcriptCursorActive() bool {
 }
 
 func (v *conversationView) readerActive() bool {
-	return v.a.CursorActive(StageRegion) && !v.composing.Get()
+	return v.a.CursorActive(StageRegion) && !v.composing.Get() && !v.historyActive()
 }
 
 func (v *conversationView) readerAction(action ReaderAction) {
-	if v.slot.current != v || action.Pin.Ref != v.ref {
+	if v.slot.current != v || v.historyActive() || action.Pin.Ref != v.ref {
 		return
 	}
 	switch action.Kind {
 	case ReaderOlder:
 		v.slot.opts.Client.Older(v.ref)
+	case ReaderLoadEntry:
+		m := v.a.Model.Peek()
+		switch {
+		case m.Authorization.Code != "" || m.Link.State == client.Revoked:
+			v.a.Say("Not authorized to load this entry")
+		case m.Link.State == client.Offline:
+			v.a.Say("Reconnect to load this entry")
+		default:
+			// The pin names the viewed conversation, including for forked entries.
+			v.slot.opts.Client.LoadEntry(action.Pin.Ref, action.Pin.Stop.Entry)
+		}
 	case ReaderContinue:
 		if !v.readerActive() {
 			return

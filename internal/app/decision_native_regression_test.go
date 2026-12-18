@@ -21,7 +21,12 @@ const (
 	decisionLimitRow   = "A line is at most 1 MiB, the protocol's body limit. A longer event is written whole; the limit is reported, not enforced."
 )
 
-func mountNativeDecisionRoot(t *testing.T, fixture []byte, width int, variant Variant, motion bool) (*ui.Tester, *App) {
+func mountNativeDecisionRoot(t *testing.T, fixture []byte, width int, variant Variant, motion bool, setup ...func(PairedSession, *ShellOptions)) (*ui.Tester, *App) {
+	t.Helper()
+	return mountNativeDecisionRootMotion(t, fixture, width, variant, motion, !motion, setup...)
+}
+
+func mountNativeDecisionRootMotion(t *testing.T, fixture []byte, width int, variant Variant, motion, platformReduce bool, setup ...func(PairedSession, *ShellOptions)) (*ui.Tester, *App) {
 	t.Helper()
 	if os.Getenv("TAU_ASSETS") == "" {
 		t.Skip("Decision geometry requires the packaged fonts (provided by .#test)")
@@ -45,19 +50,22 @@ func mountNativeDecisionRoot(t *testing.T, fixture []byte, width int, variant Va
 			Profile: profile, Variant: variant, ReduceMotion: !motion, demoEpoch: epoch.UTC(),
 			Paired: func(s PairedSession) ShellOptions {
 				o := workspaceMount(s)
+				for _, f := range setup {
+					f(s, &o)
+				}
 				bottom := o.BottomRight
 				o.BottomRight = func(a *App) { app = a; bottom(a) }
 				return o
 			},
 			Dial: func(env client.Env) *client.Client { return client.Demo(fixture, env) },
 		})
-	}, float32(width), 800, ui.TesterOptions{Now: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC), Dark: variant != EmberLight, ReduceMotion: !motion})
+	}, float32(width), 800, ui.TesterOptions{Now: time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC), Dark: variant.dark(), ReduceMotion: platformReduce})
 	t.Cleanup(tt.Close)
 	tt.Advance(140 * time.Millisecond)
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(ui.Ctrl, ui.KeyH)
-	decisionKeys(tt, "gg2j\n") // sidebar: New, Find, then Home
+	decisionKeys(tt, "gg3j\n") // sidebar: Tau Assistant, New, Find, then Home
 	tt.Advance(80 * time.Millisecond)
 	decisionKeys(tt, " n")
 	tt.Advance(80 * time.Millisecond)

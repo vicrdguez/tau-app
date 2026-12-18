@@ -30,13 +30,9 @@ func (c *Client) GetAttachment(project ProjectID, id SnapshotID, done func(Attac
 			err = errAttachmentRead
 		default:
 			generation = m.nextID()
-			if c.fetchAttachments == nil {
-				c.fetchAttachments = make(map[uint64]func(AttachmentData, error))
-			}
-			c.fetchAttachments[generation] = done
-			*fx = append(*fx, effect{run: request{
+			c.planAttachmentRead(request{
 				id: generation, at: at, op: getAttachmentOp, attachment: attachmentKey{project, id},
-			}})
+			}, done, fx)
 		}
 	})
 	if err != nil {

@@ -595,6 +595,79 @@ func TestAttachmentAnswerWaitsForFreshConfirmationAndRecoversStoredReview(t *tes
 	}
 }
 
+func TestAttachmentTransferInterruptionDiscardsLateUploadReceipt(t *testing.T) {
+	l := liveWrites(t, false, "putAttachment", "getAttachment", "create")
+	inbox := l.inbox(emptyInbox)
+	a := snapshot(t, "p", "file.txt", "frozen capture")
+	id := sendWrite(t, l.c, client.Start{Project: "p", Model: "model", Text: "first input", Snapshots: []client.AttachmentSnapshot{a}})
+	upload := expectUpload(t, l, "p", "text/plain", a.Bytes())
+	upload.reply <- ackAttachment(a.Ref().ID)
+	late := l.posted()
+
+	l.c.Reconnect()
+	l.cancelled(inbox)
+	p := writeRow(t, &l.m, id, client.WriteRefused)
+	draft, ok := p.RecoveredDraft()
+	if p.Refusal.Code != "attachment_not_sent" || p.Started != (client.ConvRef{}) ||
+		!ok || draft.Text != "first input" || len(draft.Snapshots) != 1 ||
+		draft.Snapshots[0].Ref() != a.Ref() || draft.Snapshots[0].Bytes() != a.Bytes() {
+		t.Fatalf("interrupted upload did not retain the unsent draft: %+v, %+v", p, draft)
+	}
+	l.inbox(emptyInbox)
+	late()
+	writeRow(t, &l.m, id, client.WriteRefused)
+	l.noWire() // not even a create after reconnect
+}
+
+func TestAttachmentReadDeadlineDetachesCallbackBeforeLateReply(t *testing.T) {
+	l := liveWrites(t, false, "getAttachment")
+	l.inbox(emptyInbox)
+	const content = "frozen capture"
+	want := snapshotID(content, "txt")
+	good := fmt.Sprintf(`{"result":{"mimeType":"text/plain","data":%q}}`, base64.StdEncoding.EncodeToString([]byte(content)))
+	var cancel func()
+	var err error
+	calls := 0
+	cancel, err = l.c.GetAttachment("p", want, func(d client.AttachmentData, err error) {
+		calls++
+		if err == nil || d.Bytes() != "" {
+			t.Fatalf("deadline delivered data instead of an error: %+v, %v", d, err)
+		}
+		cancel() // a callback may dispose of its own request
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := l.take("getAttachment")
+	x.reply <- good
+	late := l.posted()
+	l.advance(20*time.Second - time.Millisecond)
+	if calls != 0 {
+		t.Fatal("attachment timed out before its deadline")
+	}
+	l.advance(time.Millisecond)
+	late()
+	if calls != 1 {
+		t.Fatalf("callback count after deadline and late delivery: %d", calls)
+	}
+
+	_, err = l.c.GetAttachment("p", want, func(d client.AttachmentData, err error) {
+		calls++
+		if err != nil || d.Bytes() != content {
+			t.Fatalf("replacement read: %+v, %v", d, err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.take("getAttachment").reply <- good
+	l.posted()()
+	l.advance(20 * time.Second)
+	if calls != 2 {
+		t.Fatalf("callback count after successful replacement and its deadline: %d", calls)
+	}
+}
+
 func TestAttachmentReadRejectsUntrustedPayloadAndDiscardsCancelledOrStale(t *testing.T) {
 	l := liveWrites(t, false, "getAttachment")
 	l.inbox(emptyInbox)

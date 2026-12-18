@@ -47,6 +47,16 @@ func command(t *testing.T, got keys.Result, want keys.CommandID) {
 	}
 }
 
+func TestOpenAssistantOnlyInNormal(t *testing.T) {
+	m := load(t)
+	for _, ctx := range []keys.Context{keys.List, keys.Sidebar, keys.Composer} {
+		command(t, press(t, m, ctx, keys.Normal, "<leader>oa"), "open.assistant")
+	}
+	if got := press(t, m, keys.Composer, keys.Insert, "<leader>oa"); got.Kind == keys.Command {
+		t.Fatalf("Assistant intercepted typing in Insert: %+v", got)
+	}
+}
+
 func TestDefaultKeymap(t *testing.T) {
 	m := load(t)
 	command(t, press(t, m, keys.List, keys.Normal, "<leader>oh"), "open.home")

@@ -32,6 +32,9 @@ func (v *conversationView) goOwner() bool {
 
 func (v *conversationView) details(width func() float32) {
 	a := v.a
+	mountEventDemand(a.ctx, v.slot.opts.Client, func() eventDemand {
+		return eventDemand{project: v.ref.Project, active: v.slot.opts.Details.Get()}
+	})
 	ui.ScrollView().Role(ui.RoleRegion).Label("Conversation details").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(width),
 		style.Overflow(style.Clip), style.BorderWidth(0, 0, 0, 1), style.BorderColor(a.paint("border.hairline"))).Children(func() {
 		ui.Column().Style(style.Width(239), style.Padding(28, 24), style.Gap(12)).Children(func() {
@@ -82,8 +85,20 @@ func (v *conversationView) details(width func() float32) {
 				})
 			})
 			events := a.Model.SelectFunc(func(m *client.Model) []conversationEvent { return conversationEvents(m, v.ref) }, slices.Equal)
-			ui.Show(func() bool { return len(events.Get()) != 0 }, func() {
-				a.text("Events", "group", "fg.alt")
+			current := a.Model.Select(func(m *client.Model) bool { return m.EventsCurrent(v.ref.Project) })
+			ui.Show(func() bool { return len(events.Get()) != 0 || !current.Get() }, func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+					a.text("Events", "group", "fg.alt")
+					ui.Text(func() string {
+						if current.Get() {
+							return ""
+						}
+						if len(events.Get()) > 0 {
+							return activityStale
+						}
+						return "Waiting for events"
+					}).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")))
+				})
 				ui.For(events, func(e conversationEvent) client.EntryID { return e.id }, func(e conversationEvent) {
 					stamp := ""
 					if e.at.Present {

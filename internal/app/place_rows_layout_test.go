@@ -40,7 +40,7 @@ func TestPlaceConversationColumns(t *testing.T) {
 			if err := s.Write(local.Places, []byte(`{"conversations":{"cursor":"conversation orchard/3"}}`)); err != nil {
 				t.Fatal(err)
 			}
-			p := NewListPlaces(PlaceOptions{Server: s, Peek: func(a *App, read func() PlacePeek) {
+			p := newTestListPlaces(s, PlaceOptions{Peek: func(a *App, read func() PlacePeek) {
 				ui.Text(func() string { return fmt.Sprintf("Peek target %d", read().Conversation.ID) })
 			}})
 			store := ui.NewStore(m)
@@ -120,7 +120,7 @@ func TestHomeWorkColumns(t *testing.T) {
 				{ID: 2, Kind: client.Record, RecordKind: "w1.event", Related: worker},
 			}
 			store := ui.NewStore(m)
-			p := NewListPlaces(PlaceOptions{Server: placeServer(t), Now: func() time.Time { return now }})
+			p := newTestListPlaces(placeServer(t), PlaceOptions{Now: func() time.Time { return now }})
 			tt, a := mountPlaces(t, store, p, RouteHome, float32(tc.width), true)
 			t.Cleanup(tt.Close)
 			list := convBounds(t, tt, "Home list")
@@ -276,7 +276,7 @@ func TestPlaceMountReactiveDiagnostics(t *testing.T) {
 			if err := s.Write(local.Places, []byte(`{"conversations":{"filter":{"project":"north","state":"failed"}}}`)); err != nil {
 				t.Fatal(err)
 			}
-			tt, _ := mountPlaces(t, ui.NewStore(m), NewListPlaces(PlaceOptions{Server: s}), kind, 720, false)
+			tt, _ := mountPlaces(t, ui.NewStore(m), newTestListPlaces(s, PlaceOptions{}), kind, 720, false)
 			t.Cleanup(tt.Close)
 			tt.Advance(time.Minute)
 			if kind == RouteConversations {

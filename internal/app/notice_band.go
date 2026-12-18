@@ -82,9 +82,12 @@ func workspaceNoticeOf(m *client.Model, r Route) workspaceNotice {
 			}
 			return workspaceNotice{text: text}
 		}
+		if s.Kind == client.StreamActivity {
+			return workspaceNotice{text: "Project activity may be out of date: the server keeps failing to send updates."}
+		}
 		return workspaceNotice{text: fmt.Sprintf("The server keeps failing to stream %s.", content.Plain(string(s.Project)))}
 	}
-	if stored, ok := workspaceRoute(r); ok && workspaceFace(m, stored).gone {
+	if stored, ok := r.Item(); ok && workspaceFace(m, stored).gone {
 		return workspaceNotice{text: "Gone from the server. Drafts stay on this device."}
 	}
 	switch r.Kind {

@@ -23,6 +23,8 @@ import (
 type ReadbackOptions struct {
 	Basis        client.Decision
 	ShownPercent int
+	FoldedBasis  bool // informational only: the exact basis is unchanged
+	ChangesView  bool
 	Notes        []client.Note
 	Attachments  [][]client.SnapshotRef
 	Captures     [][]client.AttachmentSnapshot

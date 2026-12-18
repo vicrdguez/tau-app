@@ -5,7 +5,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/client"
+	"tau/internal/content"
 )
 
 func (u *AttachmentUI) InstallDecision(o *DecisionOptions) {
@@ -37,12 +39,12 @@ func (u *AttachmentUI) captureNote(a *App, ref client.DecisionRef, done func(cli
 		done(receipt, errors.New("Copy a PNG to the clipboard first."))
 		return
 	}
-	_, err := pasteAttachment(clip, func(file attachSnapshot) error {
+	_, err := pasteAttachment(clip, func(file attachfiles.Snapshot) error {
 		old, err := u.Client.LoadCaptures(slot.project, slot.name)
 		if err != nil {
 			return err
 		}
-		return slot.add(captureRefs(old), []attachSnapshot{file}, func(refs []client.SnapshotRef) error {
+		return slot.add(captureRefs(old), []attachfiles.Snapshot{file}, func(refs []client.SnapshotRef) error {
 			receipt = refs[len(refs)-1]
 			return nil
 		})
@@ -102,18 +104,33 @@ func (p *decisionPage) figureRenderer() func(MarkdownFigure) {
 		return nil
 	}
 	project := p.ref.Project
-	return func(f MarkdownFigure) { u.figure(project, f) }
+	return func(f MarkdownFigure) { p.trackImageFocus(u.figure(project, f)) }
 }
 
 func (p *decisionPage) recordedImages(project client.ProjectID, refs []client.SnapshotRef) {
 	for _, ref := range refs {
-		p.opts.Attachments.remotePreview(project, ref, 110)
+		p.trackImageFocus(p.opts.Attachments.remotePreview(project, ref, ref.Name))
 	}
+}
+
+func (p *decisionPage) trackImageFocus(button ui.Element) {
+	button.OnFocus(func(focused bool) {
+		if focused && p.basis != nil {
+			p.basis.lastImageFocus = button
+		}
+	})
 }
 
 func (p *decisionPage) inspectFigure() bool {
 	u := p.opts.Attachments
-	if u == nil || p.basis.md == nil {
+	if u == nil || p.basis == nil || p.basis.md == nil {
+		return false
+	}
+	if row := p.focusedHistoryRow(); row.Historical {
+		if f := p.basis.oldFigures[row.Target]; f.ID != "" {
+			u.open(row.Version.Revision.Ref.Project, figureRef(f), true)
+			return true
+		}
 		return false
 	}
 	for _, b := range p.basis.md.Blocks() {
@@ -131,7 +148,7 @@ func (p *decisionPage) noteEditorAttachments(e *decisionNoteEditor) {
 		for i, ref := range refs {
 			p.noteImages([]client.SnapshotRef{ref})
 			if p.opts.Attachments != nil {
-				ui.Button("Remove " + attachDisplayName(ref.Name)).KeepFocus().OnClick(func() {
+				ui.Button("Remove " + content.Escape(ref.Name)).KeepFocus().OnClick(func() {
 					next := append([]client.SnapshotRef(nil), e.images.Peek()...)
 					e.images.Set(append(next[:i], next[i+1:]...))
 					p.keepEditor()

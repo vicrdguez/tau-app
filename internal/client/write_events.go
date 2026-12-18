@@ -95,8 +95,6 @@ func (c *Client) reduceWriteEvent(m *Model, f fact, r request, fx *[]effect) {
 	}
 
 	ready, focused := m.WriteReady(), m.session.focused
-	i := indexBy(m.streams, f.id, func(s streamState) uint64 { return s.id })
-	inbox := f.id != 0 && i >= 0 && m.streams[i].key.kind == inboxStream
 	*fx = m.apply(f)
 	if cmd, ok := f.event.(command); m.Link.State == Revoked || m.session.closed || ok && cmd.kind == reconnect {
 		c.interruptWrites(m, f.at, fx)
@@ -104,22 +102,22 @@ func (c *Client) reduceWriteEvent(m *Model, f fact, r request, fx *[]effect) {
 	if m.Link.State == Revoked || m.session.closed {
 		return
 	}
-	if v, ok := f.event.(streamFrame); inbox && ok && i < len(m.streams) && m.streams[i].id == f.id && m.streams[i].live {
+	if v, ok := f.event.(streamFrame); ok && m.acceptedInboxFrame(f.id) {
 		plan, err := o.answerInbox(m, f.at.Millis, v.first)
 		c.writeEffects(m, f.at, "", plan, fx)
 		m.writeError(f.at, "", publicWriteError(err))
 		// A new frame that shows a request again invalidates a check for its absence.
-		for gen, r := range c.writes.attempts {
-			if r.op == answerCheckOp {
-				if _, present := decisionByRef(m.Inbox, r.check.Decision); present {
-					cancelWritePlan(fx, gen)
+		for _, a := range c.attempts {
+			if a.op == answerCheckOp {
+				if _, present := decisionByRef(m.Inbox, a.check.Decision); present {
+					discardAttempt(fx, a.id)
 				}
 			}
 		}
 	}
 	refocused := !focused && m.session.focused
 	if refocused && m.WriteReady() && slices.ContainsFunc(m.Outbox, func(p Pending) bool { return p.Kind == "answer" && p.State == WriteUnknown }) {
-		m.renewAnswerInbox(f.at, fx)
+		m.renewInbox(f.at, fx)
 	}
 	if (!ready && m.WriteReady()) || refocused || due(c.writes.wake, f.at) {
 		c.resumeWrites(m, f.at, fx)
@@ -133,33 +131,47 @@ func (c *Client) finishWrite(m *Model, at Stamp, call writeCall, reply writeRepl
 	if reply.refused.Refusal.Code == "unauthorized" {
 		m.unauthorized(reply.refused.Refusal, at)
 	}
+	if call.Conv.IsServerChat() {
+		code := reply.refused.Refusal.Code
+		if call.Conv == m.ServerChat.Ref && (code == "unknown_conversation" || code == "unknown_model" && call.Kind != "setModel") {
+			// No exact status was returned, but the last ready status can no
+			// longer authorize fresh text even if we lose the link now.
+			m.ServerChat.ModelStatus = ""
+		}
+		if call.Kind == "setModel" || serverChatLookupRefusal(code) {
+			m.refreshServerChat(at, fx)
+		}
+	}
 	if call.Kind == "answer" {
-		m.invalidateWriteRead(readKey{kind: decisionCall, decision: call.Decision}, fx)
+		m.invalidateRead(readKey{kind: decisionCall, decision: call.Decision}, fx)
 	}
 	plan, err := c.writes.outbox.complete(m, call, reply, at.Millis, m.WriteReady())
 	c.writeEffects(m, at, call.ID, plan, fx)
 	m.writeError(at, call.ID, publicWriteError(err))
-	if m.session.ready && m.Link.State != Offline && m.Link.State != Revoked {
-		m.startReads(at, fx)
-	}
+	m.startReads(at, fx)
 }
 
 // Closing/replacing a session makes an in-flight write uncertain, not refused
 // or done. No subsequent callback from those generations can settle it.
 func (c *Client) interruptWrites(m *Model, at Stamp, fx *[]effect) {
-	for gen, r := range c.writes.attempts {
-		cancelWritePlan(fx, gen)
-		switch r.op {
+	for _, a := range c.attempts {
+		switch a.op {
 		case writeOp:
-			if r.transfer != nil {
-				c.finishAttachmentStep(m, at, r, attachmentStep{}, fx)
+			discardAttempt(fx, a.id)
+			if a.transfer != nil {
+				c.finishAttachmentStep(m, at, a.request, attachmentStep{}, fx)
 			} else {
-				c.finishWrite(m, at, r.write, writeReply{}, fx)
+				c.finishWrite(m, at, a.write, writeReply{}, fx)
 			}
 		case answerCheckOp:
+			discardAttempt(fx, a.id)
 			// An empty result releases this check but is not evidence about
 			// the answer. A future inbox generation can ask again.
-			_, _ = c.writes.outbox.reconcile(m, r.check, answerEvidence{}, at.Millis)
+			_, _ = c.writes.outbox.reconcile(m, a.check, answerEvidence{}, at.Millis)
+		case getAttachmentOp:
+			// Publication detaches callbacks; also stop the I/O if the
+			// download started after its callback was already detached.
+			discardAttempt(fx, a.id)
 		}
 	}
 }
@@ -207,23 +219,12 @@ func (c *Client) writeEffects(m *Model, at Stamp, id WriteID, plan []writeEffect
 		case refusedWrite:
 			m.noteWriteRefusal(v, at, fx)
 		case wakeAnswerReads:
-			m.renewAnswerInbox(at, fx)
+			m.renewInbox(at, fx)
 		case answerCheck:
 			// The evidence may be inconclusive. It does not replace decision detail.
 			*fx = append(*fx, effect{run: request{id: m.nextID(), at: at, op: answerCheckOp, check: v}})
 		case answerSettled:
-			key := readKey{kind: decisionCall, decision: v.Decision}
-			previous := m.invalidateWriteRead(key, fx)
-			if !v.HasText {
-				if previous.once {
-					m.queueDecisionOnce(v.Decision, at)
-				} else if m.session.decision == v.Decision {
-					m.queue(key, at)
-				}
-				if m.session.ready && m.Link.State != Offline && m.Link.State != Revoked {
-					m.startReads(at, fx)
-				}
-			}
+			m.settleDecisionRead(v.Decision, v.HasText, at, fx)
 		}
 	}
 }
@@ -259,14 +260,14 @@ func (m *Model) noteWriteRefusal(v refusedWrite, at Stamp, fx *[]effect) {
 			}
 		}
 	}
-	if v.Kind == "answer" && p.Decision == m.session.decision && v.Read.Refusal.Code != "unauthorized" {
-		m.renewWriteRead(readKey{kind: decisionCall, decision: p.Decision}, at, fx)
+	if v.Kind == "answer" && v.Read.Refusal.Code != "unauthorized" {
+		m.renewWatchedDecision(p.Decision, at, fx)
 	}
 	switch v.Read.Refusal.Code {
 	case "unknown_model":
-		m.renewWriteRead(readKey{kind: modelsRead}, at, fx)
+		m.renewRead(readKey{kind: modelsRead}, at, fx)
 	case "options_invalid":
-		m.renewWriteRead(readKey{kind: optionsCall, project: p.Conv.Project}, at, fx)
+		m.renewRead(readKey{kind: optionsCall, project: p.Conv.Project}, at, fx)
 		if v.Kind == "create" && len(v.Read.Problems) != 0 {
 			updateWriteRow(m, p.ID, func(p *Pending) {
 				p.OptionProblem = OptionError{Extension: p.StartWorkflow, Problem: v.Read.Problems[0]}
@@ -321,7 +322,7 @@ func (m *Model) applyOptionsReceipt(v writeReceipt, at Stamp, fx *[]effect) {
 			}
 		})
 	}
-	m.renewWriteRead(readKey{kind: optionsCall, project: v.Conv.Project}, at, fx)
+	m.renewRead(readKey{kind: optionsCall, project: v.Conv.Project}, at, fx)
 }
 
 // For stream-owned state (input/continue/stop/setModel), only the accepted
@@ -330,56 +331,13 @@ func (m *Model) applyOptionsReceipt(v writeReceipt, at Stamp, fx *[]effect) {
 func (m *Model) refreshOwnWrite(kind string, project ProjectID, decision DecisionRef, at Stamp, fx *[]effect) {
 	switch kind {
 	case "create":
-		m.renewWriteRead(readKey{kind: conversationsRead, project: project}, at, fx)
+		m.renewRead(readKey{kind: conversationsRead, project: project}, at, fx)
 	case "bind", "addExtensions", "removeExtensions":
-		m.renewWriteRead(readKey{kind: projectsRead}, at, fx)
-		m.renewWriteRead(readKey{kind: optionsCall, project: project}, at, fx)
+		m.renewRead(readKey{kind: projectsRead}, at, fx)
+		m.renewRead(readKey{kind: optionsCall, project: project}, at, fx)
 	case "answer":
 		// The receipt settled the decision but doesn't carry its then state.
 		// finishWrite already invalidated any detail request from before it.
 		m.queueDecisionOnce(decision, later(at, 1_000))
-	}
-}
-
-func (m *Model) renewWriteRead(key readKey, at Stamp, fx *[]effect) {
-	m.invalidateWriteRead(key, fx)
-	m.queue(key, at)
-}
-
-func (m *Model) invalidateWriteRead(key readKey, fx *[]effect) readTask {
-	i := indexBy(m.reads, key, func(r readTask) readKey { return r.key })
-	if i < 0 {
-		return readTask{}
-	}
-	r := m.reads[i]
-	if r.id != 0 {
-		cancelWritePlan(fx, r.id)
-	}
-	m.reads = without(m.reads, i)
-	return r
-}
-
-func (m *Model) renewAnswerInbox(at Stamp, fx *[]effect) {
-	if !m.session.ready {
-		return
-	}
-	i := indexBy(m.streams, streamKey{kind: inboxStream}, func(s streamState) streamKey { return s.key })
-	if i >= 0 {
-		s := m.streams[i]
-		if s.id != 0 {
-			cancelWritePlan(fx, s.id)
-		}
-		s.id, s.live, s.due = 0, false, at
-		m.streams = withRow(m.streams, i, s)
-		m.noteDownSince(at)
-		m.maintainLink(at, fx)
-	}
-}
-
-func cancelWritePlan(fx *[]effect, id uint64) {
-	if i := slices.IndexFunc(*fx, func(e effect) bool { return e.run.id == id }); i >= 0 {
-		*fx = slices.Delete(*fx, i, i+1)
-	} else {
-		*fx = append(*fx, effect{cancel: id})
 	}
 }

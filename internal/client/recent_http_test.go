@@ -28,7 +28,14 @@ func TestRecentLiveHTTP(t *testing.T) {
 		case "/v1/":
 			fmt.Fprint(w, `{"refused":{"code":"unknown_call","message":"","calls":["inbox","open","history"]}}`)
 		case "/v1/open":
-			checkOpenJSON(t, requestJSON(t, r), ConvRef{"p", 4}, `,"initialEntryLimit":0`)
+			raw := requestJSON(t, r)
+			if hasCompactView(t, raw) {
+				checkOpenJSON(t, raw, ConvRef{"p", 4}, `,"initialEntryLimit":6,"entryView":"compact"`)
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, compactRefusal)
+				return
+			}
+			checkOpenJSON(t, raw, ConvRef{"p", 4}, `,"initialEntryLimit":0`)
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, `data: {"ops":[["r",{"conversation":{"id":4},"before":25,"entries":[],"docs":{"pi.live":{"run":{"taskId":7},"generation":{"message":{"content":[{"type":"text","text":"live"}]}}}}}]]}`+"\n\n")
 			w.(http.Flusher).Flush()
@@ -133,6 +140,18 @@ func TestLiveOnlyOldServerHTTP(t *testing.T) {
 						return
 					}
 					ref := ConvRef{"p", b.Conversation}
+					if hasCompactView(t, raw) {
+						fields := `,"entryView":"compact"`
+						if !afterReconnect.Load() {
+							fields += `,"initialEntryLimit":6`
+						} else if ref == watched {
+							fields += `,"after":40`
+						}
+						checkOpenJSON(t, raw, ref, fields)
+						w.WriteHeader(http.StatusBadRequest)
+						fmt.Fprint(w, compactRefusal)
+						return
+					}
 					n := opens[ref.ID].Add(1)
 					if ref == first.ref && n == 1 {
 						checkOpenJSON(t, raw, ref, `,"initialEntryLimit":0`)
@@ -242,6 +261,15 @@ func requestJSON(t *testing.T, r *http.Request) []byte {
 		t.Errorf("read request: %v", err)
 	}
 	return raw
+}
+
+func hasCompactView(t *testing.T, raw []byte) bool {
+	t.Helper()
+	var b struct{ EntryView string }
+	if err := json.Unmarshal(raw, &b); err != nil {
+		t.Errorf("invalid open JSON: %v", err)
+	}
+	return b.EntryView == "compact"
 }
 
 func checkOpenJSON(t *testing.T, raw []byte, ref ConvRef, fields string) {

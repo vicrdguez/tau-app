@@ -2,17 +2,17 @@
 
 The native desktop client of a tau server: what it shows, how it flows, and what each screen asks of the server. Visual rules are in `reference/visual-language.md`, keyboard rules in `reference/grammar.md` and `keymap.toml`, and connection behaviour in `client.md`. Test data shaped like the protocol is `fixture.json`.
 
-**Words.** *The server* is a running `tau`: the host layer and the store layer of `docs/core`. *A call* is one `POST /v1/<name>`. *A stream* is a call answered by server-sent events (`open`, `inbox`, `timeline`). *Extension text* is text an extension's code wrote: a decision title, an event's `text`, a fault's `error`. *Agent text* is what a model wrote. *A place* is one of Home, Conversations, Timeline, Projects, Faults and Metrics. *An open item* is a conversation, decision or project you opened; the sidebar lists them. The name is written `tau`; `τau` is the logo only. Keys: `␣` is Space (the leader), `⏎` Enter, `C-x` Ctrl, `M-x` Option, `⌘` Cmd. On screen the app prints an Option chord as it prints a Cmd one, `⌥P` beside `⌘K`; `M-x` is only the keymap's notation.
+**Words.** *The server* is a running `tau`: the host layer and the store layer of `docs/core`. *A call* is one `POST /v1/<name>`. *A stream* is a call answered by server-sent events (`open`, `inbox`, `timeline`, `projectActivity`). *Extension text* is text an extension's code wrote: a decision title, an event's `text`, a fault's `error`. *Agent text* is what a model wrote. *A place* is one of Home, Conversations, Timeline, Projects, Faults and Metrics. *An open item* is a conversation, decision or project you opened; the sidebar lists them. The name is written `tau`; `τau` is the logo only. Keys: `␣` is Space (the leader), `⏎` Enter, `C-x` Ctrl, `M-x` Option, `⌘` Cmd. On screen the app prints an Option chord as it prints a Cmd one, `⌥P` beside `⌘K`; `M-x` is only the keymap's notation.
 
 ---
 
 ## 1. Principles
 
-1. **One window onto one server.** What needs you (open decisions), what broke (failed runs, faulted tasks), what runs (conversations), and what happened (events), across every project. Everything else is a detail of one of these.
+1. **One window onto one server.** The workspace shows what needs you (open decisions), what broke (failed runs, faulted tasks), what runs (conversations), and what happened (events), across every project. [Tau Assistant](#511-tau-assistant) is a separate chat with the same server.
 2. **It knows no workflow.** It is complete for the bare agent, and it shows any workflow through the core's own shapes: decisions, events, conversations, faults, options.
 3. **Quiet means nothing asks.** A calm screen keeps its title and brand, but has no solid attention fill or `◆` tag.
 4. **Answering is a separate dialect.** Only `␣ad` (answer) and `␣ar` (send the answer again) send an answer. Both run in that decision's view only, both read back what they send, and only `y` sends. An answer whose reply was lost is sent again only with `␣ar`, never from the outbox (owner defaults D5, D7).
-5. **Say what is true, including "unknown".** Every call ends as done, refused or unknown, and the screen says which (`client.md`). Before the server has said anything, the screen says that, not "nothing" (§4.8).
+5. **Say what is true, including "unknown".** Every call ends as done, refused or unknown, and the screen says which (`client.md`). Before the server has said anything, the screen says that, not "nothing" (§4.8). Compare only [proven published reviews](client.md#published-review-evidence). The comparison changes what the reader shows, never what an answer approves.
 6. **Chrome and content never mix.** Agent and extension text render only in content lanes, or as one plain line in a row or a page title. Content can't produce an icon, a fill, a chip, a container, a chrome face or a coral mark.
 7. **One state, one number; one fact, one place.** A count reads the same everywhere it appears. On a view, each fact appears once; the breadcrumb, the title block and the details panel never repeat each other, except that the details panel gives the model in full.
 8. **Few printed keys.** A printed key works where it is printed. which-key, the palette and `␣hk` find the rest.
@@ -25,13 +25,13 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 
 | Missing | The client | Cost |
 |---|---|---|
-| A stream of conversation states | polls `conversations` every 10 s per project while the window is focused, every page (`client.md` §5); the `open` stream of the conversation the stage shows, and the peek's, are live | Running, Failed, the `×` tag, the sidebar's marks and the Project view's counts can be up to 10 s old; one call per 500 conversations per project each time (D1) |
+| A stream of conversation states | `projectActivity` tells the client which lists to refresh. `conversations` and `faults` still supply the data, with polling on older v1 hosts ([client status reads](client.md#5-project-status-and-background-reads)). | Counts and marks can be stale until the required lists are complete. Stage and Peek still get live state from `open`. |
 | A conversation's creation time | orders by ID, newest first (D2) | |
 | Who sent an input | every `pi.user` entry shows as **input**, never "you" | a workflow's input and yours look alike (D3) |
 | A way to clear a fault or a failed run | hides either on this device (`x`); a failed run shows again when it fails again; a fault is hidden by itself after this device sends its answer again | another device still shows it (D4, D8) |
 | A device list or a revoke call | none; the Server float names `tau device list` and `tau device revoke` | |
 | A `stop` that names a run | `␣cx` only in the conversation's own view, while the drawn frame shows a run, and off after sending until the view shows that run gone or a new one | a second stop can still end a run that started in the gap |
-| A `create` that is safe to repeat | `create` is never resent automatically, and `⌘⏎` is off while one is in flight (`client.md` §2.4) | an empty duplicate can stay; it shows as `empty conversation` |
+| A `create` that is safe to repeat | `create` is never resent automatically, and `⌘⏎` is off while one is in flight (`client.md` §2.4) | a lost reply can leave an empty conversation; check the project before starting again |
 | A time on a failed run | failed runs are counted, never timed | the since-line leaves them out |
 | A tool call's start and end | a finished tool row shows its outcome word and no duration; a running row counts up from the `timestamp` of the `pi.assistant` message that made the call (D12) | the running count includes the time the model took to write that message |
 | A pinned shape for `pi.usage` | doesn't read it; cost and tokens come from pi-ai's metrics (`pi.ai.cost`, `pi.ai.tokens`) in Metrics (§5.10) | no token or cost figure in a conversation; cost per workflow inside a project isn't recorded (`open-questions.md` §4) |
@@ -55,12 +55,13 @@ The calls and streams, with their bodies and results, are listed in `client.md` 
 | Extension | `name` | `extensions`; a project's `extensions` | the Project view; a slot on rows (`w1`) |
 | Options | (project, extension) | `options`, `setOptions` | a form in the Project view |
 | Conversation | (project, `#id`) | `conversations`, `open`, `history` | **Conversation view**; rows in Home and Conversations; an open item |
+| Server chat | (`@tau`, ID returned by the server) | `serverChat`, `open`, `history` | **Tau Assistant**. Not a project or an open item. |
 | Decision | (project, `subject#n`) | `inbox`, `decision`, `answer` | **Decision view**; Needs you rows; an open item |
 | Event | (project, entry ID in the log) | `timeline`, `history` on the log | rows in Activity, Timeline, a conversation's details |
 | Fault | (project, task ID) | `faults` | rows in Failed and Faults |
 | Metric | (project, name) | its definition from `telemetry`; its rows from `metrics` | the Metrics board and its charts (§5.10) |
 
-The screens you act in are the start page, Home, Conversation, Decision and Project. The other places (Conversations, Timeline, Faults, Projects) exist because Home shows only what changed or needs you. Metrics shows how the work performs over time.
+The screens you act in are Tau Assistant, the start page, Home, Conversation, Decision and Project. The other places (Conversations, Timeline, Faults, Projects) exist because Home shows only what changed or needs you. Metrics shows how the work performs over time.
 
 ### 3.2 Names the client derives, from core contracts only
 
@@ -68,7 +69,7 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 - **Request number:** a decision ID is `${subject}#${n}`; `#n` follows the title in rows and the sidebar (`Review the design #2`). `n > 1` means the subject was asked before; `#1 … #(n−1)` are readable with `decision`.
 - **Extension of an event:** an event's `kind` starts with its extension's name and a dot (`w1.event`, `w2.asked`).
 - **Extension of a conversation:** known when an event names the conversation (its kind's prefix), or once the client has seen its `pi.agent.extensions` name a workflow (`extensions` says which names are workflows). Unknown otherwise: no slot.
-- **Label of a conversation:** prefer the live name, then the polled name (`client.md` §5.1). If neither is usable, take the first line of the first input this device is sending from Start (§5.2), then fall back to the first line of the first `pi.user` entry. With no usable text, show `empty conversation` in `fg.muted`. Outside the sidebar, cap the label at 80 runes, including `…` when cut (§4.1).
+- **Label of a conversation:** prefer the live name, then the name in the last complete list. Otherwise use the first line of the input this device is sending from Start (§5.2), then the proven first `pi.user` ([label lookup](client.md#51-labels)). A recent prompt alone is not a label. When no title is known, desktop shows **Untitled conversation** in the reader, lists, and sidebar. The phone may show the conversation number. Only a confirmed empty transcript shows the empty state. Outside the sidebar, cap the label at 80 runes, including `…` when cut (§4.1).
 - **Owner of a conversation:** `conversations` gives `owner: {conversationId, taskId}` for an owned one; the client shows `owned by #<owner.conversationId>`.
 - **State of a conversation:** from `conversations`; in a watched view from `pi.live`: `run` present is running, else `runFailure` present is failed, else idle (`packages/host/src/calls.ts:334-339`). A `runFailure` whose reason names an abort is shown as **stopped**, if a stopped run leaves one (§5.5).
 - **Options that stop a workflow:** the server refuses `create` while the workflow's `options` item has any `errors` (`packages/host/src/calls.ts:287-298`). Those errors are every validation error of the stored value with the defaults filled, not only missing keys (`options.ts:66-69`, `:80-85`); the `options` call returns the same list (`calls.ts:200-217`). So the trigger is `errors.length > 0`, and the client names the errors in two kinds:
@@ -80,12 +81,12 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 | Held | From | Fresh by |
 |---|---|---|
 | Open decisions, all projects | `inbox` | live |
-| Each project's events | `timeline` per project; older pages by `history` on the log | live |
-| Conversation states | `conversations {project, limit: 500}`, every page | polled while focused |
-| Faults | `faults {project}`, every page | polled while focused |
-| An open conversation | one `open` for the conversation the stage shows, plus one for the peek; an open item that isn't shown reopens with `after` when shown (`client.md` §3.4), and its sidebar mark comes from the poll | live while shown |
+| Each project's events | first-frame `timeline` snapshots on demand, or legacy timeline watches; older pages by `history` | stamp and completed gap repair with activity support ([event consumers](client.md#54-event-consumers)) |
+| Conversation states and faults | every page of `conversations` and `faults` | matching activity stamp after a complete read, or legacy polling while focused |
+| An open conversation | `open` for Stage and Peek, with `history` for older or deferred entries. Hidden items keep their transcript and take their sidebar mark from the list. | live while shown, resuming from a held checkpoint when available (`client.md` §3.4) |
 | A decision record | `decision` | §5.6, "Refreshing" |
-| Projects, extensions, models, options | the calls | on connect, on opening their views and pickers, after each write |
+| Projects | `projects` | catalogue refreshes plus activity membership reconciliation |
+| Extensions, models, options | the calls | existing catalogue and option triggers (`client.md` §5) |
 | Metric definitions, every source's | `telemetry` | with `projects`, `extensions` and `models` |
 | The rows of each metric and range shown | `metrics {project, name, startMin}` | on the range's cadence while shown and focused (`client.md` §5.2) |
 
@@ -97,11 +98,11 @@ The screens you act in are the start page, Home, Conversation, Decision and Proj
 
 All five palettes use the same [desktop layout and type scale](reference/visual-language.md). `theme` changes colours only. Controls, hit areas, line breaks, scroll positions, focus, selections, folds, and drafts stay put. There is no separate layout setting. Colour names below describe the Ember palette's roles.
 
-Window 1512 × 982 logical px (a 14″ MacBook Pro, maximised), with the sidebar shown at its default 248 px. The smallest window is 800 × 600.
+Window 1512 × 982 logical px (a 14″ MacBook Pro, maximised), with the sidebar shown at its default 248 px.
 
 | Region | Box (x, y, w, h) | Surface | Holds |
 |---|---|---|---|
-| Sidebar | 0, 0, 248, 956 | `surface.side` | the window controls; brand and server; `+ New`, `Find`; the places; `Open`, the open items by project; `Server` (§4.1) |
+| Sidebar | 0, 0, 248, 956 | `surface.side` | the window controls; brand and server; **Tau Assistant**, `+ New`, `Find`; the places; `Open`, the open items by project; `Server` (§4.1) |
 | Stage header | 248, 0, 1264, 44; a 1 px `border.hairline` at its foot | `surface.read` | left: the sidebar toggle, appearance switch and breadcrumb; right: the view's action segments (§4.2) |
 | Stage | 248, 44, 1264, 912 | `surface.read` | one page |
 | Notice band (when a state needs one) | top of the stage, its width, 38 px for one line, 56 px when its sentence takes two; pushes the page down | `surface.side` | offline, refused, revoked, superseded, a stream that keeps failing |
@@ -120,7 +121,7 @@ With the sidebar hidden, the stage and its header start at x 0; the window contr
 
 1. **The window controls** at x 16, y 16.
 2. **Brand and server,** from y 44: the 24 px monochrome mark ([`tau-mark-small.svg`](brand/tau-mark-small.svg), tinted with `fg.default`) and beside it two lines, `tau` (`sidebar.brand`) and the **server line** (`sidebar.server`, 11.5/16). A click on the server line opens the Server float.
-3. **`+ New`** with its chip `␣cn`, and **`Find`** with its chip `␣.`, at the right. `+ New` is the current row while the start page shows.
+3. **Tau Assistant** (`␣oa`) above **`+ New`** (`␣cn`) and **Find** (`␣.`), with their chips at the right. `+ New` is the current row while the start page shows.
 4. **The places:** **Home**, with the count tags at its right (§4.4); **Conversations**; **Timeline**; **Projects**; **Metrics** (Carbon `chart--column`). Faults has no row: it is reached with `␣of` and from the overflow line of Home's Failed group, and while it shows, Home is the current row. While a chart shows, Metrics is the current row (§5.10).
 5. **`Open`** (`sidebar.section`, 24 px above) shows open items grouped by project. Only this section scrolls.
 6. **`Server`** at the bottom (`settings` icon): opens the Server float.
@@ -147,11 +148,11 @@ A folded row shows its own marks and those of its hidden items, once per kind.
 
 **Focus.** The stage has the keys by default.
 - `C-h` gives them to the sidebar (window left). Its cursor starts on the current row or its nearest visible ancestor and takes the 2 px coral bar. The stage's cursor loses its bar (a Needs you head turns from solid coral to the neutral band).
-- `j k gg G` move over visible stops, `+ New` to `Server`. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). A project jump always lands on the heading, folded or expanded. `j` from an expanded heading enters its group. Sidebar search and hints skip hidden rows.
+- `j k gg G` move over visible stops, **Tau Assistant** to **Server**. `]g [g` move between sections (the top rows, the places, each project's group, `Server`). A project jump always lands on the heading, folded or expanded. `j` from an expanded heading enters its group. Sidebar search and hints skip hidden rows.
 - `za` toggles the project or the conversation branch at the cursor. On a descendant it toggles the original's branch. On a standalone conversation or a decision it toggles the project. A project-only heading has nothing to toggle. The cursor stays on the same stop if visible, including on expansion. If hidden, it moves to the nearest visible ancestor.
-- `⏎` or `l` opens the selected destination and gives the stage the keys (`+ New` and `Find` run `␣cn` and `␣.`). Only visible actual items can be closed with `x` or peeked with `K`, including an open original or an open project on its heading. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
+- `⏎` or `l` opens the selected destination and gives the stage the keys. The top three actions do the same as their leader commands. Only visible actual items can be closed with `x` or peeked with `K`, including an open original or an open project on its heading. `C-l`, `Esc` or `q` give the stage the keys back without opening anything.
 - Any command that changes what the stage shows (`␣oh`, `]b`, `␣cn`, a float's choice) gives the stage the keys. The badge stays `NORMAL` in the sidebar.
-- A sidebar that is not drawn (hidden by its stored choice, or under a 1000 px window) is drawn while it, or a float opened from it, has the keys: over the stage's left edge, with a hairline at its right, and nothing reflows. It goes when the keys go back to the stage.
+- A sidebar that is not drawn (hidden by its stored choice, under a 1000 px window, or in Tau Assistant) is drawn while it, or a float opened from it, has the keys: over the stage's left edge, with a hairline at its right, and nothing reflows. It goes when the keys go back to the stage.
 
 **Resizing.** Drag the sidebar's right edge. It shows a horizontal resize cursor and a subtle line on hover or drag, and follows the pointer without a spring. With the sidebar focused, `-` narrows it and `+` widens it by 16 logical px (§4.7). Resizing keeps the active page and its draft.
 
@@ -161,7 +162,7 @@ A folded row shows its own marks and those of its hidden items, once per kind.
 
 ### 4.2 The stage header
 
-44 px, the stage's width, a hairline at its foot.
+44 px, the stage's width, a hairline at its foot. Tau Assistant has its own header (§5.11).
 
 **Left:** the sidebar toggle (16 px `side-panel--close` while the sidebar shows, `side-panel--open` while hidden, `fg.muted`), the appearance switch, then the **breadcrumb** (`ui`, separators `›` in `fg.muted`). The breadcrumb lives only here. Connect draws none of these.
 - Start page: `New conversation`.
@@ -175,7 +176,7 @@ A folded row shows its own marks and those of its hidden items, once per kind.
 
 **Right:** the view's action segments, 16 px apart: quiet `ui` in `fg.alt` with a key chip.
 - Conversation: running `␣cx stop`; failed or stopped `␣cc continue`; idle none.
-- Decision: open `◆ ␣ad Answer`: solid coral (`radius.pill`, 26 px tall, text knocked out in `surface.read`) only when `␣ad` would open the readback (§4.6); otherwise a muted outline (`border.hairline`, `fg.muted` text and chip). `␣ar send again` (quiet) when it is live (§5.7).
+- Decision: open `◆ ␣ad Answer`: solid coral (`radius.pill`, 26 px tall, text knocked out in `surface.read`) only when `␣ad` would open the readback (§4.6); otherwise a muted outline (`border.hairline`, `fg.muted` text and chip). `␣ar send again` (quiet) when it is live (§5.7). During a passage preview, replace these actions with `Read-only preview` and **Back to review N** ([§5.6](#published-review-comparison)).
 - Chart: `␣mp pin` for a chart no pin holds; `␣mp update pin` for a chart opened from a pin and changed since (§5.10).
 - Every other page: none.
 
@@ -221,7 +222,7 @@ One region has the keys: the stage, the sidebar, or the top float. Two rules fol
 - Outside a float, no coral cursor shows in two cases only: while the start page is `starting…`, when its text is read-only and its edge is back to the hairline (§5.2), and while nothing has been received yet, when there is nothing to point at (§4.8).
 
 **Lit or muted.** A chip, hint or segment is lit only when its key resolves for the region and the mode that have the keys; otherwise it is `fg.muted` and inert. A lit chip keeps its chip colours; a lit hint is `fg.alt`. So:
-- in Insert every leader chip is muted (the sidebar's `␣cn` and `␣.`, the header's segments), and a container's own hints are lit;
+- in Insert every leader chip is muted (the sidebar's `␣oa`, `␣cn` and `␣.`, and the header's segments), and a container's own hints are lit;
 - with the sidebar holding the keys, the header's segments are muted (`␣cx`, `␣cc`, `␣ad`, `␣ar` don't apply there);
 - under a float that takes the keys, everything outside it is muted.
 
@@ -229,30 +230,32 @@ One region has the keys: the stage, the sidebar, or the top float. Two rules fol
 
 ### 4.7 Widths
 
-- **The smallest window** is 800 × 600.
+- **The native window minimum** is 640 × 480 logical px.
 - **The sidebar** docks when its stored visibility says so and the window is at least 1000 px wide. Otherwise it overlays the stage only while it, or a float opened from it, has the keys (§4.1). Resizing does not change the stored visibility.
 - **Sidebar width:** the chosen width is kept on this device (248 px by default, 216 to 480 px). When docked, the sidebar leaves at least 752 px for the stage. As an overlay, it takes at most half the window and does not reflow the stage. A window limit does not change the chosen width. The sidebar returns to that width when the window has room.
 - **The peek** is a column while the stage is at least 1000 px wide (a 1248 px window with the sidebar docked at its default width, 1000 px without a docked sidebar); narrower, it is the `K` float.
 - **Home and the places:** the list column runs from 40 px inside the stage's left edge to 40 px before the peek's hairline (at 1512 with the default sidebar width: window x 288 to 1032). The cursor band runs 12 px beyond the column on each side.
 - **Row slots** (§5.3) are laid out once for Home's Failed and Running together, so they stay aligned at every width. When a row's label would get less than 200 px, the slots drop whole, in this order: time, model, extension, reason. The model and the reason share one column, so while Failed shows, that column stands until the reason drops. At 1300 px with the sidebar at its default width, both groups keep project, `#id` and the reason / model column; Running alone keeps project, `#id` and extension. In a faulted task's label, `after <decision ID>` shows whole or not at all, and the kind is cut first.
 - **Conversation:** a column of the reading width plus 56 px, `min(reading width + 56, stage − 32)` (896 px by default), centred in the stage: a 24 px gutter for the speaker marks, then the boxes, 16 px wider than the text on each side (§5.5). With the details panel open it stands where §4.5 puts it, at most `min(reading width + 56, stage − 32)` of the stage left of the panel. Prose in it wraps at the reading width; when the column is narrower, the text narrows, and the gutter and the 16 px keep their size.
-- **Decision:** the 840 px text column, a 48 px gap and the 320 px notes margin centre together (1208 px) in the stage; with the details panel open they stand where §4.5 puts them. When the stage left of the details panel is under 1256 px, the margin folds: its head, the note on the whole and the Earlier lines sit under the facts line, in that order, and each passage's note sits under its paragraph; the text column is `min(840, stage − 32)`.
+- **Decision:** the 840 px text column, a 48 px gap and the 320 px notes margin centre together (1208 px) when the available stage is at least 1256 px. Available width excludes the docked sidebar and the open details panel (§4.5). Below 1256 px, the margin head, the note on the whole, and the Earlier lines sit under the facts line in that order. Each passage's note sits below its paragraph. The text column is the lesser of 840 px and the available stage width minus 32 px. Comparison and preview use the same widths as the ordinary reader.
 - **Project view:** a 600 px column, `min(600, stage − 32)`.
 - **Chart view:** the places' list column, 40 px in on each side. With the details panel open it stands where §4.5 puts it, its right edge 24 px clear of the panel's hairline.
 - **Start page:** the composer is 640 px, `min(640, stage − 32)`.
 
 ### 4.8 Nothing received yet
 
-The client keeps no server state across launches, so from launch until the first `inbox` frame it knows nothing about decisions, and until the first `conversations` and `faults` polls nothing about failed and running work. It says so instead of drawing calm:
+The client does not keep server lists or transcripts across launches. Until the first `inbox` frame, decisions are unknown. Failed and Running need complete status lists. The client says so instead of drawing calm:
 - the server line reads `○ connecting`; that isn't calm, so it also shows at the bottom bar's right end while the sidebar is not drawn;
 - no count tag is drawn for a count not yet received;
-- Home's title is `Home`, and its groups are replaced by one line, `Nothing received from the server yet` (`ui`, `fg.alt`). Once the inbox has arrived, Needs you shows as usual and the line stays in place of Failed and Running until the first poll; Activity shows each project's events as their `timeline` arrives;
+- Home's title is `Home`, and its groups are replaced by one line, `Nothing received from the server yet` (`ui`, `fg.alt`). Once the inbox has arrived, Needs you shows as usual. Failed and Running wait for status, and Activity fills as event data arrives;
 - the places read the same line until their data arrives, and open items draw no mark;
 - if the link fails before anything arrived, the offline band drops `showing the state as of then` (`client.md` §3.7).
 
+During refresh or reconnect, keep received lists and counts readable as last received until current. An unresolved or failed read is not a current zero or an empty result. This applies to the phone's status lists as well as desktop Home, sidebar marks, and Project counts.
+
 ### 4.9 A view whose stream is down
 
-While the stream a view depends on is down (a conversation's `open`; a decision's `inbox`), the view shows its last state, marked: its write segments read `· off` (`stop · off`, `continue · off`, `Answer · off`), its state facts end `as of 16:41`, and a running tool call's count stops. An input typed meanwhile still goes to the outbox (`client.md` §2).
+While the stream a view depends on is down (a conversation's `open`; a decision's `inbox`), the view shows its last state, marked: its write segments read `· off` (`stop · off`, `continue · off`, `Answer · off`), its state facts end `as of 16:41`, and a running tool call's count stops. Composer input can wait in the outbox (`client.md` §2). Tau Assistant has an additional readiness check ([client.md §4.1](client.md#41-server-chat)).
 
 ---
 
@@ -310,10 +313,10 @@ If the stage no longer shows the start page when the `result` comes, `#9` joins 
 The draft clears when `create` succeeds. This device then remembers the project as the last used and the workflow (or the bare agent, its model and thinking level) as that project's last, and forgets any earlier `create` entry of the start page left in the outbox without a reply.
 
 **Failures** (`client.md` §2.4):
-- `create` with no reply: never resent. The page stays, the text stays in the composer, editable again, and a line under the start line reads `? No reply · a conversation may have been created; it would show as empty conversation in render-core`. The outbox holds the entry (`? 1`), with no `␣rt`. `⌘⏎` again tries once more, `create` then `input`; if the first `create` had landed, there are now two conversations.
+- `create` with no reply: never resent. The page stays, the text stays in the composer, editable again, and a line under the start line warns that a conversation may have been created. Look for a new or empty conversation in that project before trying again. The outbox holds the entry (`? 1`), with no `␣rt`. `⌘⏎` again tries once more, `create` then `input`; if the first `create` had landed, there are now two conversations. On the phone, **Check project** requests a new list even if the stamp is unchanged. The action to allow another start stays off until a strictly later complete receipt arrives and writes are ready (`client.md` §2.4).
 - `create` refused: the page stays with the text, and the refusal's copy (`client.md` §6) shows under the start line. `options_invalid` reads `w1 can't start: its options are not all set or don't fit` and opens the Project view at the first field with an error.
 - `input` with no reply, after `create` succeeded: the page is already the conversation; the unsent row reads `no reply · resends when connected` and resends with the same request ID.
-- `input` refused: the text returns to the conversation's composer as a draft, with the refusal's copy above it; the conversation stays, empty, and its title reads `empty conversation`.
+- `input` refused: the text returns to the conversation's composer as a draft, with the refusal's copy above it; the conversation stays, with its empty transcript separate from its title.
 - Offline: `⌘⏎` echoes `offline · start when connected`; nothing is queued, because `create` isn't.
 
 **Calls:** `projects`, `extensions` and `models` when the page opens; `options {project}` when its project is set or changes; then `create`, `setModel` when the bare agent thinks, `input`.
@@ -344,10 +347,10 @@ Slots are fixed columns 12 px apart; the label takes the rest and is cut with `�
 
 - **Rows are plain text.** Extension and agent text in a row (titles, labels, event text, fault errors) is one `ui` line: no Markdown, no bold, control characters escaped, cut at the end with `…`. Paired backticks of an inline code span are dropped, so `` `notes.json` `` reads `notes.json`. The client's mark and `#id` sit in fixed slots, so text can't pose as a head or a tag.
 - **The cursor:** on a Needs you entry, while the stage has the keys, its head is a solid coral band, text and diamond knocked out in `surface.read`, with the `⏎` chip at the right, and its byline sits on `surface.cursor.read`. On other rows: `surface.cursor.read` with the 2 px coral bar. Without the keys: the band alone (§4.6).
-- **Hiding a failure** (`x`): a faulted task stays hidden on this device; a failed run stays hidden while its state stays failed, and shows again once a poll has seen it running or idle and it fails again. `␣th` shows hidden ones in the places.
-- **Empty groups** are left out, except Activity, which reads `No events yet. Bare conversations write none.` No projects at all: `No projects yet · ␣pb binds one`.
+- **Hiding a failure** (`x`): a faulted task stays hidden on this device; a failed run stays hidden while its state stays failed, and shows again once a complete list has seen it running or idle and it fails again. `␣th` shows hidden ones in the places.
+- **Empty groups** are left out once their data is current, except Activity, which reads `No events yet. Bare conversations write none.` Confirmed empty directory: `No projects yet · ␣pb binds one`.
 
-**Calls and streams:** `inbox`, `timeline` per project, `conversations` per project (polled), `faults` per project (polled), `history` for missing labels; the peek adds one `open` or one `decision`.
+**Calls and streams:** `inbox`, the shared status lists, and event demand for all projects ([status and events](client.md#5-project-status-and-background-reads)). Missing labels can use `history`. Peek adds one `open` or `decision`.
 
 **Keys:** `j k`; `⏎`/`l` open; `]g [g` groups; `]q [q` decision rows; `K` the peek float under a 1000 px stage (wider, the peek is already there and `K` does nothing); `x` hide the failure under the cursor (this device); `␣n` the oldest decision; `gd` on an event or fault row opens its conversation.
 
@@ -366,7 +369,7 @@ Slots are fixed columns 12 px apart; the label takes the rest and is cut with `�
 
 **Markdown in the peek steps down** so it stays a preview: `h1` 14/20 700 rose with its rule, `h2` 13/19 600 orange, `h3`–`h6` 13/19 600 `fg`, body `prose.small` 13/19.
 
-Offline, the peek's state facts end with `as of 16:41`; ages keep counting (`client.md` §3.7).
+A conversation peek shows available live text and inline entries without automatically loading a withheld body. Offline, the peek's state facts end with `as of 16:41`; ages keep counting (`client.md` §3.7).
 
 ### 5.5 Conversation
 
@@ -382,6 +385,8 @@ Offline, the peek's state facts end with `as of 16:41`; ages keep counting (`cli
 - owned: the line ends `· owned by #3`.
 
 The project and `#4` are in the breadcrumb, and the rest of the settings in the details panel (§4.5). The transcript starts 24 px below.
+
+**Recent and older history.** On a compact host, the first frame brings live text and up to six recent positions together. The reader fills back toward the prompt within the automatic limit, then leaves Older explicit. A withheld body has a neutral row with its stored size and load status. Use the row's load or retry action by keyboard on desktop or touch on the phone. Opening a preview does not fetch the body. A load fills the same position without moving the reader or interrupting live follow. Loaded results can rejoin their tool call, and original source stays available. Search and copy use the content held so far, not missing bodies ([client window and load rules](client.md#32-frames-and-ops)).
 
 **The cursor.** The reader stops on whole text blocks, including wrapped blocks, and on whole tool rows, folds, and headers. The band spans the box edge with a 2 px coral bar on its left edge (`reference/visual-language.md` §1). `v` and `V` both start a selection of whole blocks. `]m [m` move by message, and `]t [t` by tool call.
 
@@ -406,7 +411,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 - A `pi.tool-result` with `isError: false` gives an olive checkmark and `ok` on `tint.row_ok`. A fold of adjacent `ok` rows uses the same tint.
 - `isError: true` gives a rose `×` and bold rose `failed` on `tint.row_fail`.
 - A running call gives a steel triangle and `running` (`fg.alt`) on `tint.row_run`. The row opens by default and shows the last six logical lines of streaming output.
-- A call with no result and no live run gives a mauve help mark and bold `no result` (`fg`) on `tint.row_run`.
+- A call with no result and no live run gives a mauve help mark and bold `no result` (`fg`) on `tint.row_run`. A deferred body is not evidence that a call has no result.
 
 **Duration (D12):** a finished row shows its outcome word and no duration. A running row counts up from the `timestamp` of the `pi.assistant` message that made the call: `4.2 s` (one decimal under 10 s), `12 s`, `17 m`; while the view's stream is down the count stops (§4.9). Two or more adjacent `ok` rows fold into one, `✓ 2 tool calls · read, bash   ok`, with no figure; failed, running and no-result rows never fold. A press, Enter or `za` opens and closes a tool row, tool group or thinking fold and keeps the cursor on it. Enter acts only in the reader. `]t [t` move.
 
@@ -420,7 +425,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **Run failure** (`pi.live.runFailure`), after the last entry: a head line on `tint.row_fail` with the rose `×` and `Run failed · model_error` (`fg` 600); under it, unboxed, the message in `mono.small` and `␣cc continue runs it again on the same context`. It goes when a new run starts.
 
-**A stopped run.** Not verified: whether `stop` leaves a `runFailure`. If it does, `conversations` reports the conversation `failed`. The client then reads the reason (one `open` of that conversation, closed after its first frame) and, when the reason names an abort (`aborted`), shows **stopped**: no rose mark, not in Failed, not counted by `×`; the facts line reads `stopped`, the header `␣cc continue`; the line after the last entry reads `Stopped · continue runs it again on the same context`, untinted. If a stopped run leaves no `runFailure`, it is simply idle. See the verification case in `open-questions.md` §3.
+**A stopped run.** A live watch takes precedence. In a complete list, `runFailureReason: aborted` also shows as **stopped**. Only a failed row with no reported reason can use the bounded fallback probe (`client.md` §5.3). A stopped run has no rose mark and does not count in Failed or `×`. The facts line reads `stopped`. The header offers `␣cc continue`, and the line after the last entry reads `Stopped · continue runs it again on the same context`, untinted. If a stopped run leaves no `runFailure`, it is idle.
 
 **Queue** (`pi.inbox.items`), directly above the composer: the mode word and its state (`steer · queued`, `follow-up · queued`, steel and `fg.muted`) and the text on the content bar (`prose.small`, inline Markdown, two lines at most). Under the last: `queued inputs can't be taken back`. A row leaves when the core places it.
 
@@ -449,13 +454,13 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **One fact, one place.** The breadcrumb holds the project and the decision ID; the title block holds the title and the state; the margin holds your notes; the details panel holds the extension, conversation, basis entry and `then` task. Nothing appears twice.
 
-**Header:** breadcrumb `render-core › w1:3:design#2`. Right: open → `◆ ␣ad Answer` (§4.2); `␣ar send again` when the `then` task ended `faulted` or this device's answer has an unknown outcome. Otherwise nothing.
+**Header:** breadcrumb `render-core › w1:3:design#2`. See §4.2 for Answer, send-again, and preview actions.
 
 **Title block:** the title (`title.page`, `state.attn`; extension text as one plain line), with no `#n`: it is in the ID. Facts line with `details ›` at its right: `open · requested 13:55 · 2 h 45 m ago`; or `answered revise · by phone 13:30`; or `superseded by #3`; or `withdrawn`; or `? answer sent 16:42 · no reply`. After an answer the line adds the `then` task's state (table below).
 
 **Text column** (840 px), 24 px below the title block:
 - Answered with a faulted `then` task: a head line on `tint.row_fail` with the rose `×` and `The work after this answer failed`; under it, unboxed, the task kind and error in `mono.small`.
-- **The basis:** `text` as Markdown, single line breaks kept. Its first heading is a content `h1` (rose 20/28 with its rule), never the page title's style. This is the exact text the answer quotes; nothing else is shown as basis. The reader cursor stops on whole top-level blocks, not characters. Both `v` and `V` start a whole-block selection. There is no raw Markdown view.
+- **The basis:** the exact decision `text` as Markdown, single line breaks kept. Its first heading is a content `h1` (rose 20/28 with its rule), never the page title's style. A [published-review comparison](#published-review-comparison) can fold this text or preview earlier wording without changing the basis. The reader cursor stops on whole top-level blocks, not characters. Both `v` and `V` start a whole-block selection. There is no raw Markdown view.
 - **Choices** (group head, steel): one 28 px row per choice in the core's order: number (`mono.small` `fg.alt`, while there are at most nine) and the string (`ui` `fg`), wrapping within the column when long. No recommendation, no colour per choice, no special `abort`. Answered: the chosen row carries `●` and `chosen by phone · 14:10`.
 
 **The `then` task's state,** from the `then` field of `decision` (pi-durable's task state):
@@ -474,7 +479,7 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 | a state that says `missing_task` (blocked) | | `· blocked · its extension is not on the server` | `hourglass`, `fg` |
 | anything else | | the raw `status` word | none |
 
-**Refreshing.** The client refetches `decision` 1 s after this device's own `answer` (the reply carries no `then`), when the view is shown again, when a `faults` poll names this decision, and every 30 s while the view is shown and the state is not `terminal`.
+**Refreshing.** The client refetches `decision` 1 s after this device's own `answer` (the reply carries no `then`), when the view is shown again, when a complete `faults` list names this decision, and every 30 s while the view is shown and the state is not `terminal`.
 
 **The notes margin** (320 px, 48 px right of the text column), from the top of the title block down. When the stage is too narrow for it, items 1 to 3 sit under the facts line, in that order, and each passage's note under its paragraph (§4.7):
 1. **Head:** the sage `edit` mark and `Your notes · 3 · not sent` (`Your notes` in `fg.alt` 600, the rest `fg.muted`); with none, `Your notes · none`. After an answer the margin shows the answer's notes, with no mark: `Notes · 3 · sent by phone 13:30`, or `Notes · none · answered by phone 14:10`.
@@ -498,15 +503,26 @@ Left of the box edge, a 24 px gutter holds one **speaker mark** per message, 14 
 
 **An answer whose reply was lost** (`client.md` §2.3): `␣ad` is off and the drafts stay; the client settles it from the inbox and `decision` when they prove it landed or not; until then `␣ar` sends the stored body again through the readback.
 
-**Calls:** `decision` (this one, and `#1 … #(n−1)`), `answer`; the `inbox` stream already held.
+**Calls:** `decision` for this request and its Earlier notes, `answer`, and the held `inbox` stream. Passage history can request a read of an exact missing predecessor without replacing the watched decision ([evidence contract](client.md#published-review-evidence)).
 
 **Keys:** The reader uses `reader_motions` (`reference/grammar.md` §2). `y` copies the original Markdown source of the current block or selected blocks. `gx` opens the block's first eligible link after confirmation. `gs` labels visible targets, including earlier-request links and note cards. From the note editor's Normal mode, hints can move the reader cursor without closing or retargeting the note.
 
 `c{motion}`, `gc{motion}`, `␣mn`, and `␣mw` write notes. `]n [n` move between notes, `i` edits the note under the cursor, `dd` discards a draft, and `u` undoes. `⏎` on a choice moves the cursor there. `␣ad` answers, `␣ar` sends again, `␣td` toggles details, and `gd` goes to the linked object.
 
+#### Published-review comparison
+
+On desktop, a [verified later review](client.md#published-review-evidence) opens in the same decision reader with a summary such as `4 changes since review 3`. On a fresh comparison the cursor starts at the first change, if any. A first review or one without a proven comparison shows the ordinary basis as received. **Earlier** still shows prior requests and their recorded notes. Passage history does not replace it or change the phone reader.
+
+- **Changes.** Show changes in document order. Keep decision context visible outside the comparison. Show the whole changed paragraph with quiet word marks where the match is clear. Mark new passages `Added`. A `Removed` row stays where the old passage was. Its left arrow reveals the removed wording. Use a larger changed section for an ambiguous move or split rather than guessing a match.
+- **History.** Pair the left and right buttons around the shown review number at the changed passage, with current at the right end. Skip consecutive identical wording and stop at the last verified version in either direction, without wrapping. A late publication can extend history without moving the cursor, stepping the preview, or closing opened folds. See [Normal reader controls](reference/grammar.md#6-normal-keys-by-context) and [passage control layout](reference/visual-language.md#3-reading-layout).
+- **Folds.** A run of proven unchanged text can become one named stop with a count of unchanged sections or passages. Click it or press Enter to open it in place without leaving a preview. Search, note jumps, and restored cursors reveal the current text they land on. A selection spanning a fold reveals the current text it would quote. If a landing or selection needs the previewed passage's current words, restore them first. Keep passages with current notes, a cursor, a selection, or an open editor out of folds. **Show full text** exits any preview, restores the ordinary current text without comparison controls, and remembers opened folds when returning to changes.
+- **Preview.** Only one passage can show `Earlier wording` at a time. Return to current with **Back to review N**, Esc, or a right step to the current version. Returning restores the passage, not a new workspace visit. The preview disables Answer, send-again, and draft changes, including note attachments, at dispatch as well as in the UI. Older wording and removal rows cannot supply current selections, yanks, or note ranges. A note on the previewed passage is marked as belonging to the current wording, never pinned to the historical text. Figures use the [snapshot for the displayed version](attachments.md#three-places-for-an-image).
+
+The [passage history component](../internal/passagehistory/ADMISSION.md) owns matching and the reader's temporary fold and preview state. The desktop owns focus, scrolling, and layout. The client still authorizes writes against the exact current decision and basis. Only its original text supplies UTF-16 note ranges. A replacement review discards the preview, not the drafts.
+
 ### 5.7 Readback: answering, and sending again
 
-The one authority dialect: two commands, both under `␣a`, both only in the Decision view, both confirmed with `y`. Both use the float shell (§6).
+Both [answer commands](reference/grammar.md#11-the-answer-dialect) require the original drawn basis and no active passage preview. Both use the float shell (§6) and require `y` to send.
 
 **`␣ad` Answer** opens the readback: mode badge `READBACK` solid coral, verb tag `◆ ANSWER` solid coral (the one pair). It spans the stage like every float: its right column's values can be long, and one width for every float keeps the coral rule and the hints in one place.
 
@@ -525,7 +541,7 @@ The one authority dialect: two commands, both under `␣a`, both only in the Dec
 - **Right column:** a 72 px steel label column and the values, on 30 px rows: `notes`, `basis`, `then`, `from`, with `K reads them` after the notes' value. Its first row sits on the left column's first baseline. No value is cut with `…`: one that doesn't fit wraps, its row grows, and the rows below move down, the float growing within its cap as its top edge glides up. When the notes' value doesn't fit its row, it breaks after `3 sent with the answer`, `K reads them` stays at the right of that line, and the scopes (`2 on passages · 1 on the whole`) continue on the line under it, aligned to the values.
 - Its echoes (`read it first`, `pick a choice first`) show in the bottom bar.
 - **Choice:** preselected when the page cursor was on a choice row; otherwise none, and `y` echoes `pick a choice first`. Each pick redraws the float.
-- **Basis line:** how much of the basis this view has drawn: `shown to the end`, or `not shown to the end · 62 % shown`. It informs; it never blocks.
+- **Basis line:** reports progress through the original current basis: `shown to the end`, or `not shown to the end · 62 % shown`. In the comparison, report when current text remains folded. A fold's summary is disclosure, not coverage of its hidden text. Neither compressed height nor historical wording counts as current text shown. Progress informs; it never blocks.
 - **`y` counts only after the readback has been on screen for 400 ms** (`tokens.json` `tau.client_ms.readback_arm`), and confirms what the float last drew. An earlier `y` is discarded and echoes `read it first`. A burst such as `␣ad2y` at typing speed therefore never sends. Auto-repeat, `⏎` and a click never confirm. The foot hint `y send this answer` (`y send it again` in send-again) is an instruction, read as `Press Y to send this answer` and never as a button; a click on it echoes `press y to send this answer`.
 - **A host event can only turn `y` off:** if the inbox says the request is no longer open, the float becomes the not-open reply.
 - **On `y`:** `sending…`, then `answer {project, decision, basis, choice, annotations}` with the drafts in order:
@@ -566,12 +582,12 @@ Each place is one page with one filter and one cursor. It keeps both on this dev
 - Row: the small mark (running triangle, failed `×`, stopped and idle none), label, then the slots: extension when known, model when known (`fg.alt`), `#id` (orange).
 - Opening Conversations from the Project view sets its project; Home's `more failed runs` line sets `failed`.
 - `/` searches labels. `x` hides a failed run on this device; `␣th` shows hidden ones.
-- **Calls:** `conversations` per project (polled while focused, every page); `history` for labels of drawn rows only.
+- **Calls:** the shared complete `conversations` lists (`client.md` §5); `history` for labels of drawn rows only.
 
 **Timeline** (`␣ot`, its sidebar row). **Answers:** what happened, in order, across projects.
 - Rows like Activity's, plus the event's kind (`mono.small` `fg.muted`, `w1.event`) before the project; newest first; the since-line and bold new rows. Scrolling to the end pages back with `history` on each project's log (`order: "descending"`), merged by `at`.
 - `⏎` opens the named conversation.
-- **Calls and streams:** `timeline` per project, `history`.
+- **Calls and streams:** demand events for the filter's projects, or all projects without a filter. Older pages use `history` on the logs. Held events and the since-visit position survive refresh and release (`client.md` §5.4).
 
 **Faults** (`␣of`; Home's `more faulted task` line; no sidebar row). **Answers:** which tasks died, and which one I can restart.
 - Under the title, once: `A faulted task never runs again by itself. If it names a decision, open it and send the answer again. Hiding a fault is local to this device.`
@@ -596,7 +612,7 @@ A search that matches nothing reads `No matching rows.`
 **Answers:** where this project's agents work, what they can use, and how much is going on. Breadcrumb `Projects › render-core`; no actions. A 600 px column.
 
 - **Title block:** the project's name (`title.page`); facts line `working directory /home/vrod/src/render · a path on the server`.
-- **Work** (group head): four rows that open a place filtered to this project, setting that place's filter: `Conversations` with `7 · 1 running · 1 failed` at the right, `Open decisions 1` (opens Home at Needs you; Home itself is never filtered), `Faults 1`, and `Metrics` (the board filtered to this project, §5.10). The counts come from the same polls as Home (`client.md` §5) and refresh with them.
+- **Work** (group head): four rows that open a place filtered to this project, setting that place's filter: `Conversations` with `7 · 1 running · 1 failed` at the right, `Open decisions 1` (opens Home at Needs you; Home itself is never filtered), `Faults 1`, and `Metrics` (the board filtered to this project, §5.10). The counts use the same lists as Home and share their readiness (`client.md` §5).
 - **Extensions** (group head): `name` (`mono`), kind (`workflow` / `tool`), options state (`all set`, or in rose `3 to set` and `1 doesn't fit`, from the `options` item's errors as §3.2 names them); a missing one reads `missing on the server · its tasks wait and its tools are not offered`. A project with none reads `No extensions.` `␣pa` adds extensions. `␣pr` removes them.
 - **Options · w1**, **Options · websearch** (group heads): one row per schema property, in schema order:
 
@@ -614,7 +630,7 @@ A search that matches nothing reads `No matching rows.`
 - **Saving:** edits are drafts: each drafted field carries the sage `edit` mark at its row, on the cursor row and off it. An Options group with drafts carries `✎ 1 not saved :w save` right-aligned on its head (`ui.small` `fg.alt`, counting that group's drafts, no fill or box), which saves as `:w` does when pressed; the bottom bar keeps `✎ 2 not saved :w` for the whole project, the one sign when the options are out of view. `dd` or `␣mr` resets a field to its default as a draft. `:w` or `␣ms` sends one `setOptions {project, extension, patch}` per extension with changed keys (a reset is `null`). `bad_options`: each error under its field by `path` (`expected format model`), drafts kept, echo `The options of w1 do not fit.` Success: drafts clear; the values are the reply's `value`.
 - **Keys:** `j k gg G C-d C-u` move by row. `/` searches row labels forward and `?` backward; `n` repeats in the same direction and `N` in the opposite direction. Search moves the cursor without opening a row or filtering the view. `⏎` opens a Work row. `⏎` or `i` edits an option, and `K` shows its schema. There is no character navigation, Visual, or keyboard yank on a row. An option's text editor uses the modal field keys (`reference/grammar.md` §10).
 - `␣cn`, `␣pa`, `␣pr`, and `␣po` here take this project.
-- **Calls:** `projects`, `options`, `setOptions`, `models`, `extensions`, `addExtensions`, `removeExtensions`; the polled `conversations` and `faults`, and the `inbox`, for the Work counts.
+- **Calls:** `projects`, `options`, `setOptions`, `models`, `extensions`, `addExtensions`, `removeExtensions`; the complete `conversations` and `faults` lists and the `inbox` for the Work counts.
 
 ### 5.10 Metrics
 
@@ -720,6 +736,26 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 
 **Keys:** board: `j k`, `⏎`/`l`, `x`, `u`, `K`, `␣mn`, `␣pf`. Chart: `h l`, `j k`, `K`, `␣mp`, `␣mm`, `␣mr`, `␣mg`, `␣mf`, `␣mt`, `␣pf`, `␣td`, `gs`, `C-o`.
 
+### 5.11 Tau Assistant
+
+One permanent, text-only chat per server, shared by all paired devices. It works with no projects. No project binding, workflow, setup form, microphone, or attachments. **New** still starts a project conversation.
+
+**Open and return.** Select **Tau Assistant** above **New** or press `␣oa` in Normal mode (`open.assistant`). The chat fills the window above the bottom bar, without the sidebar, peek, or details panel. Keyboard access to the sidebar doesn't change its saved visibility. The bottom bar still shows the mode, counts, and abnormal server status. Click **Back** or press `C-o` (Ctrl-O) in Normal mode to return to the prior workspace without stopping work. The chat is not an open item or a project search result. Opening it changes neither the project selection nor the last-used project. On return, keep the draft and show the latest reply if following, or the paused reading position.
+
+**Header.** **Back** and **Tau Assistant** on the left. On the right, **History**, **Shared chat** with the actual server name, an accessible **Info** control, and the appearance switch. The welcome notice and Info explain that all paired devices share the chat. Info also explains that the model setting is shared, that Tau can edit files and run commands with the server account's permissions, and that what it reads can reach the model provider and persist in the transcript. Opening the chat grants no new permissions.
+
+**Welcome and composer.** On an empty chat, a stippled sphere sits above **What's on your mind?** and the focused text field. Loading, history gaps, and an active run are not an empty chat. The two examples, **What needs me across projects?** and **Why do walks help me think?**, fill the field without sending. The welcome starts in Insert and uses the existing modal editor, including input-method composition. `⌘⏎` or the send button submits nonblank text when sending is available. Bare `⏎` never sends. Leaving the editor or the chat keeps unsent text as a device-local draft. Incoming replies and model changes don't steal focus or replace the draft.
+
+**Shared model.** Show the server's assignment in the composer, including one that is no longer available. If the model is unset or unavailable, offer **Choose a shared model** and keep the transcript and draft available. The regular server catalogue supports refresh. Change the assignment only on an explicit choice. Reflect changes from other devices and don't show a new assignment before live readback.
+
+**Work and recovery.** Distinguish loading, a server that needs an update, and a failed lookup. Show live run and queue states separately from outbox states such as **waiting for the server**, unknown, and refused. While working, distinguish adding to the current run from sending after the reply. Stop acts on the drawn run. Continue is separate and requires a ready model. Restore refused text from the composer or Outbox without sending or overwriting a newer draft. The [connection rules](client.md#41-server-chat) govern which actions are available.
+
+**Replies and activity.** User messages sit to the right. Replies use the small stippled speaker mark and larger prose. Tool activity appears as a compact, expandable line. Match calls to live slots and results by ID. Show **Edited** only when the matching tool reports success. Keep a failure or a finished call with **no result** visible even if the reply says the work succeeded. Expanded details show the actual input and any output, including before and after text for an edit when supplied. A reply without tool activity has no activity line. See the [visual rules](reference/visual-language.md#13-tau-assistant).
+
+**Earlier messages and History.** Moving to the top of the transcript loads older entries as in a project conversation. If loading fails, **Retry history** is available. Keep the host's context change records visible. Earlier turns remain readable after compaction or context handoff, but reading them doesn't restore the model's previous working context.
+
+**History** (`Q` in the Assistant's Normal reader) temporarily replaces the transcript with user messages grouped by day. It indexes only loaded messages and, while any entry is deferred, points to **Load (Enter)** in the transcript. Choose a message to jump to its exchange, or press `Esc` (Escape) to restore the prior passage. Back in the reader, `G` returns to the latest and resumes follow. The next message always goes to the same live chat.
+
 ---
 
 ## 6. Floats
@@ -761,6 +797,8 @@ The page writes a range in its words everywhere: the pin's head, the facts line,
 | Server | `␣os`, the sidebar's server line or `Server` row (badge `SERVER`) | `Server` · the URL | key-value grid: this device's name; `protocol 1`; connected since; each stream and its state; then `Devices are listed and revoked on the server: tau device list, tau device revoke <name>.` and `:forget-server`, typed after closing the float | none |
 | Peek | `K` on a list row under a 1000 px stage, or on a visible actual open item in the sidebar | the row's title | §5.4 | as §5.4 |
 
+**Tau Assistant in Outbox.** Label its rows with **Tau Assistant**, not a project name or ID. Outbox opens the dedicated chat route (§5.11), including when restoring refused text before a lookup.
+
 Bindings come from the bundled keymap. Settings cannot override them. Saving preferences preserves unrelated entries in `~/.config/tau/settings.toml`.
 
 **Badges.** Every float that takes the keys names its own mode, never `NORMAL`: the pickers (Palette, Find, Project, Workflow, Model, thinking, Filter, and the Metrics pickers), Settings, and the Bind, Add, and Remove checklists are `COMMAND` (the pickers have an input that filters as you type); the bind float's text fields are `INSERT`, with no Normal mode (`Esc` moves to the checklist); the answer readback and send-again are `READBACK`, solid coral; Confirm and the not-recorded reply are `READBACK` in the plain badge with a coral edge; the outbox is `OUTBOX`, the Server float `SERVER`, the peek float `PEEK`. which-key takes no keys: it keeps `NORMAL` with the pending key in the bottom bar.
@@ -779,6 +817,7 @@ Bindings come from the bundled keymap. Settings cannot override them. Saving pre
 | Start a bare agent on another model | `␣cn` · `M-w` · `son` · `⏎` · `⏎` (the level it had) or `high` `⏎` · type · `⌘⏎` |
 | Start in a W1 project whose options aren't set | `␣cn` (the line names the missing options) · type · `⌘⏎` → Project view at designer · set the three · `:w⏎` · `␣cn` (the text is kept) · `⌘⏎` |
 | Come back and answer a W1 design with notes | Home (cursor on the oldest decision) `⏎` · read with `C-d` · `␣mn` type `Esc Esc` · `V j` selects two blocks · `␣mn` type `Esc Esc` · `␣mw` type `Esc Esc` · `␣ad` `2`, read the float, `y` |
+| Read a verified later review on desktop | At a changed passage, `←` / `→` step through wording in Normal; `⏎` on an unchanged fold opens it; `Esc` returns the preview to current before taking notes or answering ([§5.6](#published-review-comparison)) |
 | Resolve a forecast | `]q` to it · `⏎` · `␣ad` `2`, read, `y` |
 | Join a running W1 agent and steer it | Home `]g` to Running · `j` · `⏎` · `i` · type · `⌘⏎` |
 | Find a workflow's agent from what happened | Home `]g` to Activity · `j` to `The implementer is building the approved design. #5` · `⏎` |
@@ -804,7 +843,7 @@ Bindings come from the bundled keymap. Settings cannot override them. Saving pre
 ## 8. Copy rules
 
 - **Plain words.** Say what happened and what the user can do: `Not recorded. phone answered approve at 16:42.` Internal names (`storage_failed`, `runFailure`) appear only in `K` details and outbox entries.
-- **No bare dash in a field.** An empty value is words: `none`, `not set`, `default main`, `no text`, `empty conversation`, `no result`.
+- **No bare dash in a field.** An empty value is words: `none`, `not set`, `default main`, `no text`, `no result`.
 - **Plurals by count:** `1 note`, `3 notes`, `1 more faulted task`, `2 more failed runs`.
 - **One state, one number; one fact, one place.** A facts line never repeats what the breadcrumb says.
 - **Two failure words:** a conversation's run `run failed`; a task `task faulted`. The group and the tag that hold both are **Failed** and `×`.

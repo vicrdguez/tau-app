@@ -84,6 +84,14 @@ func (r *ConversationReader) body() {
 	if r.options.InColumn {
 		padding = 0
 	}
+	assistant := r.ref.IsServerChat()
+	if assistant {
+		maxWidth = style.MaxWidth(assistantMeasure + 2*assistantGutter)
+		padding = 24
+		if r.options.InColumn {
+			padding = 8 // the host already supplies its 16 DIP outer inset
+		}
+	}
 	ui.Column().Style(style.Grow(1), style.MinHeight(0), style.PaddingX(padding), r.bg("surface.read"), r.fg("fg.default")).Children(func() {
 		scroll := ui.NewScrollState()
 		column := ui.Column().Style(style.Width(style.Percent(100)), maxWidth, style.AlignSelf(style.Center), style.Grow(1), style.MinHeight(0))
@@ -95,12 +103,25 @@ func (r *ConversationReader) body() {
 			}
 			return false // Keep the list's native scrolling and anchor.
 		}).Children(func() {
+			if assistant {
+				r.assistantEarlier()
+			}
 			ui.Box().Style(style.Grow(1), style.MinHeight(0)).Placer(readerViewport{r}).Children(func() {
 				r.list = ui.List(func() []item {
 					r.holdIfPaused()
 					return r.visible.Get()
-				}, func(i item) ReaderStop { return i.Key }, r.drawRow).FollowEnd()
-				r.list.Label("Conversation transcript").Style(style.PaddingLeft(readerGutter), style.PaddingBottom(8)).TrackScroll(scroll)
+				}, func(i item) ReaderStop {
+					if i.StartEntry {
+						return ReaderStop{Kind: ReaderDeferred, Entry: i.Entry.ID}
+					}
+					return i.Key
+				}, r.drawRow).FollowEnd()
+				r.list.Label("Conversation transcript").Style(style.PaddingBottom(8)).TrackScroll(scroll)
+				if assistant {
+					r.list.Style(style.PaddingTop(16), style.Justify(style.End))
+				} else {
+					r.list.Style(style.PaddingLeft(readerGutter))
+				}
 			})
 			r.historyLine()
 			r.workingLine(ctx)
@@ -139,7 +160,7 @@ func (r *ConversationReader) historyLine() {
 		return line{conversationHistory(c), c.OlderError != "" && canRequestOlder(m, c)}
 	})
 	ui.Show(func() bool { return status.Get().text != "" }, func() {
-		ui.Row().Style(style.Align(style.Center), style.PaddingLeft(readerGutter+readerLane), style.PaddingRight(readerLane),
+		ui.Row().Style(style.Align(style.Center), r.readerFootInsets(),
 			style.PaddingBottom(8), style.Gap(8), style.Shrink(0)).Children(func() {
 			ui.Text(func() string { return status.Get().text }).Role(ui.RoleStatus).
 				Style(Type("ui.small").Style(), r.fg("fg.alt"), style.MinWidth(0), style.Shrink(1)).Unselectable()
@@ -168,6 +189,10 @@ func (v readerViewport) Place(w, h float32) {
 }
 
 func (r *ConversationReader) drawRow(row item, _ ui.ListRow) {
+	if r.ref.IsServerChat() {
+		r.drawAssistantRow(row)
+		return
+	}
 	// Prose gaps, trailing space and the summary are outside the cursor band.
 	ui.Column().Children(func() {
 		if row.MarkdownGap > 0 {
@@ -179,6 +204,8 @@ func (r *ConversationReader) drawRow(row item, _ ui.ListRow) {
 		switch row.Key.Kind {
 		case ReaderTool, ReaderToolGroup:
 			r.drawTool(row)
+		case ReaderDeferred:
+			r.drawDeferred(row)
 		case ReaderThinking:
 			r.drawThinking(row)
 		case readerWriting:
@@ -244,17 +271,24 @@ func (r *ConversationReader) drawRow(row item, _ ui.ListRow) {
 	})
 }
 
-func (r *ConversationReader) band(row item, fill string, draw func()) {
-	el := ui.Row().Style(style.PaddingX(readerLane), style.Align(style.Center), style.MinWidth(0))
+func (r *ConversationReader) band(row item, fill string, draw func(), look ...style.Attr) {
+	assistant := r.ref.IsServerChat()
+	pad := float32(readerLane)
+	if assistant {
+		pad = 0
+	}
+	el := ui.Row().Style(style.PaddingX(pad), style.Align(style.Center), style.MinWidth(0))
 	if row.Outcome != 0 {
 		el.Style(style.MinHeight(30))
 	}
+	el.Style(look...)
 	if row.Key.selectable() {
 		el.Style(style.Background(func() style.Color {
-			if r.options.Selected != nil && r.options.Selected(row.Key) {
+			if r.isVisualStop(row.Key) {
 				return r.variant().Color("surface.selection")
 			}
-			if row.Outcome == 0 && r.chosen.Is(row.Key) {
+			if (assistant || row.Outcome == 0) && r.chosen.Is(row.Key) &&
+				(!assistant || r.options.CursorActive == nil || r.options.CursorActive()) {
 				return r.variant().Color("surface.cursor.read")
 			}
 			if fill != "" {
@@ -264,6 +298,16 @@ func (r *ConversationReader) band(row item, fill string, draw func()) {
 		}))
 		if row.Foldable {
 			el.Role(ui.RoleButton).Expanded(row.Open)
+		}
+		if assistant && row.Key.Kind == ReaderHead {
+			switch row.Entry.Kind {
+			case client.Agent:
+				el.Label("Tau Assistant")
+			case client.Input:
+				if !row.Foldable {
+					el.Label("You")
+				}
+			}
 		}
 		el.OnClick(func() {
 			if r.options.OnPress != nil {
@@ -283,7 +327,7 @@ func (r *ConversationReader) band(row item, fill string, draw func()) {
 	el.Children(func() {
 		draw()
 		if row.Key.selectable() && r.options.OnAnchor != nil {
-			x := float32(readerLane)
+			x := pad
 			if row.Outcome != 0 {
 				x += 24
 			}
@@ -297,6 +341,22 @@ func (r *ConversationReader) band(row item, fill string, draw func()) {
 				}
 				return style.Color{}
 			}))
+		}
+	})
+}
+
+func (r *ConversationReader) drawDeferred(row item) {
+	status, action := deferredEntryCopy(row.Entry)
+	r.band(row, "surface.sunken", func() {
+		ui.Text(status).Role(ui.RoleStatus).Style(Type("ui.small").Style(), r.fg("fg.alt"),
+			style.PaddingY(4), style.SingleLine(true), style.MinWidth(0), style.Grow(1)).Unselectable()
+		if r.options.OnAction != nil {
+			ui.Button(action).Disabled(row.Entry.Loading).Style(style.Shrink(0)).OnClick(func() {
+				if r.options.OnPress != nil {
+					r.options.OnPress()
+				}
+				r.Activate(r.pin(row.Key))
+			})
 		}
 	})
 }
@@ -337,7 +397,18 @@ func (r *ConversationReader) markdown(row item, streaming, muted bool) {
 	if muted {
 		fg = "fg.muted"
 	}
-	ui.Text(readerDisplay(row.Source)).Style(Type("prose").Style(), r.fg(fg))
+	face := Type("prose")
+	if r.ref.IsServerChat() {
+		switch kind {
+		case client.Input:
+			face = markdownBody(MarkdownAssistantInput)
+		case client.Agent:
+			if !muted || streaming {
+				face = markdownBody(MarkdownAssistant)
+			}
+		}
+	}
+	ui.Text(readerDisplay(row.Source)).Style(face.Style(), r.fg(fg))
 }
 
 func (r *ConversationReader) chevron(open bool) {
@@ -388,9 +459,19 @@ type tailPart struct {
 }
 
 func (r *ConversationReader) drawTail() {
-	r.band(item{}, "", func() { r.drawHead(client.Entry{Kind: client.Agent}) })
+	assistant := r.ref.IsServerChat()
+	pad := float32(readerLane)
+	if assistant {
+		pad = 0
+	} else {
+		r.band(item{}, "", func() { r.drawHead(client.Entry{Kind: client.Agent}) })
+	}
 	const tailGap = 8
-	ui.Column().Style(style.PaddingX(readerLane), style.Gap(tailGap), r.fg("fg.muted")).Children(func() {
+	ui.Column().Style(style.PaddingX(pad), style.Gap(tailGap), r.fg("fg.muted")).Children(func() {
+		if assistant {
+			ctx := ui.Current()
+			r.assistantSpeaker(func() bool { return r.assistantWorking() && r.motionEnabled(ctx) })
+		}
 		if r.options.StreamMarkdown == nil {
 			r.drawStaticTail()
 			return
@@ -460,7 +541,9 @@ func (r *ConversationReader) drawTail() {
 				ui.Dynamic(func() {
 					t, _ := content.Clip(source())
 					ui.Textf("thinking · %d words", len(strings.Fields(t))).Style(Type("ui.small").Style(), r.fg("fg.muted"))
-					r.thinkingSteps(t, !done.Get())
+					if !assistant {
+						r.thinkingSteps(t, !done.Get())
+					}
 				})
 			}
 		})
@@ -490,7 +573,9 @@ func (r *ConversationReader) drawStaticTail() {
 			r.markdown(item{Key: ReaderStop{Kind: readerWriting, Block: b.Index}, Block: b, Source: b.Text}, p.Last, true)
 		case client.ThinkingBlock:
 			ui.Textf("thinking · %d words", len(strings.Fields(b.Text))).Style(Type("ui.small").Style(), r.fg("fg.muted"))
-			r.thinkingSteps(b.Text, p.Last)
+			if !r.ref.IsServerChat() {
+				r.thinkingSteps(b.Text, p.Last)
+			}
 		}
 	})
 }
@@ -504,9 +589,16 @@ func (r *ConversationReader) drawTool(row item) {
 		mark, label, token, tint = "×", "failed", "state.blocked", "tint.row_fail"
 	case toolRunning:
 		mark, label, token = "▸", "running", "state.stale"
+	case toolUnknownResult:
+		label = "result unknown"
 	}
 	header, preview, input := row.Block.Name, "", ""
-	if row.Key.Kind == ReaderToolGroup {
+	if row.Entry.Kind == client.Result {
+		if header == "" {
+			header = "tool"
+		}
+		label = "unpaired result · " + label
+	} else if row.Key.Kind == ReaderToolGroup {
 		header = fmt.Sprintf("%d tool calls · %s", row.Count, row.Label)
 	} else {
 		preview, input = toolArgument(row.Block)
@@ -563,7 +655,11 @@ func (r *ConversationReader) drawTool(row item) {
 
 func (r *ConversationReader) toolBlock(label string, output, original func() string, language *syntax.Language) {
 	ctx := ui.Current()
-	ui.Column().Style(r.bg("surface.sunken"), style.MarginX(readerLane), style.MarginBottom(4), style.Padding(6), style.Radius(4), style.MinWidth(0)).Children(func() {
+	margin := float32(readerLane)
+	if r.ref.IsServerChat() {
+		margin = 0
+	}
+	ui.Column().Style(r.bg("surface.sunken"), style.MarginX(margin), style.MarginBottom(4), style.Padding(6), style.Radius(4), style.MinWidth(0)).Children(func() {
 		ui.Row().Style(style.Align(style.Center)).Children(func() {
 			ui.Text(label).Style(Type("ui.small").Style(), r.fg("fg.muted")).Unselectable()
 			ui.Spacer()
@@ -611,7 +707,11 @@ func toolSourceSpans(source string, lexer syntax.Tokenizer, variant Variant) []u
 
 func (r *ConversationReader) drawFailure(row item) {
 	if row.Key.Kind == readerFailure {
-		ui.Text("×  Run failed · "+content.Escape(row.Label)).Style(Type("ui").Style(), r.fg("fg.default"), r.bg("tint.row_fail"), style.Padding(readerLane), style.Radius(6))
+		label := "×  Run failed"
+		if row.Label != "" {
+			label += " · " + content.Escape(row.Label)
+		}
+		ui.Text(label).Style(Type("ui").Style(), r.fg("fg.default"), r.bg("tint.row_fail"), style.Padding(readerLane), style.Radius(6))
 		if row.Source != "" {
 			ui.Text(readerDisplay(row.Source)).Style(Type("mono.small").Style(), r.fg("fg.alt"), style.PaddingX(readerLane))
 		}
@@ -643,10 +743,10 @@ func (r *ConversationReader) drawFailure(row item) {
 }
 
 type workLine struct {
-	task                 client.TaskID
-	phase                string
-	start                client.Stamp
-	active, clock, tools bool
+	task                          client.TaskID
+	phase                         string
+	start                         client.Stamp
+	active, clock, tools, writing bool
 }
 
 func (r *ConversationReader) workingLine(ctx *ui.Context) {
@@ -655,7 +755,10 @@ func (r *ConversationReader) workingLine(ctx *ui.Context) {
 		if c.Live.State != client.Running {
 			return workLine{}
 		}
-		w := workLine{active: true, task: c.Live.Task, clock: c.StreamLive || !c.ReceivedAt.Present && m.Link.State != client.Offline && m.Link.State != client.Retrying && m.Link.State != client.Revoked, tools: len(c.Tools) > 0, phase: workingPhase(c)}
+		w := workLine{active: true, task: c.Live.Task, clock: readerLive(m, c), tools: len(c.Tools) > 0, phase: workingPhase(c)}
+		if r.ref.IsServerChat() {
+			w.writing = c.Live.Writing
+		}
 		if c.Live.First != 0 {
 			if i := slices.IndexFunc(c.Entries, func(e client.Entry) bool { return e.ID == c.Live.First }); i >= 0 {
 				w.start = c.Entries[i].At
@@ -663,17 +766,16 @@ func (r *ConversationReader) workingLine(ctx *ui.Context) {
 		}
 		return w
 	})
-	ui.Row().Style(style.Align(style.Center), style.PaddingLeft(readerGutter+readerLane), style.PaddingRight(readerLane)).Children(func() {
+	ui.Row().Style(style.Align(style.Center), r.readerFootInsets()).Children(func() {
 		ui.DynamicOn(work.Get, func(w workLine) {
 			if !w.active {
 				return
 			}
-			motion := ui.NewMemo(func() bool {
-				if r.options.MotionEnabled != nil {
-					return r.options.MotionEnabled()
-				}
-				return MotionEnabled(r.options.Motion, ctx.Preferences())
-			})
+			if r.ref.IsServerChat() {
+				r.assistantWorkLine(ctx, w)
+				return
+			}
+			motion := ui.NewMemo(func() bool { return r.motionEnabled(ctx) })
 			if w.clock {
 				r.workClock(ctx, w.start.Present || w.tools, motion)
 			}

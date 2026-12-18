@@ -13,21 +13,19 @@ sidecars); this command generates SHA256SUMS separately. Reuse the original
 verified job outputs and bytes on retries. No signing credentials are needed.
 """
 import argparse
-from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
+import artifacts
 from decide import MARKER, REPO, Rejected, Version, api, decision, decode, encode, git, positive, require
 
 
 RELEASES = f"repos/{REPO}/releases"
-TARGETS = ("darwin-arm64", "linux-amd64", "linux-arm64")
 SUMS = "SHA256SUMS"
 NOTES = """Desktop: Download the disk image for Apple silicon or the archive for your Linux architecture.
 
@@ -35,20 +33,6 @@ Android: Open the APK download in your browser. Android asks you to approve inst
 If you installed a debug-signed Tau APK, you must uninstall it before installing this signed release. Uninstalling clears local data, including pairing and drafts. Subsequent signed updates install over this release without uninstalling.
 
 SHA256SUMS lists the SHA-256 checksum of each app download."""
-
-
-@dataclass(frozen=True)
-class Asset:
-    path: Path
-    size: int
-    digest: str
-
-
-def artifact_names(plan):
-    stem = f"tau-app-{plan['version']}"
-    return {plan["apk_name"], f"{stem}-arm64.dmg",
-            *(f"{stem}-{target}.tar.gz" for target in TARGETS),
-            *(f"update-{target}.json" for target in TARGETS)}
 
 
 def expected_digests(names):
@@ -61,29 +45,10 @@ def expected_digests(names):
     return digests
 
 
-def verify_files(directory, digests):
-    paths = {p.name: p for p in directory.iterdir()}
-    missing, extra = sorted(digests.keys() - paths.keys()), sorted(paths.keys() - digests.keys())
-    require(not (missing or extra), f"artifact inventory differs in {directory}: missing={missing}, extra={extra}")
-    assets = {}
-    for name in sorted(paths):
-        path = paths[name]
-        require(stat.S_ISREG(path.lstat().st_mode), f"{name} must be a regular file, not a directory or symlink")
-        sha, size = hashlib.sha256(), 0
-        with path.open("rb") as file:
-            for block in iter(lambda: file.read(1024 * 1024), b""):
-                sha.update(block)
-                size += len(block)
-        digest = sha.hexdigest()
-        require(size and digest == digests[name], f"{name} is empty or differs from the verified job's SHA-256")
-        assets[name] = Asset(path, size, digest)
-    return assets
-
-
 def write_checksums(path, assets):
     data = "".join(f"{assets[name].digest}  {name}\n" for name in sorted(assets)).encode("ascii")
     path.write_bytes(data)
-    return Asset(path, len(data), hashlib.sha256(data).hexdigest())
+    return artifacts.Asset(path, len(data), hashlib.sha256(data).hexdigest())
 
 
 def write_release(path, method, **fields):
@@ -145,8 +110,8 @@ def publish(directory, scratch):
     require(git("cannot check checkout depth", "rev-parse", "--is-shallow-repository") == "false",
             "publisher requires a full checkout (fetch-depth: 0)")
     plan = decision(expected)
-    digests = expected_digests(artifact_names(plan))
-    files = verify_files(directory, digests)
+    digests = expected_digests(artifacts.artifact_names(plan))
+    files = artifacts.verify_files(directory, digests)
     assets = {**files, SUMS: write_checksums(scratch / SUMS, files)}
     tag, status = plan["tag"], plan["status"]
     beta = plan["channel"] == "beta"
@@ -176,7 +141,7 @@ def publish(directory, scratch):
 
     # Hash the input again before the last source/history check. Only the same
     # draft seen in the authenticated listing may be opened to the public.
-    require(verify_files(directory, digests) == files, "verified artifact files changed during upload")
+    require(artifacts.verify_files(directory, digests) == files, "verified artifact files changed during upload")
     final = decision(expected)
     require(final["release_id"] == release_id and final["status"] == "draft",
             f"draft {tag} ({release_id}) is no longer visible as the same draft; inspect GitHub and retry")

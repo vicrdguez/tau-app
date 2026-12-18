@@ -4,15 +4,16 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/client"
 	"tau/internal/content"
 )
 
-func attachmentButtons(enabled func() bool, pick func(attachFileKind)) {
+func attachmentButtons(enabled func() bool, pick func(attachfiles.Kind)) {
 	for _, option := range []struct {
-		kind attachFileKind
+		kind attachfiles.Kind
 		text string
-	}{{attachFile, "Attach file"}, {attachFolder, "Attach folder"}} {
+	}{{attachfiles.File, "Attach file"}, {attachfiles.Folder, "Attach folder"}} {
 		ui.Button(option.text).KeepFocus().Disabled(func() bool { return !enabled() }).OnClick(func() {
 			if enabled() {
 				pick(option.kind)
@@ -22,12 +23,12 @@ func attachmentButtons(enabled func() bool, pick func(attachFileKind)) {
 }
 
 // Start shares the picker/review with Conversation, not its composer layout.
-func startAttachmentButtons(a *App, enabled func() bool, pick func(attachFileKind)) {
+func startAttachmentButtons(a *App, enabled func() bool, pick func(attachfiles.Kind)) {
 	ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 		for _, option := range []struct {
-			kind attachFileKind
+			kind attachfiles.Kind
 			text string
-		}{{attachFile, "Attach file…"}, {attachFolder, "Attach folder…"}} {
+		}{{attachfiles.File, "Attach file…"}, {attachfiles.Folder, "Attach folder…"}} {
 			startButton(option.text, func() bool { return !enabled() }, func() { pick(option.kind) }).
 				Style(style.Padding(3, 5)).Children(func() {
 				ui.Text(option.text).Style(Type("ui.small").Style(), style.TextColor(func() style.Color {

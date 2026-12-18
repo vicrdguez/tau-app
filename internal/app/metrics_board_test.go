@@ -9,12 +9,13 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/local"
+	"tau/internal/metrics"
 )
 
 func TestMetricsBoardLayout(t *testing.T) {
 	for _, size := range []struct{ w, h float32 }{{1200, 900}, {920, 760}, {480, 640}} {
 		t.Run(fmt.Sprintf("%.0fx%.0f", size.w, size.h), func(t *testing.T) {
-			pins := []metricChart{
+			pins := []metrics.Chart{
 				{Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1},
 				{Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1, By: "phase"},
 				{Project: "render-core", Metric: "pi.durable.phase.duration", Range: client.Hour1, By: "task"},
@@ -22,21 +23,24 @@ func TestMetricsBoardLayout(t *testing.T) {
 			overflow := size.w == 480
 			if overflow {
 				pins = append(pins,
-					metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1},
-					metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hours24},
-					metricChart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Days7},
-					metricChart{Project: "scratch", Metric: "pi.ai.tokens", Range: client.Hour1},
+					metrics.Chart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hour1},
+					metrics.Chart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Hours24},
+					metrics.Chart{Project: "forecasts", Metric: "pi.durable.tasks.active", Range: client.Days7},
+					metrics.Chart{Project: "scratch", Metric: "pi.ai.tokens", Range: client.Hour1},
 				)
 			}
 			s := metricsServer(t, local.Memory(), "https://a.example")
-			doc, err := json.Marshal(metricPins{Pins: pins})
+			doc, err := json.Marshal(struct {
+				Pins     []metrics.Chart `json:"pins"`
+				Unpinned *metrics.Chart  `json:"unpinned"`
+			}{Pins: pins})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err := s.Write(local.Metrics, doc); err != nil {
 				t.Fatal(err)
 			}
-			m := newMetricsPage(s, metricsOptions{Model: ui.NewStore(metricsFixtureModel())})
+			m := newMetricsPage(s.MetricsFile(), metricsOptions{Model: ui.NewStore(metricsFixtureModel())})
 			tt := ui.NewTester(m.Mount, size.w, size.h)
 			defer tt.Close()
 			bounds := func(label string) ui.Rect {

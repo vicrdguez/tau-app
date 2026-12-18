@@ -49,8 +49,18 @@ type listedPackage struct {
 
 func TestStructure(t *testing.T) {
 	packages := listPackages(t)
+	var production []typedPackage
+	loadProduction := func(t *testing.T) []typedPackage {
+		t.Helper()
+		if production == nil {
+			production = typeCheckProduction(t, packages)
+		}
+		return production
+	}
 	t.Run("imports", func(t *testing.T) { checkImports(t, packages) })
-	t.Run("readback", func(t *testing.T) { checkReadback(t, packages) })
+	t.Run("readback", func(t *testing.T) { checkReadback(t, loadProduction(t)) })
+	t.Run("session", func(t *testing.T) { checkSessionModel(t, loadProduction(t)) })
+	t.Run("documents", func(t *testing.T) { checkDocumentWriters(t, loadProduction(t)) })
 	t.Run("catalogue", func(t *testing.T) { checkCatalogue(t, packages) })
 }
 
@@ -108,6 +118,7 @@ func inTree(path, root string) bool {
 
 func checkImports(t *testing.T, packages map[string]listedPackage) {
 	t.Helper()
+	checkFeatureImports(t, packages)
 	for _, path := range []string{clientPackage, contentPackage, editPackage, keysPackage, localPackage, appPackage, commandPackage, mobilePackage} {
 		if len(packages[path].CompiledGoFiles) == 0 {
 			t.Errorf("required package has no production Go files: %s", path)
@@ -176,6 +187,49 @@ func checkImports(t *testing.T, packages map[string]listedPackage) {
 		for _, dep := range pkg.Deps {
 			if !packages[dep].Standard && !slices.Contains(allowed, dep) {
 				t.Errorf("%s depends on %s; not allowed in this pure package", path, dep)
+			}
+		}
+	}
+}
+
+// Feature packages allow only these production edges and the explicitly
+// permitted non-standard closure behind them. Test fixtures are not edges.
+func checkFeatureImports(t *testing.T, packages map[string]listedPackage) {
+	t.Helper()
+	const (
+		conversations = internalTree + "/conversations"
+		metrics       = internalTree + "/metrics"
+		unix          = "golang.org/x/sys/unix"
+	)
+	model := []string{clientPackage, contentPackage}
+	modelClosure := []string{clientPackage, contentPackage, localPackage, tomlPackage, tomlPackage + "/internal", markdownParser}
+	for _, rule := range []struct {
+		path            string
+		direct, closure []string
+	}{
+		{conversations, model, modelClosure},
+		{internalTree + "/passagehistory", model, modelClosure},
+		{metrics, model, modelClosure},
+		{internalTree + "/projectopts", model, modelClosure},
+		{internalTree + "/attachfiles", []string{contentPackage, unix}, []string{contentPackage, unix, markdownParser}},
+		{internalTree + "/workspace", []string{clientPackage, conversations, metrics}, slices.Concat(modelClosure, []string{conversations, metrics})},
+	} {
+		if len(packages[rule.path].CompiledGoFiles) == 0 {
+			t.Errorf("required package has no production Go files: %s", rule.path)
+		}
+		for _, path := range slices.Sorted(maps.Keys(packages)) {
+			if !inTree(path, rule.path) {
+				continue
+			}
+			for _, dep := range packages[path].Imports {
+				if !packages[dep].Standard && !slices.Contains(rule.direct, dep) {
+					t.Errorf("%s directly imports %s; not allowed in this feature package", path, dep)
+				}
+			}
+			for _, dep := range packages[path].Deps {
+				if !packages[dep].Standard && !slices.Contains(rule.closure, dep) {
+					t.Errorf("%s depends on %s; not allowed in this feature package", path, dep)
+				}
 			}
 		}
 	}

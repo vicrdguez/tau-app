@@ -11,13 +11,14 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 )
 
 func peekConversation(a *App, ref client.ConvRef, read func() PlacePeek) {
 	face := a.Model.Select(func(m *client.Model) itemFace { return workspaceConvFace(m, ref) })
 	peekHeading(a, func() string {
 		if read != nil {
-			if title := read().Title; title != "" && title != emptyConversationLabel {
+			if title := read().Title; title != "" && title != conversations.EmptyLabel {
 				return title
 			}
 		}
@@ -70,9 +71,31 @@ func peekConversation(a *App, ref client.ConvRef, read func() PlacePeek) {
 	ui.Show(func() bool { return failure.Get() != "" }, func() {
 		ui.Text(func() string { return peekLiteral(failure.Get()) }).Style(Type("mono.small").Style(), style.TextColor(a.paint("fg.alt")), style.MarginTop(12))
 	})
+	withheld := a.Model.Select(func(m *client.Model) int {
+		n := 0
+		for _, e := range heldPeekConv(m, ref).Entries {
+			if e.Kind == client.Deferred {
+				n++
+			}
+		}
+		return n
+	})
+	ui.Show(func() bool { return withheld.Get() != 0 }, func() {
+		peekFacts(a, func() string {
+			if n := withheld.Get(); n != 1 {
+				return fmt.Sprintf("%d entries not loaded · open conversation to load", n)
+			}
+			return "1 entry not loaded · open conversation to load"
+		}).Role(ui.RoleStatus)
+	})
 	tail := a.Model.Select(func(m *client.Model) peekTail { return lastPeekText(heldPeekConv(m, ref)) })
 	ui.Show(func() bool { return tail.Get().text != "" }, func() {
-		a.text("last agent text", "ui.small", "kind.you").Style(style.MarginTop(22))
+		ui.Text(func() string {
+			if withheld.Get() != 0 && !tail.Get().streaming {
+				return "last loaded agent text"
+			}
+			return "last agent text"
+		}).Style(Type("ui.small").Style(), style.TextColor(a.paint("kind.you")), style.MarginTop(22))
 		peekProse(a, func() string { return tail.Get().text }, func() bool { return !tail.Get().streaming }, false)
 	})
 	tools := a.Model.SelectFunc(func(m *client.Model) []client.Tool { return heldPeekConv(m, ref).Tools }, slices.Equal)

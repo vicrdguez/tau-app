@@ -27,14 +27,13 @@ type Env struct {
 type effectTransport func(request, func(event)) func()
 
 type Client struct {
-	env              Env
-	transport        effectTransport
-	active           map[uint64]func()
-	cancelWake       func()
-	wake             Stamp
-	closed           bool
-	writes           writeRuntime
-	fetchAttachments map[uint64]func(AttachmentData, error)
+	env        Env
+	transport  effectTransport
+	attempts   map[uint64]requestAttempt
+	cancelWake func()
+	wake       Stamp
+	closed     bool
+	writes     writeRuntime
 	// Ingress deduplication, not server truth.
 	declaredMetrics    map[Query]bool
 	declaredHomeModels map[ConvRef]bool
@@ -44,7 +43,15 @@ type Client struct {
 // Dial and all Client methods are main-thread operations. Only the live
 // transport touches the network or reads secrets, on worker goroutines.
 func Dial(env Env) *Client {
-	return newSession(env, liveTransport(env))
+	c := newSession(env, liveTransport(env))
+	if env.Local.URL() != "" {
+		// This disposable cache cannot delay the authenticated open.
+		go func() {
+			labels := loadLabels(env.Local)
+			env.Post(func() { c.dispatch(cachedLabels{rows: labels}) })
+		}()
+	}
+	return c
 }
 
 func newSession(env Env, driver effectTransport) *Client {
@@ -55,7 +62,7 @@ func openSession(env Env, driver effectTransport, fixtureOutbox []byte) *Client 
 	if env.Now == nil {
 		env.Now = time.Now
 	}
-	c := &Client{env: env, transport: driver, active: make(map[uint64]func())}
+	c := &Client{env: env, transport: driver, attempts: make(map[uint64]requestAttempt)}
 	c.transact(func(m *Model, at Stamp, fx *[]effect) {
 		c.loadWrites(m, at, fixtureOutbox, fx)
 		*fx = append(*fx, m.apply(fact{at: at, event: command{kind: start}})...)
@@ -65,33 +72,6 @@ func openSession(env Env, driver effectTransport, fixtureOutbox []byte) *Client 
 
 func (c *Client) dispatch(e event) { c.deliver(0, e) }
 
-func (c *Client) deliver(id uint64, e event) {
-	if c.closed {
-		return
-	}
-	r := c.writes.attempts[id]
-	if f, ok := e.(attachmentFetched); ok {
-		if done := c.fetchAttachments[id]; done != nil {
-			c.cancel(id)
-			done(f.data, f.err)
-		}
-		return
-	}
-	if id != 0 {
-		if _, ok := c.active[id]; !ok {
-			return
-		}
-		switch e.(type) {
-		case streamFrame, streamHeartbeat:
-		default:
-			c.cancel(id)
-		}
-	}
-	c.transact(func(m *Model, at Stamp, fx *[]effect) {
-		c.reduceWriteEvent(m, fact{at: at, id: id, event: e}, r, fx)
-	})
-}
-
 // Publish all facts from the transaction before any resulting attempt.
 func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 	at := Stamp{Millis: c.env.Now().UnixMilli(), Present: true}
@@ -100,6 +80,9 @@ func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 	var dropAttachmentReads bool
 	c.env.Commit(func(m *Model) {
 		reduce(m, at, &effects)
+		if m.Link.State == Offline || m.Authorization.Code != "" {
+			m.cancelEntryLoads(&effects, func(readTask) bool { return true })
+		}
 		c.projectWrites(m, at)
 		dropAttachmentReads = !m.session.ready || m.session.closed || m.Link.State == Revoked || m.Authorization.Code != ""
 		if !m.session.closed && m.Link.State != Revoked {
@@ -107,9 +90,7 @@ func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 		}
 	})
 	if dropAttachmentReads {
-		for id := range c.fetchAttachments {
-			c.cancel(id)
-		}
+		c.cancelAttachmentReads()
 	}
 	if c.closed {
 		return
@@ -124,7 +105,11 @@ func (c *Client) transact(reduce func(*Model, Stamp, *[]effect)) {
 			if c.env.Local.URL() != "" {
 				// Flush this disposable cache once at close, not in a read or frame hot path.
 				// No worker can race Forget by writing the document after Close returns.
-				b, _ := json.Marshal(labelCache{Labels: fx.labels})
+				labels := fx.labels
+				if fx.mergeCachedLabels {
+					labels = mergeLabels(labels, loadLabels(c.env.Local))
+				}
+				b, _ := json.Marshal(labelCache{Labels: labels})
 				_ = c.env.Local.Write(local.Labels, b)
 			}
 		}
@@ -152,16 +137,6 @@ func (c *Client) arm(at Stamp) {
 	}
 }
 
-func (c *Client) cancel(id uint64) {
-	cancel := c.active[id]
-	delete(c.active, id)
-	delete(c.writes.attempts, id)
-	delete(c.fetchAttachments, id)
-	if cancel != nil {
-		cancel()
-	}
-}
-
 type labelCache struct {
 	Labels []Label `json:"labels"`
 }
@@ -178,7 +153,6 @@ func liveTransport(env Env) effectTransport {
 	// Only the main thread reads/writes this pointer. The handshake worker
 	// returns its new immutable wire client in a posted closure.
 	var wire *wireTransport
-	var labelsLoaded bool
 	return func(r request, emit func(event)) func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		post := func(e event) {
@@ -193,15 +167,14 @@ func liveTransport(env Env) effectTransport {
 		}
 		switch r.op {
 		case handshakeOp:
-			load := !labelsLoaded
 			go func() {
 				w, reply := dialWire(ctx, env.Local)
-				if load {
-					reply.labels = loadLabels(env.Local)
-				}
+				// Live hosts with both calls can try the new representation.
+				// This is not a claim of support; Demo keeps its recorded wire.
+				reply.compactEntries = reply.compactOpen
 				env.Post(func() {
 					if ctx.Err() == nil {
-						wire, labelsLoaded = w, true
+						wire = w
 						emit(reply)
 					}
 				})
@@ -209,16 +182,28 @@ func liveTransport(env Env) effectTransport {
 		case streamOp:
 			w := wire
 			go func() {
+				var snapshot streamFrame
 				end := w.stream(ctx, r.name(), r.encode(), func(u wireUpdate) error {
 					f, err := projectFrame(r, u)
-					if err == nil {
-						post(f)
+					if err != nil {
+						return err
 					}
-					return err
+					if r.snapshot {
+						snapshot = f
+						return errSnapshotComplete
+					}
+					post(f)
+					return nil
 				}, func() { post(streamHeartbeat{}) })
+				if end.err == errSnapshotComplete {
+					post(snapshot)
+					return
+				}
 				post(streamEnd{
 					reason: end.reason, refusal: replyRefusal(end.reply),
-					message: failureMessage(end.err, end.reply.err),
+					message:              failureMessage(end.err, end.reply.err),
+					compactRejected:      end.reply.rejectsField("/entryView"),
+					initialLimitRejected: end.reply.rejectsField("/initialEntryLimit"),
 				})
 			}()
 		case writeOp, answerCheckOp, getAttachmentOp:

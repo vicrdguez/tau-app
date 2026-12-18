@@ -10,7 +10,6 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
-	"tau/internal/local"
 )
 
 type startChoice struct {
@@ -43,10 +42,8 @@ func startChoices(m *client.Model, p client.Project) []startChoice {
 		return nil
 	}
 	var choices []startChoice
-	for _, e := range p.Extensions {
-		if !e.Missing && slices.Contains(m.Extensions, client.Extension{ID: e.ID, Workflow: true}) {
-			choices = append(choices, startChoice{Workflow: e.ID})
-		}
+	for _, id := range m.EligibleWorkflows(p) {
+		choices = append(choices, startChoice{Workflow: id})
 	}
 	for _, model := range m.Models {
 		choices = append(choices, startChoice{Model: model.ID})
@@ -112,7 +109,7 @@ func (a *app) start(initial client.ProjectID) {
 func (a *app) startProjectForm(project client.ProjectID, selection *ui.Signal[client.ProjectID]) {
 	ctx := ui.Current()
 	owner := a.page.Peek()
-	drafts, err := loadDrafts[startDrafts](a.server, local.Start)
+	drafts, err := decodeDrafts[startDrafts](a.startFile.Read())
 	draft := drafts.get(project)
 	if p := writeByID(a.model.Peek(), draft.Create); p.State == client.WriteDone {
 		draft.Text, draft.Create = "", ""

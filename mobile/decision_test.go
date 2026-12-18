@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -355,6 +356,133 @@ func TestPhoneDecisionSupersededWhileEditing(t *testing.T) {
 	visible(t, p, "w1:3:design#2 · basis #34", "A draft for version 2 only.")
 }
 
+func TestPhoneDecisionInlineFigure(t *testing.T) {
+	id, data := phoneFigurePNG(t, 300)
+	tall := image.NewRGBA(image.Rect(0, 0, 80, 320))
+	draw.Draw(tall, tall.Bounds(), image.NewUniform(figureCorner), image.Point{}, draw.Src)
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, tall); err != nil {
+		t.Fatal(err)
+	}
+	tallID := fmt.Sprintf("%x.png", sha256.Sum256(pngData.Bytes()))
+	caption := "Full request list, including the source identifier " + strings.Repeat("0123456789abcdef", 9) + " and its last result."
+	opener := "Inspect figure: " + caption
+	const empty = "Inspect figure: Published figure"
+	prefix := "Review the latest results.\r\n\r\n"
+	passage := "![" + caption + "][results]"
+	body := prefix + passage + "\r\n\r\n![](attachment:" + tallID + ")\r\n\r\nEnd of report.\r\n\r\n[results]: attachment:" + id
+	o := decisionRecording(t, cleanDecisionDemo(t), "Published results", body, 34, func(root map[string]any) {
+		caps := root["server"].(map[string]any)["discovery"].(map[string]any)["reply"].(map[string]any)["refused"].(map[string]any)
+		caps["calls"] = append(caps["calls"].([]any), "getAttachment")
+		for key, value := range map[string]string{id: data, tallID: base64.StdEncoding.EncodeToString(pngData.Bytes())} {
+			root["calls"].(map[string]any)["getAttachment "+key] = map[string]any{
+				"request": map[string]any{"project": "render-core", "id": key},
+				"result":  map[string]any{"mimeType": "image/png", "data": value},
+			}
+		}
+	})
+	p := mountPhone(t, o, 320, 640)
+	defer p.Close()
+	openPhoneDecision(t, p)
+	awaitPhone(t, p, func() bool { return target(t, p, opener).H >= 99 && target(t, p, empty).H >= 992 })
+	var pic, desc ui.Rect
+	for _, w := range []float32{320, 390} {
+		p.Resize(w, 2*w)
+		wantWidth := w - 72
+		awaitPhone(t, p, func() bool {
+			pic = target(t, p, opener)
+			return pic.W == wantWidth && pic.H >= wantWidth*.4-1 && pic.H <= wantWidth*.4+1
+		})
+		desc = target(t, p, caption)
+		prose := target(t, p, "Review the latest results.")
+		if pic.X != prose.X || pic.X != 37 {
+			t.Fatalf("figure doesn't follow the prose column/source aspect at %g: prose=%v image=%v", w, prose, pic)
+		}
+		if desc.X != pic.X || desc.W != pic.W || desc.Y < pic.Y+pic.H || desc.H < 52 || desc.Y+desc.H >= target(t, p, empty).Y {
+			t.Fatalf("full caption didn't wrap below the image at %g: image=%v caption=%v", w, pic, desc)
+		}
+		phoneFigurePixel(t, p, ui.Point{X: pic.X + 4, Y: pic.Y + 4}, figureCorner)
+		phoneFigurePixel(t, p, ui.Point{X: pic.X + pic.W - 5, Y: pic.Y + pic.H - 5}, figureCorner)
+		phoneFigurePixel(t, p, ui.Point{X: pic.X + .3*pic.W, Y: pic.Y + .45*pic.H}, figureMark)
+		snapshot(t, p, fmt.Sprintf("%g-decision-inline", w))
+	}
+	if _, ok := p.AccessByRole(ui.RoleButton, opener); !ok {
+		t.Fatal("inline pixels lost their named action")
+	}
+	if _, ok := p.Find("Published figure"); ok {
+		t.Fatal("an empty alt invented a visible caption")
+	}
+	tallBox := target(t, p, empty)
+	after := target(t, p, "End of report.")
+	if tallBox.W != pic.W || tallBox.H != 4*pic.W || after.Y < tallBox.Y+tallBox.H {
+		t.Fatalf("tall image was cropped or overlapped prose: image=%v after=%v", tallBox, after)
+	}
+
+	tapAt := func(at ui.Point) {
+		p.FingerDown(at)
+		p.FingerUp(at)
+		p.Frame()
+	}
+	tapAt(desc.Center())
+	if _, ok := p.Find("Close"); ok {
+		t.Fatal("caption opened the viewer")
+	}
+	beforeFocus := p.Image()
+	if err := p.Focus(opener); err != nil {
+		t.Fatal(err)
+	}
+	focusedFrame := p.Image()
+	// Sample the top border away from corners; focusing must change the
+	// painted picture edge, not just the accessibility focus state.
+	ring := false
+	for y := int(pic.Y); y < int(pic.Y)+5 && !ring; y++ {
+		for x := int(pic.X + pic.W/4); x < int(pic.X+3*pic.W/4); x++ {
+			if beforeFocus.RGBAAt(x, y) != focusedFrame.RGBAAt(x, y) {
+				ring = true
+				break
+			}
+		}
+	}
+	if !ring {
+		t.Fatal("keyboard focus did not paint a visible edge")
+	}
+	snapshot(t, p, "390-decision-inline-focus")
+	p.Key(0, ui.KeySpace)
+	waitPhoneFigure(t, p, caption)
+	p.Key(0, ui.KeyBack)
+	if got := target(t, p, opener); got != pic || !p.Focused(opener) {
+		t.Fatalf("Back didn't restore the in-place target/focus: %v -> %v", pic, got)
+	}
+	at := pic.Center()
+	p.FingerDown(at)
+	p.FingerMove(ui.Point{X: at.X, Y: at.Y - 20})
+	end := ui.Point{X: at.X, Y: at.Y - 65}
+	p.FingerMove(end)
+	p.Advance(140 * time.Millisecond)
+	p.FingerUp(end)
+	p.Frame()
+	if now := target(t, p, opener); now.Y >= pic.Y || p.HasText("Close") {
+		t.Fatalf("drag starting on a picture didn't scroll the reader: %v -> %v", pic, now)
+	}
+	tapAt(target(t, p, opener).Center())
+	waitPhoneFigure(t, p, caption)
+	p.Key(0, ui.KeyBack)
+	tap(t, p, "Add note")
+	tapAt(target(t, p, opener).Center())
+	visible(t, p, "Note on block", "Note text")
+	if p.HasText("Close") {
+		t.Fatal("tap in note mode opened the viewer")
+	}
+	typePhoneNote(t, p, "Check the source identifier.")
+	tap(t, p, "Save note")
+	target(t, p, "Edit note on block 2")
+	var stored struct{ PhoneDrafts []decisionDraft }
+	if raw, err := o.Server.Read(local.Notes); err != nil || json.Unmarshal(raw, &stored) != nil || len(stored.PhoneDrafts) != 1 ||
+		stored.PhoneDrafts[0].Target != (noteTarget{len(prefix), len(prefix) + len(passage)}) {
+		t.Fatalf("note not anchored to the original reference paragraph: %s (%v)", raw, err)
+	}
+}
+
 func TestPhoneDecisionFigures(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 300, 200))
 	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{247, 244, 239, 255}), image.Point{}, draw.Src)
@@ -375,7 +503,7 @@ func TestPhoneDecisionFigures(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign := fmt.Sprintf("%x.png", sha256.Sum256(foreignPNG.Bytes()))
-	body := fmt.Sprintf("Inspect the proposed chart.\n\n![Retention chart][chart]\n\n[Other project chart](attachment:%s)\n\n![External image](https://example.test/remote.png)\n\n[External link](https://example.test/remote.png)\n\n[Device file](file:///tmp/local.png)\n\n[Malformed](attachment:../../secret.png)\n\n[chart]: attachment:%s", foreign, id)
+	body := fmt.Sprintf("Inspect the proposed chart.\n\n![Retention chart][chart]\n\n[Other project chart](attachment:%s)\n\n![External image](https://example.test/remote.png)\n\n[External link](https://example.test/remote.png)\n\n[Device file](file:///tmp/local.png)\n\n[Malformed](attachment:../../secret.png)\n\n![Foreign preview](attachment:%s)\n\n[chart]: attachment:%s", foreign, foreign, id)
 	o := decisionRecording(t, cleanDecisionDemo(t), "Published figures", body, 34, func(root map[string]any) {
 		caps := root["server"].(map[string]any)["discovery"].(map[string]any)["reply"].(map[string]any)["refused"].(map[string]any)
 		caps["calls"] = append(caps["calls"].([]any), "getAttachment")
@@ -407,12 +535,26 @@ func TestPhoneDecisionFigures(t *testing.T) {
 	for _, s := range []string{"External link", "Device file", "Malformed"} {
 		pressLink(s)
 	}
+	awaitPhone(t, p, func() bool { _, ok := p.Find("Retry figure: Foreign preview"); return ok })
 	if urls := p.OpenedURLs(); len(urls) != 0 {
 		t.Fatalf("untrusted Markdown opened system URLs: %v", urls)
 	}
 	tap(t, p, "Inspect figure: Retention chart")
 	p.Advance(60 * time.Millisecond)
-	frame := target(t, p, "Published image: Retention chart")
+	frame := waitPhoneFigure(t, p, "Retention chart")
+	if frame.W != 300 || frame.H != 200 {
+		t.Fatalf("a small picture should fit without upscaling: %v", frame)
+	}
+	p.Pinch(ui.Point{X: frame.X + frame.W/2, Y: frame.Y - 8}, 2)
+	if got := target(t, p, "Published image: Retention chart"); got != frame {
+		t.Fatalf("pinch outside the small picture changed its bounds: %v -> %v", frame, got)
+	}
+	p.Pinch(frame.Center(), 1.25)
+	visible(t, p, "125%")
+	tap(t, p, "Fit")
+	if got := target(t, p, "Published image: Retention chart"); got != frame {
+		t.Fatalf("Fit didn't restore the small picture: %v -> %v", frame, got)
+	}
 	pixels := p.Image()
 	found := false
 	for y := int(frame.Y); y < int(frame.Y+frame.H) && !found; y += 5 {

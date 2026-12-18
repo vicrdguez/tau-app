@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"tau/internal/client"
 	"tau/internal/content"
@@ -62,13 +61,13 @@ func (p *decisionPage) openNoteEditor(n noteDraft) {
 	p.clearVisual()
 	e := &decisionNoteEditor{note: n, images: ui.NewSignalFunc(slices.Clone(n.Images), slices.Equal), failure: ui.NewSignal(""),
 		rect: ui.NewSignal(ui.Rect{}), height: ui.NewSignal(float32(82))}
-	e.field = NewModalField(ModalFieldOptions{
+	opts := ModalFieldOptions{
 		Context: keys.Note, Keys: p.a.Keymap(), Variant: p.a.theme.Get(), Label: "Note", Text: n.Text,
 		Selection: edit.Selection{Anchor: len(n.Text), Head: len(n.Text)},
 		OnCommit:  func(FieldSnapshot) { p.finishNote() },
-	})
+	}
 	if hasPaste := p.opts.NoteImages.HasPaste; hasPaste != nil {
-		e.field.opts.OnPaste = func(clip ui.Clipboard) bool {
+		opts.OnPaste = func(clip ui.Clipboard) bool {
 			if !hasPaste(p.a) {
 				return false
 			}
@@ -76,7 +75,7 @@ func (p *decisionPage) openNoteEditor(n noteDraft) {
 			return clip.Text() == ""
 		}
 	}
-	e.field.state.LineNumbers = editor.LineNumbersOff
+	e.field = NewModalField(opts)
 	e.field.BeginInsert()
 	p.a.SetScope(StageRegion, keys.Note, keys.Insert)
 	p.editing.Set(e)

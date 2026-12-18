@@ -8,6 +8,7 @@
 # A float that takes the keys is a root context: nothing of global acts under it, only its own keys (reference/grammar.md §3).
 # Focus: the stage, the sidebar (context sidebar) or the top float holds the keys; only that region draws a coral cursor (reference/grammar.md §3).
 # Extra rule KL4g (tools/keymap_answer_rule.py): a command whose wire includes "answer" is tier decide under <leader>a.
+# Desktop passage history handles plain Left/Right as local unbound Normal input at the focused passage, not as bindings (reference/grammar.md §6).
 
 [meta]
 schema = 1
@@ -24,6 +25,7 @@ metrics = "list"
 reader = "global"
 chart = "global"
 conversation = "reader"
+assistant_history = "global"      # Tau Assistant's temporary message index, not a reader or editor
 decision = "reader"
 project = "global"                 # the Project view's rows
 editor = "global"                  # editable text; never authority
@@ -85,7 +87,7 @@ desc = "focus the sidebar"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "Window left. A sidebar hidden by choice, or under a 1000 px window, overlays the stage while it or its float has the keys. Nothing reflows. j k move across visible stops. - and + resize. C-l, Esc or q go back."
+note = "Window left. On Tau Assistant, when hidden by choice, or under a 1000 px window, the sidebar overlays the stage while it or its float has the keys. Nothing reflows. j k move across visible stops. - and + resize. C-l, Esc or q go back."
 keys = [{ mode = "n", ctx = "global", seq = "<C-h>", tui_alt = "<C-w>h" }]
 
 [[command]]
@@ -229,6 +231,17 @@ jump = true
 ctx = ["global"]
 note = "Opens the oldest open decision across projects (the inbox's oldest requestedAt)."
 keys = [{ mode = "n", ctx = "global", seq = "<leader>n" }]
+
+[[command]]
+id = "open.assistant"
+ex = "assistant"
+desc = "Tau Assistant"
+note = "Opens the server-wide shared chat, without choosing a project. Back or Ctrl-O in Normal mode returns to the workspace."
+tier = "local"
+kind = "command"
+jump = true
+ctx = ["global"]
+keys = [{ mode = "n", ctx = "global", seq = "<leader>oa" }]
 
 [[command]]
 id = "open.home"
@@ -439,7 +452,7 @@ desc = "close float / leave editor"
 tier = "local"
 kind = "command"
 ctx = ["global"]
-note = "In the sidebar, gives the stage the keys. In an editor's Normal mode, returns to the view and keeps the text as a draft. With a pending prefix (which-key showing), Esc cancels it. A float that takes the keys closes with its own Esc and q."
+note = "In the sidebar, gives the stage the keys. In an editor's Normal mode, returns to the view and keeps the text as a draft. In Tau Assistant History, restores the reader's passage. With a pending prefix (which-key showing), Esc cancels it. A float that takes the keys closes with its own Esc and q. In a desktop passage preview, reader Esc returns to current wording."
 keys = [{ mode = "n", ctx = "global", seq = "q" }, { mode = "n", ctx = "global", seq = "<Esc>" }]
 
 [[command]]
@@ -454,6 +467,37 @@ countable = true
 ctx = ["global"]
 keys = [{ mode = "n", ctx = "global", seq = "]q" }, { mode = "n", ctx = "global", seq = "[q" }]
 
+[[command]]
+id = "assistant.history"
+ex = "assistant-history"
+desc = "show Tau Assistant history"
+tier = "local"
+kind = "command"
+ctx = ["conversation"]
+note = "Only in the Tau Assistant Normal reader; not in project conversations or in the composer."
+keys = [{ mode = "n", ctx = "conversation", seq = "Q" }]
+
+[[command]]
+id = "assistant.history_move"
+ex = "-assistant-history-move"
+desc = "move between your messages"
+tier = "local"
+kind = "motion"
+ctx = ["assistant_history"]
+jump = false
+countable = true
+repeatable = true
+keys = [{ mode = "n", ctx = "assistant_history", seq = "j" }, { mode = "n", ctx = "assistant_history", seq = "k" }]
+
+[[command]]
+id = "assistant.history_jump"
+ex = "-assistant-history-jump"
+desc = "jump to the selected message"
+tier = "local"
+kind = "command"
+ctx = ["assistant_history"]
+keys = [{ mode = "n", ctx = "assistant_history", seq = "<CR>" }]
+
 # ───────────────────────────── lists ─────────────────────────────
 
 [[command]]
@@ -464,7 +508,7 @@ tier = "local"
 kind = "command"
 jump = true
 ctx = ["list", "conversation", "decision", "project"]
-note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: open the selected destination, even on a folded heading, and give the stage the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing."
+note = "A row: its object (an event: the conversation it names; a fault: its decision, else its conversation; a pin: its chart). In the sidebar: open the selected destination, even on a folded heading, and give the stage the keys. In readers: a details link, a #id, a choice (moves the cursor there), an option field (opens its editor or picker). In a conversation reader: toggles the foldable stop under the cursor, including tool rows, tool groups and thinking folds; does nothing on other stops or while composing. In a desktop decision comparison, opens the focused unchanged fold."
 keys = [{ mode = "n", ctx = "list", seq = "<CR>" }, { mode = "n", ctx = "list", seq = "l" },
         { mode = "n", ctx = "conversation", seq = "<CR>" }, { mode = "n", ctx = "decision", seq = "<CR>" },
         { mode = "n", ctx = "project", seq = "<CR>" }]

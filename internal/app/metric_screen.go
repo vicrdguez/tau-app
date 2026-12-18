@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,13 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/content"
 	"tau/internal/keys"
 	"tau/internal/local"
+	"tau/internal/metrics"
 )
-
-// The serialized cut is the comparable address of a chart. It contains no
-// samples, absolute times or colours, so a jump asks the same question anew.
-type metricChartKey string
 
 type chartFact uint8
 
@@ -54,39 +51,39 @@ type MetricsOptions struct {
 type MetricsScreen struct {
 	page            *metricsPage
 	opt             MetricsOptions
-	rows            map[string]ui.Element // currently painted pins for float placement, not cursor state
+	rows            map[metrics.Key]ui.Element // currently painted pins for float placement, not cursor state
 	searchText      string
 	searchDirection int
 }
 
 // InstallMetrics assigns the two named Pages before Mount. The paired root
 // still owns client focus/reconnect and session shutdown.
-func InstallMetrics(o *ShellOptions, server local.Server, c *client.Client, opt MetricsOptions) *MetricsScreen {
+func InstallMetrics(o *ShellOptions, file local.MetricsFile, c *client.Client, opt MetricsOptions) *MetricsScreen {
 	if opt.Places == nil || o.Model == nil {
 		panic("app.InstallMetrics requires the paired Model and shared Places")
 	}
 	tel := o.Model.Select(func(m *client.Model) bool { return m.TelemetryRefusal.Code == "unknown_call" })
-	m := newMetricsPage(server, metricsOptions{Model: o.Model, Offset: opt.Offset, LastProject: opt.LastProject,
+	m := newMetricsPage(file, metricsOptions{Model: o.Model, Offset: opt.Offset, LastProject: opt.LastProject,
 		NoTelemetry: tel.Get, Details: opt.DetailsVisible, BoardFilter: func() client.ProjectID { return opt.Places.Filter(RouteMetrics).Project }})
 	if c != nil {
 		m.Watch = c.WatchMetrics
 	}
-	s := &MetricsScreen{page: m, opt: opt, rows: make(map[string]ui.Element)}
+	s := &MetricsScreen{page: m, opt: opt, rows: make(map[metrics.Key]ui.Element)}
 	boardRun := s.handlers("list.open", "list.filter_project", "group.next", "metrics.unpin", "metrics.restore", "chart.new", "peek")
 	boardRun["toggle.hidden"] = func(a *App, _ Run) { opt.Places.togglePlaceHidden(a, RouteMetrics) }
 	o.Pages.Metrics = Screen{Ctx: keys.Metrics, View: s.mount, Breadcrumb: s.breadcrumb, Builtin: s.boardBuiltin, Reveal: s.reveal, Run: boardRun, Why: s.why}
-	o.Pages.Chart = Screen{Ctx: keys.Chart, View: s.mount, Breadcrumb: s.breadcrumb, Header: s.header, Builtin: s.chartBuiltin,
+	o.Pages.Chart = Screen{Ctx: keys.Chart, View: s.mount, Breadcrumb: s.breadcrumb, Header: s.header, Builtin: (*App).activateChartFact,
 		Run: s.handlers("chart.time", "chart.strip", "chart.new", "chart.project", "chart.metric", "chart.range", "chart.split", "chart.keep", "chart.plot", "chart.pin", "chart.limits", "jump.back"), Why: s.why}
 	return s
 }
 
 func metricsRoute(k RouteKind) bool { return k == RouteMetrics || k == RouteChart }
 
-func metricPinTarget(id string) Target { return Target{Place: RouteMetrics, Pin: metricChartKey(id)} }
+func metricPinTarget(id metrics.Key) Target { return Target{Place: RouteMetrics, Pin: id} }
 
 func (s *MetricsScreen) pref() *ui.Signal[placePreference] { return s.opt.Places.places[RouteMetrics] }
 
-func (s *MetricsScreen) selectPin(a *App, id string) {
+func (s *MetricsScreen) selectPin(a *App, id metrics.Key) {
 	t := metricPinTarget(id)
 	if a.page.Peek().route.Kind == RouteMetrics {
 		a.SetTarget(StageRegion, t)
@@ -111,21 +108,14 @@ func (s *MetricsScreen) mount(a *App, route Route) {
 		}
 		return keys.Binding{}
 	}
-	m.Action = func(id keys.CommandID, pin string) {
-		if a.active() != owner || a.pending.Peek() != "" {
-			return
+	m.Action = a.metricClick(owner, func(pin metrics.Key) bool {
+		if m.targetIndex(ui.Untrack(m.visiblePins), pin) < 0 {
+			return false
 		}
-		t := owner.drawn
-		if pin != "" {
-			if m.targetIndex(ui.Untrack(m.visiblePins), pin) < 0 {
-				return
-			}
-			s.selectPin(a, pin) // a row click targets itself, not the previous cursor
-			t = metricPinTarget(pin)
-		}
-		a.dispatch(owner, Run{Run: keys.Run{Command: id}, Route: route, Target: t, Click: true})
-	}
-	m.Reveal = func(id string, el ui.Element) {
+		s.selectPin(a, pin)
+		return true
+	})
+	m.Reveal = func(id metrics.Key, el ui.Element) {
 		s.rows[id] = el
 		ui.OnCleanup(func() {
 			if s.rows[id] == el {
@@ -133,23 +123,23 @@ func (s *MetricsScreen) mount(a *App, route Route) {
 			}
 		})
 	}
-	m.ReadPin = func() string { return string(owner.target.Get().Pin) }
-	m.WritePin = func(id string) { s.selectPin(a, id) }
+	m.ReadPin = func() metrics.Key { return owner.target.Get().Pin }
+	m.WritePin = func(id metrics.Key) { s.selectPin(a, id) }
 	m.WriteFilter = func(id client.ProjectID) { s.opt.Places.SetPlaceFilter(a, RouteMetrics, PlaceFilter{Project: id}) }
-	m.OpenChart = func(c metricChart, from string) {
+	m.OpenChart = func(c metrics.Chart, from metrics.Key) {
 		prev := a.here()
-		r := Route{Kind: RouteChart, Project: c.Project, Metric: c.Metric, Chart: metricChartKey(c.key())}
-		if prev.route == r && prev.target.Pin == metricChartKey(from) {
+		r := Route{Kind: RouteChart, Project: c.Project, Metric: c.Metric, Chart: c.Key()}
+		if prev.Route == r && prev.Target.Pin == from {
 			return
 		}
-		a.land(spot{route: r, target: Target{Pin: metricChartKey(from), Fact: prev.target.Fact}}, true)
+		a.land(spot{Route: r, Target: Target{Pin: from, Fact: prev.Target.Fact}}, true)
 		// Board pin activation is a jump-marked command. A picker chooses later,
 		// after the command returned, so record its board departure here instead.
-		if prev.route.Kind == RouteMetrics && from == "" {
+		if prev.Route.Kind == RouteMetrics && from == "" {
 			a.left(prev)
 		}
 	}
-	m.Pinned = func(id string) { s.pinned(a, id) }
+	m.Pinned = func(id metrics.Key) { s.pinned(a, id) }
 	m.Fact = func() chartFact { return owner.target.Get().Fact }
 	m.Hint = func(el ui.Element, t Target) {
 		if s.opt.RegisterHint != nil {
@@ -164,8 +154,8 @@ func (s *MetricsScreen) mount(a *App, route Route) {
 	var view *metricView
 	m.RouteView = func() *metricView { return view }
 	if route.Kind == RouteChart {
-		var c metricChart
-		if json.Unmarshal([]byte(route.Chart), &c) != nil || c.Project != route.Project || c.Metric != route.Metric || c.Project == "" || c.Metric == "" {
+		c, err := route.Chart.Decode()
+		if err != nil || c.Project != route.Project || c.Metric != route.Metric {
 			a.text("This chart could not be restored.", "ui", "fg.alt")
 			// The previous Metrics route may have handed off a nonempty watch set.
 			if m.Watch != nil {
@@ -173,25 +163,25 @@ func (s *MetricsScreen) mount(a *App, route Route) {
 			}
 			return
 		}
-		view = newMetricView(c, string(owner.target.Peek().Pin))
-		ui.Watch(owner.target.Get, func(t, _ Target) { view.from.Set(string(t.Pin)) })
+		view = newMetricView(c, owner.target.Peek().Pin)
+		ui.Watch(owner.target.Get, func(t, _ Target) { view.from.Set(t.Pin) })
 		ui.OnCleanup(func() {
 			if next := a.page.Peek(); next != owner && next.route.Kind != RouteChart {
 				m.remember(view.chart)
 			}
 		})
 	} else {
-		m.ReadPin = func() string {
-			if t := owner.target.Get(); t != route.target() {
-				return string(t.Pin)
+		m.ReadPin = func() metrics.Key {
+			if t := owner.target.Get(); t != defaultTarget(route) {
+				return t.Pin
 			}
-			return string(s.pref().Get().Cursor.Pin)
+			return s.pref().Get().Cursor.Pin
 		}
 		type selection struct {
-			visible, target, saved string
+			visible, target, saved metrics.Key
 		}
 		ui.Watch(func() selection {
-			return selection{m.SelectedPin(), string(owner.target.Get().Pin), string(s.pref().Get().Cursor.Pin)}
+			return selection{m.SelectedPin(), owner.target.Get().Pin, s.pref().Get().Cursor.Pin}
 		}, func(next, _ selection) {
 			// Filtering can clear Places' saved cursor without changing the
 			// visible pin. Persist that pin again; fall back only if it left.
@@ -208,7 +198,7 @@ func (s *MetricsScreen) why(a *App, r Run) string {
 	switch r.Command {
 	case "chart.new", "chart.metric":
 		if m.noTelemetry() {
-			return metricsNoTelemetry
+			return metrics.NoTelemetry
 		}
 	case "toggle.hidden":
 		return showHiddenReason(r.Route.Kind)
@@ -217,7 +207,7 @@ func (s *MetricsScreen) why(a *App, r Run) string {
 			return "pins are not hideable failures"
 		}
 	case "peek", "list.open", "metrics.unpin":
-		if m.targetIndex(m.visiblePins(), string(r.Target.Pin)) < 0 {
+		if m.targetIndex(m.visiblePins(), r.Target.Pin) < 0 {
 			return "no pin at this stop"
 		}
 		if r.Command == "peek" && a.StageWidth() >= 1000 {
@@ -248,7 +238,7 @@ func (s *MetricsScreen) handlers(ids ...keys.CommandID) map[keys.CommandID]Handl
 			}
 			s.page.PeekFloat = func(_ string, body func()) { s.openPeek(a, r.Target, body) }
 			s.page.Picker = func(p metricsPicker) { a.Pick(metricPickerOptions(p, r.Target)) }
-			s.page.Run(id, direction, int(r.Count), string(r.Target.Pin))
+			s.page.Run(id, direction, int(r.Count), r.Target.Pin)
 		}
 	}
 	return out
@@ -263,7 +253,7 @@ func (s *MetricsScreen) breadcrumb(a *App, r Route) {
 				a.crumb("all projects", "ui.small", "fg.alt")
 				return
 			}
-			a.crumb(metricPlain(string(project)), "ui.small", "kind.project")
+			a.crumb(content.Plain(string(project)), "ui.small", "kind.project")
 			placeButton(a, "show all", func() {
 				if a.Focus() == StageRegion {
 					s.opt.Places.SetPlaceFilter(a, RouteMetrics, PlaceFilter{})
@@ -277,30 +267,28 @@ func (s *MetricsScreen) breadcrumb(a *App, r Route) {
 		s.backToBoard(a, a.page.Peek().target.Peek().Pin)
 	})
 	a.crumb("›", "ui", "fg.muted")
-	a.crumb(metricPlain(string(r.Project)), "ui", "kind.project")
+	a.crumb(content.Plain(string(r.Project)), "ui", "kind.project")
 	a.crumb("›", "ui", "fg.muted")
-	a.crumb(metricPlain(string(r.Metric)), "mono.small", "kind.literal")
+	a.crumb(content.Plain(string(r.Metric)), "mono.small", "kind.literal")
 }
 
 func (s *MetricsScreen) header(a *App, r Route) {
 	ui.Dynamic(func() {
 		p := s.page.saved.Get()
-		if p.index(string(r.Chart)) >= 0 {
+		if _, pinned := p.Find(r.Chart); pinned {
 			return
 		}
 		label := "pin"
-		if p.index(string(a.Target(StageRegion).Pin)) >= 0 {
+		if _, pinned := p.Find(a.Target(StageRegion).Pin); pinned {
 			label = "update pin"
 		}
 		a.Chip("chart.pin", ChipOptions{Label: label})
 	})
 }
 
-func metricPriorSpot(j *jumpHistory) int { return min(j.next, len(j.spots)) - 1 }
-
-func (s *MetricsScreen) pinned(a *App, id string) {
+func (s *MetricsScreen) pinned(a *App, id metrics.Key) {
 	t := a.page.Peek().target.Peek()
-	t.Pin = metricChartKey(id)
+	t.Pin = id
 	a.SetTarget(StageRegion, t)
 	if s.page.targetIndex(ui.Untrack(s.page.visiblePins), id) < 0 {
 		return
@@ -311,33 +299,20 @@ func (s *MetricsScreen) pinned(a *App, id string) {
 
 // Chart's uncounted Back returns to its board, even after hint jumps
 // within the chart. Keep the live chart in the shared Forward history.
-func (s *MetricsScreen) backToBoard(a *App, pin metricChartKey) {
-	j := &a.jumps
-	if j.next == len(j.spots) {
-		j.append(a.here())
-		j.next--
+func (s *MetricsScreen) backToBoard(a *App, pin metrics.Key) {
+	var target *Target
+	if s.page.targetIndex(ui.Untrack(s.page.visiblePins), pin) >= 0 {
+		t := metricPinTarget(pin)
+		target = &t
 	}
-	for i := j.next - 1; i >= 0; i-- {
-		to := j.spots[i]
-		if to.route.Kind != RouteMetrics {
-			continue
-		}
-		if s.page.targetIndex(ui.Untrack(s.page.visiblePins), string(pin)) >= 0 {
-			to.target = metricPinTarget(string(pin))
-			j.spots[i] = to
-		}
-		if a.land(to, true) {
-			j.next = i
-		}
-		return
+	if !a.jumps.BackTo(a.here(), RouteMetrics, target, a.landJump) {
+		a.Navigate(Route{Kind: RouteMetrics})
 	}
-	a.Navigate(Route{Kind: RouteMetrics})
 }
 
-func (s *MetricsScreen) returnPin(a *App, pin metricChartKey) {
-	i := metricPriorSpot(&a.jumps)
-	if i >= 0 && a.jumps.spots[i].route.Kind == RouteMetrics && s.page.targetIndex(ui.Untrack(s.page.visiblePins), string(pin)) >= 0 {
-		a.jumps.spots[i].target = metricPinTarget(string(pin))
+func (s *MetricsScreen) returnPin(a *App, pin metrics.Key) {
+	if s.page.targetIndex(ui.Untrack(s.page.visiblePins), pin) >= 0 {
+		a.jumps.RetargetPrior(RouteMetrics, metricPinTarget(pin))
 	}
 }
 
@@ -346,19 +321,19 @@ func metricPickerOptions(p metricsPicker, keep Target) PickerOptions {
 	// index only within this picker; text escaping cannot change the closure.
 	rows := make([]PickerRow, len(p.Rows))
 	for i, r := range p.Rows {
-		meta := metricPlain(r.Figure)
+		meta := content.Plain(r.Figure)
 		if r.Current {
 			if meta != "" {
 				meta += " · "
 			}
 			meta += "current"
 		}
-		rows[i] = PickerRow{ID: strconv.Itoa(i), Group: metricPlain(r.Group), Label: metricPlain(r.Title), Detail: metricPlain(r.Description), Meta: meta}
+		rows[i] = PickerRow{ID: strconv.Itoa(i), Group: content.Plain(r.Group), Label: content.Plain(r.Title), Detail: content.Plain(r.Description), Meta: meta}
 		if p.Title == "Metric" {
 			rows[i].Color = "kind.literal"
 		}
 	}
-	return PickerOptions{Title: p.Title, Meta: metricPlain(p.Meta), Noun: "choice", Keep: keep,
+	return PickerOptions{Title: p.Title, Meta: content.Plain(p.Meta), Noun: "choice", Keep: keep, resultStatus: func(string) string { return p.status },
 		Rows: func(query string) []PickerRow {
 			var matches []PickerRow
 			for _, r := range rows {
@@ -377,7 +352,7 @@ func metricPickerOptions(p metricsPicker, keep Target) PickerOptions {
 }
 
 func (s *MetricsScreen) reveal(_ *App, t Target, reserved float32) {
-	if el := s.rows[string(t.Pin)]; el.Valid() {
+	if el := s.rows[t.Pin]; el.Valid() {
 		el.ScrollIntoView(ui.ScrollIntoViewOptions{})
 	}
 }
@@ -394,34 +369,21 @@ func (s *MetricsScreen) openPeek(a *App, t Target, body func()) {
 		case "k":
 			m.MoveBoard(-1, 1)
 		case "<CR>":
-			a.CloseFloat()
-			owner := a.page.Peek()
-			a.dispatch(owner, Run{Run: keys.Run{Command: "list.open"}, Route: owner.route, Target: owner.target.Peek()})
+			a.openMetricPeekPin()
 		case "q", "K", "<Esc>":
 			a.CloseFloat()
 		}
 	}}})
 }
 
-func (s *MetricsScreen) chartBuiltin(a *App, r Run) bool {
-	// A hint selects a fact. Only a separate Enter activates that stop, using
-	// exactly the same dispatcher as a physical click or the fact's command.
-	if len(r.Keys) == 1 && r.Keys[0] == "<CR>" && a.active().scope.Peek().mode == keys.Normal && r.Target.Fact.command() != "" {
-		r.Command = r.Target.Fact.command()
-		a.dispatch(a.page.Peek(), r)
-		return true
-	}
-	return false
-}
-
 func (s *MetricsScreen) boardBuiltin(a *App, r Run) bool {
 	m := s.page
 	pins := ui.Untrack(m.visiblePins)
-	at := m.targetIndex(pins, string(r.Target.Pin))
+	at := m.targetIndex(pins, r.Target.Pin)
 	n := int(max(r.Count, 1))
 	if slices.Equal(r.Keys, []keys.Key{"g", "g"}) {
 		if n <= len(pins) {
-			s.selectPin(a, pins[n-1].key())
+			s.selectPin(a, pins[n-1].Key())
 		}
 		return true
 	}
@@ -431,7 +393,7 @@ func (s *MetricsScreen) boardBuiltin(a *App, r Run) bool {
 	switch r.Keys[0] {
 	case "G":
 		if len(pins) > 0 {
-			s.selectPin(a, pins[len(pins)-1].key())
+			s.selectPin(a, pins[len(pins)-1].Key())
 		}
 	case "j":
 		m.moveBoard(pins, at, 1, n, false)
@@ -452,10 +414,10 @@ func (s *MetricsScreen) boardBuiltin(a *App, r Run) bool {
 				dir = -dir
 			}
 			for i := at + dir; i >= 0 && i < len(pins); i += dir {
-				if strings.Contains(strings.ToLower(pins[i].caption()), s.searchText) {
+				if strings.Contains(strings.ToLower(pins[i].Caption()), s.searchText) {
 					n--
 					if n == 0 {
-						s.selectPin(a, pins[i].key())
+						s.selectPin(a, pins[i].Key())
 						break
 					}
 				}
@@ -467,7 +429,7 @@ func (s *MetricsScreen) boardBuiltin(a *App, r Run) bool {
 	return true
 }
 
-func (s *MetricsScreen) search(a *App, keep Target, pins []metricChart, backwards bool) {
+func (s *MetricsScreen) search(a *App, keep Target, pins []metrics.Chart, backwards bool) {
 	dir := 1
 	if backwards {
 		dir = -1
@@ -475,7 +437,7 @@ func (s *MetricsScreen) search(a *App, keep Target, pins []metricChart, backward
 	}
 	p := metricsPicker{Title: "Find pin"}
 	for _, c := range pins {
-		p.add("", c.caption(), false, func() { s.selectPin(a, c.key()) })
+		p.add("", c.Caption(), false, func() { s.selectPin(a, c.Key()) })
 	}
 	o := metricPickerOptions(p, keep)
 	// Use the same native picker. Capture the committed query only for n/N;
@@ -488,6 +450,6 @@ func (s *MetricsScreen) search(a *App, keep Target, pins []metricChart, backward
 		s.searchDirection = dir
 		a.CloseFloat()
 		o.Choose(row)
-		a.left(spot{route: a.page.Peek().route, target: keep})
+		a.left(spot{Route: a.page.Peek().route, Target: keep})
 	}})
 }

@@ -4,11 +4,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/conversations"
 )
 
 func (r placeRow) homeModelSlot() bool {
 	return r.key.group == runningSection && r.kind == placeConversation &&
-		r.state == client.Running && r.change.Kind != changeHead
+		r.state == client.Running && r.change.Kind != conversations.ChangeHead
 }
 
 // Follow the native viewport, not the cursor or the rows mounted for overscan.

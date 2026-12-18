@@ -107,75 +107,8 @@ func (p *decisionReader) checkAnswerConversation(ref client.ConvRef) {
 	}
 }
 
-// A marker belongs to the specific draft saved on this server and is removed
-// by editing that draft. The outbox alone holds the pick, body and write state.
-func (s *decisionDrafts) markSubmitted(id client.WriteID, key decisionDraftKey, notes []client.Note) {
-	rows := slices.Clone(s.rows.Peek())
-	changed := false
-	for i := range rows {
-		draft := &rows[i]
-		if draft.Key == key && slices.ContainsFunc(notes, func(n client.Note) bool {
-			return n.Text == draft.Text && noteTarget{n.Start, n.End} == draft.Target
-		}) {
-			draft.SentBy = id
-			changed = true
-		}
-	}
-	if changed && s.write(rows) != nil {
-		s.receiptProblem.Set(true)
-	}
-}
-
 func (s *decisionDrafts) receiptNotice() {
 	if s.receiptProblem.Get() {
 		noticeText("Couldn't update which drafts were sent. Check the answer status; your notes may still be on this phone.")
 	}
-}
-
-// Observe receipts at the session, not the reader: the user may have left,
-// or the client may have recovered a lost reply after reopening the phone.
-func (a *app) followAnswerReceipts() {
-	s := a.drafts
-	ui.WatchFunc(func() []decisionDraft {
-		m, drafts := a.model.Get(), s.rows.Get()
-		var cleared []decisionDraft
-		for _, p := range m.Outbox {
-			if p.Kind != "answer" || p.State != client.WriteDone || !p.AnswerCleared {
-				continue
-			}
-			var marked []decisionDraft
-			for _, d := range drafts {
-				if d.SentBy == p.ID && d.Key.Ref == p.Decision {
-					marked = append(marked, d)
-				}
-			}
-			if len(marked) == 0 {
-				continue
-			}
-			if p.AnswerRecovered {
-				basis := newDecisionBasis(decisionRowFrom(m.Decisions, p.Decision))
-				if basis == nil {
-					continue
-				}
-				marked = slices.DeleteFunc(marked, func(d decisionDraft) bool { return d.Key != basis.key || !basis.has(d.Target) })
-				texts := make(map[noteTarget]string, len(marked))
-				for _, d := range marked {
-					texts[d.Target] = d.Text
-				}
-				if len(marked) == 0 || !m.AnswerReceiptMatches(p.ID, p.Decision, notesByPassage(basis, texts), nil) {
-					continue
-				}
-			}
-			cleared = append(cleared, marked...)
-		}
-		return cleared
-	}, func(cleared, _ []decisionDraft) {
-		if len(cleared) == 0 {
-			return
-		}
-		rows := slices.DeleteFunc(slices.Clone(s.rows.Peek()), func(d decisionDraft) bool { return slices.Contains(cleared, d) })
-		if s.write(rows) != nil {
-			s.receiptProblem.Set(true)
-		}
-	}, slices.Equal)
 }

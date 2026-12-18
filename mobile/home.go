@@ -207,7 +207,7 @@ func (a *app) conversations() {
 					ui.Text("⌄").Style(metaText, style.NoShrink(true)).AccessHidden(true)
 				})
 			}
-			a.projectsReadStatus(project == "")
+			a.projectsReadStatus()
 			if project != "" {
 				a.projectRows(project)
 			}
@@ -219,7 +219,7 @@ func showListFailure(m *client.Model) bool {
 	return m.Authorization.Code == "" && m.Link.State != client.Offline && m.Link.State != client.Revoked
 }
 
-func (a *app) projectsReadStatus(noProjects bool) {
+func (a *app) projectsReadStatus() {
 	ui.DynamicOn(func() bool {
 		m := a.model.Get()
 		return m.ProjectsFailed && showListFailure(&m)
@@ -242,18 +242,28 @@ func (a *app) projectsReadStatus(noProjects bool) {
 			}
 		})
 	})
-	if noProjects {
-		ui.Dynamic(func() {
-			m := a.model.Get()
-			switch {
-			case m.ProjectsFailed:
-			case m.ProjectsAt.Present:
-				noticeText("No projects on this server yet.")
-			default:
-				noticeText("Waiting for projects…")
-			}
-		})
+	ui.Dynamic(func() {
+		m := a.model.Get()
+		if m.ProjectsFailed && len(m.Projects) == 0 {
+			return // The load error above replaces the empty state.
+		}
+		if status := projectListStatus(&m, "No projects on this server yet."); status != "" {
+			noticeText(status)
+		}
+	})
+}
+
+func projectListStatus(m *client.Model, empty string) string {
+	if m.ProjectsCurrent() {
+		if len(m.Projects) == 0 {
+			return empty
+		}
+		return ""
 	}
+	if m.ProjectsAt.Present || len(m.Projects) != 0 {
+		return "Showing last received projects."
+	}
+	return "Waiting for projects…"
 }
 
 type conversationSummary struct {
@@ -284,16 +294,18 @@ func (a *app) projectRows(project client.ProjectID) {
 	}, slices.Equal)
 	ui.Dynamic(func() {
 		m := a.model.Get()
-		i := slices.IndexFunc(m.Projects, func(p client.Project) bool { return p.ID == project })
+		p := startProject(&m, project)
+		if p.ConversationsFailed && showListFailure(&m) {
+			errorLine("Couldn't load conversations. Asking again soon.")
+		}
 		switch {
-		case i >= 0 && m.Projects[i].ConversationsFailed:
-			if showListFailure(&m) {
-				errorLine("Couldn't load conversations. Asking again soon.")
+		case m.ConversationsCurrent(project):
+			if len(rows.Get()) == 0 {
+				noticeText("No conversations in this project yet.")
 			}
-		case len(rows.Get()) != 0:
-		case i >= 0 && m.Projects[i].ConversationsAt.Present:
-			noticeText("No conversations in this project yet.")
-		default:
+		case p.ConversationsAt.Present || len(rows.Get()) != 0:
+			noticeText("Conversations aren't up to date.")
+		case !p.ConversationsFailed:
 			noticeText("Waiting for conversations…")
 		}
 	})

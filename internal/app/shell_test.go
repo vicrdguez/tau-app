@@ -10,6 +10,7 @@ import (
 	"tau/design"
 	"tau/internal/client"
 	"tau/internal/keys"
+	"tau/internal/local"
 )
 
 var (
@@ -153,6 +154,60 @@ func TestShellRerouteHistoryAndOpen(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if len(p.runs) != 2 || p.runs[1].Click || keys.Display(p.runs[1].Keys) != "⏎" {
 		t.Fatalf("physical Enter and chip diverged: %+v", p.runs)
+	}
+}
+
+func TestShellChipPreflightAndClickVeto(t *testing.T) {
+	allBlocked := ui.NewSignal(true)
+	clickBlocked := ui.NewSignal(true)
+	var runs []Run
+	tt, a := commandWindow(local.Memory(), func(o *ShellOptions) {
+		o.Pages.Home.View = func(a *App, _ Route) {
+			a.FocusInput(StageRegion, ui.TextInput(ui.NewSignal("")).Label("Draft"))
+			a.Chip("list.open")
+		}
+		o.Pages.Home.Run = map[keys.CommandID]Handler{"list.open": func(_ *App, r Run) { runs = append(runs, r) }}
+		o.Pages.Home.Why = func(_ *App, r Run) string {
+			if allBlocked.Get() {
+				return "row is gone"
+			}
+			if r.Click && clickBlocked.Get() {
+				return "pointer action refused"
+			}
+			return ""
+		}
+	})
+	t.Cleanup(tt.Close)
+	const label = "open / edit under cursor"
+	assertShellButton(t, tt, label, true)
+	clickShell(t, tt, label)
+	if len(runs) != 0 || tt.HasExactText("row is gone") {
+		t.Fatal("disabled chip should be silent")
+	}
+	if err := tt.Focus("Draft"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if len(runs) != 0 || !tt.HasExactText("row is gone") {
+		t.Fatalf("the physical command should explain its veto: %+v %q", runs, tt.Texts())
+	}
+	allBlocked.Set(false)
+	tt.Frame()
+	assertShellButton(t, tt, label, false)
+	clickShell(t, tt, label)
+	if len(runs) != 0 || !tt.HasExactText("pointer action refused") {
+		t.Fatal("the actual click must recheck availability with its click provenance")
+	}
+	clickBlocked.Set(false)
+	chip, _ := tt.AccessByRole(ui.RoleButton, label)
+	a.SetTarget(StageRegion, shellOther) // not yet painted
+	tt.ClickAt(chip.Bounds.Center())
+	if len(runs) != 1 || !runs[0].Click || runs[0].Target != shellFirst || keys.Written(runs[0].Keys) != "<CR>" {
+		t.Fatalf("the chip did not dispatch its advertised command on the drawn stop: %+v", runs)
+	}
+	clickShell(t, tt, label)
+	if len(runs) != 2 || runs[1].Target != shellOther {
+		t.Fatalf("the next click did not sample the newly drawn stop: %+v", runs)
 	}
 }
 

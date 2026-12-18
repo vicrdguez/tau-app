@@ -3,11 +3,11 @@ package app
 import (
 	"math"
 	"strings"
-	"unicode"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"tau/internal/client"
+	"tau/internal/content"
 )
 
 // ReaderStop names a transcript location independently of its row index.
@@ -33,10 +33,11 @@ const (
 	readerWriting
 	readerFailure
 	readerStopped
+	ReaderDeferred
 )
 
 func (s ReaderStop) selectable() bool {
-	return s.Kind >= ReaderHead && s.Kind <= ReaderChrome
+	return s.Kind >= ReaderHead && s.Kind <= ReaderChrome || s.Kind == ReaderDeferred
 }
 
 type took struct {
@@ -53,6 +54,7 @@ type shown struct {
 	Gap            client.Gap
 	State          client.RunState
 	Writing        bool
+	Assistant      bool
 	Task           client.TaskID // failure or stop
 	Reason, Detail string
 }
@@ -66,18 +68,20 @@ const (
 	toolFailed
 	toolRunning
 	toolNoResult
+	toolUnknownResult
 )
 
 // item is flat: a rebuilt list can keep rows that have the same value.
 // A summary is part of its final drawn row, never a row or a stop itself.
 type item struct {
-	Key   ReaderStop
-	Entry client.Entry
-	Block client.Block
-	Gap   client.Gap
-	Head  client.EntryID
-	Took  took
-	Task  client.TaskID
+	Key    ReaderStop
+	Entry  client.Entry
+	Block  client.Block
+	Gap    client.Gap
+	Head   client.EntryID
+	Result client.EntryID // result shown at this tool call or on its own
+	Took   took
+	Task   client.TaskID
 
 	Source, Label, Output string
 	MarkdownGap           float32
@@ -88,34 +92,50 @@ type item struct {
 	Count                 int
 	Open, Foldable        bool
 	InputLane, EndMessage bool
+	inputFirst, inputWide bool // assistant bubble may span several Markdown stops
+	speaker               bool // assistant mark belongs beside the first prose stop
 	// For bulk fold operations, the closed group's children are still rows
 	// in the derivation; only the group header is visible.
-	Hidden bool
+	Hidden     bool
+	StartEntry bool // first visible stop at the entry's position, for scroll anchoring
 }
 
 func transcript(s shown, f folds) []item {
 	blocks := make(map[client.EntryID][]client.Block)
+	calls := make(map[client.CallID]bool)
 	for _, b := range s.Blocks {
 		blocks[b.Entry] = append(blocks[b.Entry], b)
+		if b.Kind == client.ToolCallBlock {
+			calls[b.Call] = true
+		}
 	}
 	results := make(map[client.CallID]client.Entry)
+	var missingThrough client.EntryID
+	if s.Gap.Pending {
+		missingThrough = s.Gap.Before
+	}
 	for _, e := range s.Entries {
-		if e.Kind == client.Result {
-			results[e.Call] = e
+		switch e.Kind {
+		case client.Result:
+			if calls[e.Call] {
+				results[e.Call] = e
+			}
+		case client.Deferred:
+			missingThrough = max(missingThrough, e.ID)
 		}
 	}
 	running := make(map[client.CallID]bool, len(s.Tools))
 	for _, t := range s.Tools {
 		running[t.Call] = true
 	}
-	tool := func(e client.Entry, b client.Block) item {
+	tool := func(e client.Entry, b client.Block, result client.Entry) item {
 		id := ReaderStop{Kind: ReaderTool, Call: b.Call}
-		result, hasResult := results[b.Call]
-		r := item{Key: id, Entry: e, Block: b, Foldable: true}
+		if b.Call == "" {
+			id.Entry = e.ID // a result may have no usable call ID
+		}
+		r := item{Key: id, Entry: e, Block: b, Foldable: true, Result: result.ID}
 		switch {
-		case running[b.Call], !hasResult && s.State == client.Running:
-			r.Outcome = toolRunning
-		case hasResult:
+		case result.ID != 0:
 			r.Outcome = toolOK
 			if result.IsError {
 				r.Outcome = toolFailed
@@ -127,10 +147,16 @@ func transcript(s shown, f folds) []item {
 				}
 			}
 			r.Output = strings.Join(lines, "\n")
+		case running[b.Call] && (!s.Assistant || s.State == client.Running):
+			r.Outcome = toolRunning
+		case missingThrough > e.ID:
+			r.Outcome = toolUnknownResult
+		case !s.Assistant && s.State == client.Running:
+			r.Outcome = toolRunning
 		default:
 			r.Outcome = toolNoResult
 		}
-		r.Open = foldOpen(f, id, r.Outcome == toolRunning)
+		r.Open = foldOpen(f, id, !s.Assistant && r.Outcome == toolRunning)
 		return r
 	}
 
@@ -143,7 +169,17 @@ func transcript(s shown, f folds) []item {
 		if first.ID == 0 {
 			return
 		}
-		rows = appendToolGroups(rows, parts, f)
+		if s.Assistant {
+			for i := range parts {
+				if parts[i].Key.Kind == ReaderText {
+					parts[i].speaker = true
+					break
+				}
+			}
+			rows = append(rows, parts...)
+		} else {
+			rows = appendToolGroups(rows, parts, f)
+		}
 		at := start
 		if !haveInput {
 			at = first.At
@@ -169,12 +205,31 @@ func transcript(s shown, f folds) []item {
 			gap = false
 		}
 		if e.Kind == client.Result {
-			continue
+			if calls[e.Call] {
+				continue // rendered at the actual call
+			}
+			if s.Assistant {
+				// Keep unpaired evidence with the surrounding Assistant reply.
+				row := tool(e, client.Block{Call: e.Call, Name: e.Tool}, e)
+				if first.ID != 0 {
+					parts = append(parts, row)
+				} else {
+					rows = append(rows, row)
+				}
+				continue
+			}
 		}
 		if e.Kind != client.Agent {
 			finish()
 		}
 		switch e.Kind {
+		case client.Deferred:
+			haveInput = false // this slot could itself be an input
+			rows = append(rows, item{Key: ReaderStop{Kind: ReaderDeferred, Entry: e.ID}, Entry: e, EndMessage: true})
+		case client.Result:
+			r := tool(e, client.Block{Call: e.Call, Name: e.Tool}, e)
+			r.EndMessage = true
+			rows = append(rows, r)
 		case client.Input, client.Record:
 			input := e.Kind == client.Input
 			if input {
@@ -215,6 +270,9 @@ func transcript(s shown, f folds) []item {
 			case "pi.compaction":
 				r.Label = "earlier context summarised"
 			}
+			if s.Assistant {
+				r.Label, details = assistantChrome(e, r.Label, added, removed, details)
+			}
 			r.Source = strings.Join(details, "\n")
 			r.Foldable, r.Open = r.Source != "", r.Source != "" && f[r.Key]
 			rows = append(rows, r)
@@ -229,11 +287,15 @@ func transcript(s shown, f folds) []item {
 				case client.TextBlock:
 					parts = appendMarkdownParts(parts, e, b)
 				case client.ToolCallBlock:
-					parts = append(parts, tool(e, b))
+					parts = append(parts, tool(e, b, results[b.Call]))
 				case client.ThinkingBlock:
 					id := ReaderStop{Kind: ReaderThinking, Entry: e.ID, Block: b.Index}
 					parts = append(parts, item{Key: id, Entry: e, Block: b, Source: b.Text, Foldable: true, Open: f[id]})
 				}
+			}
+			if s.Assistant && e.Error != "" {
+				id := ReaderStop{Kind: ReaderChrome, Entry: e.ID}
+				parts = append(parts, item{Key: id, Entry: e, Label: "Model reply failed", Source: e.Error, Foldable: true, Open: f[id]})
 			}
 		}
 	}
@@ -249,7 +311,7 @@ func transcript(s shown, f folds) []item {
 	}
 	switch s.State {
 	case client.Failed:
-		if s.Reason != "" { // the held runFailure has a reason; the state alone is not its detail
+		if s.Assistant || s.Reason != "" { // the state alone is not a runFailure detail
 			rows = append(rows, item{Key: ReaderStop{Kind: readerFailure}, Label: s.Reason, Source: s.Detail, Task: s.Task})
 		}
 	case client.Stopped:
@@ -293,64 +355,21 @@ func appendToolGroups(rows, parts []item, f folds) []item {
 }
 
 func appendMarkdownParts(dst []item, e client.Entry, b client.Block) []item {
-	if strings.TrimSpace(b.Text) == "" {
-		return dst
-	}
-	d := parser.New(parser.GFM | parser.ExtFootnotes | parser.ExtAlerts)
-	d.Set(b.Text)
-	part, previousList := 0, 0
+	first := len(dst)
 	previous := parser.Root
-	if n := len(dst); n > 0 && dst[n-1].Key.Kind == ReaderText && !dst[n-1].EndMessage {
-		previous = dst[n-1].markdownKind
+	if first > 0 && dst[first-1].Key.Kind == ReaderText && !dst[first-1].EndMessage {
+		previous = dst[first-1].markdownKind
 	}
-	add := func(i, list int) {
-		node := d.Block(i)
-		source := b.Text[node.Start:node.End]
-		if endsInTable(d, i) {
-			// The table's last cell can set the end of the whole stop, before the end of the source row.
-			end := len(b.Text)
-			if n := strings.IndexAny(b.Text[node.End:], "\r\n"); n >= 0 {
-				end = node.End + n
-			}
-			source = b.Text[node.Start:end]
-		} else {
-			source = strings.TrimRightFunc(source, unicode.IsSpace)
-		}
-		if source == "" {
-			return
-		}
+	for p := range content.TranscriptParts(b.Text) {
 		dst = append(dst, item{
-			Key: ReaderStop{Kind: ReaderText, Entry: e.ID, Block: b.Index, Part: part}, Entry: e, Block: b,
-			Source: source, Start: node.Start, InputLane: e.Kind == client.Input,
-			MarkdownGap:  markdownGap(previous, node.Kind, list != 0 && list == previousList && d.Block(list).Tight),
-			markdownKind: node.Kind,
+			Key: ReaderStop{Kind: ReaderText, Entry: e.ID, Block: b.Index, Part: len(dst) - first}, Entry: e, Block: b,
+			Source: b.Text[p.Start:p.End], Start: p.Start, InputLane: e.Kind == client.Input,
+			MarkdownGap:  markdownGap(previous, p.Kind, p.TightBefore),
+			markdownKind: p.Kind,
 		})
-		previous, previousList = node.Kind, list
-		part++
-	}
-	for i := range d.Children(0) {
-		if d.Block(i).Kind == parser.List {
-			for j := range d.Children(i) {
-				add(j, i)
-			}
-		} else {
-			add(i, 0)
-		}
+		previous = p.Kind
 	}
 	return dst
-}
-
-func endsInTable(d *parser.Document, i int) bool {
-	// Blocks are in preorder. Walk from the stop's last descendant back up
-	// to the stop, skipping tables that have another block after them.
-	for j := d.Block(i).Next - 1; j >= i; {
-		node := d.Block(j)
-		if node.Kind == parser.Table {
-			return true
-		}
-		j = node.Parent
-	}
-	return false
 }
 
 func turnTime(start client.Stamp, last client.Entry) took {

@@ -164,6 +164,11 @@ type recentReaderPeer struct {
 
 func mountRecentReader(t *testing.T) (*ui.Tester, *recentReaderPeer, *phoneActivity) {
 	t.Helper()
+	return mountReaderPeer(t, 320, 720, false)
+}
+
+func mountReaderPeer(t *testing.T, w, h float32, compact bool) (*ui.Tester, *recentReaderPeer, *phoneActivity) {
+	t.Helper()
 	peer := &recentReaderPeer{opens: make(chan readerExchange, 4), pages: make(chan readerExchange, 4)}
 	const token = "test-reader-token"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,10 +204,19 @@ func mountRecentReader(t *testing.T) (*ui.Tester, *recentReaderPeer, *phoneActiv
 				t.Error(err)
 				return
 			}
-			if stream {
-				if !peer.entered.Load() {
-					t.Error("Home opened a conversation before the reader was shown")
+			if stream && !peer.entered.Load() {
+				t.Error("Home opened a conversation before the reader was shown")
+			}
+			// This journey holds the legacy zero + history path open deliberately.
+			if !compact && body["entryView"] != nil {
+				if !stream || string(body["entryView"]) != `"compact"` || string(body["initialEntryLimit"]) != "6" || body["after"] != nil {
+					t.Errorf("unexpected compact attempt: %s", raw)
 				}
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"refused":{"code":"bad_request","message":"The body does not fit the call.","errors":[{"path":"/entryView","keyword":"additionalProperties","message":"unknown field"}]}}`)
+				return
+			}
+			if stream {
 				calls = peer.opens
 				w.Header().Set("Content-Type", "text/event-stream")
 			}
@@ -240,7 +254,7 @@ func mountRecentReader(t *testing.T) (*ui.Tester, *recentReaderPeer, *phoneActiv
 		t.Fatal(err)
 	}
 	activity := newPhoneActivity()
-	p := mountLivePhone(t, profile, activity, 320, 720)
+	p := mountLivePhone(t, profile, activity, w, h)
 	t.Cleanup(p.Close)
 	awaitPhone(t, p, func() bool { return p.HasExactText("Connected") && p.HasExactText("Live reader") })
 	return p, peer, activity

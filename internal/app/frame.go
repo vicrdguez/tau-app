@@ -21,7 +21,8 @@ const (
 )
 
 func (a *App) docked() bool {
-	return a.sidebar.screen.View != nil && a.Route().Kind != RouteConnect && a.width.Get().Width >= sidebarDockMin && a.showSidebar.Get()
+	kind := a.Route().Kind
+	return a.sidebar.screen.View != nil && kind != RouteConnect && kind != RouteAssistant && a.width.Get().Width >= sidebarDockMin && a.showSidebar.Get()
 }
 
 func (a *App) sidebarDrawn() bool {
@@ -30,6 +31,14 @@ func (a *App) sidebarDrawn() bool {
 
 func (a *App) toggleSidebar() {
 	if a.sidebar.screen.View == nil || a.Route().Kind == RouteConnect {
+		return
+	}
+	if a.Route().Kind == RouteAssistant {
+		if a.focusSidebar.Peek() {
+			a.FocusStage()
+		} else {
+			a.FocusSidebar()
+		}
 		return
 	}
 	if a.width.Get().Width < sidebarDockMin {
@@ -251,10 +260,19 @@ func (a *App) sidebarResizeEdge(width func() float32, settled func() bool) {
 func (a *App) header(inset func() float32) {
 	bar := a.ctx.TitleBar()
 	ui.Row().Role(ui.RoleGroup).Label("Stage header").DragWindow().Style(style.Height(headerHeight), style.Shrink(0),
-		style.Align(style.Center), style.Gap(10), style.BorderWidth(0, 0, 1, 0), style.BorderColor(a.paint("border.hairline")),
+		style.Align(style.Center), style.Gap(10), style.Dynamic(func() style.Attr {
+			if a.Route().Kind == RouteAssistant {
+				return style.Attr{}
+			}
+			return style.Of(style.BorderWidth(0, 0, 1, 0), style.BorderColor(a.paint("border.hairline")))
+		}),
 		style.PaddingLeft(func() float32 { return max(16, max(88, bar.Get().Left)-inset()) }),
 		style.PaddingRight(func() float32 { return max(20, bar.Get().Right) })).Children(func() {
 		ui.DynamicOn(a.page.Get, func(s *regionState) {
+			if s.route.Kind == RouteAssistant {
+				a.assistantHeader(s)
+				return
+			}
 			if s.route.Kind != RouteConnect {
 				if a.sidebar.screen.View != nil {
 					a.sidebarToggle()
@@ -372,6 +390,11 @@ func (a *App) bottom(o ShellOptions) {
 					style.TextColor(a.paint("fg.alt")), style.MinWidth(0), style.SingleLine(true))
 			})
 		}
+		ui.DynamicOn(a.page.Get, func(s *regionState) {
+			if s.screen.readerFoot != nil {
+				s.screen.readerFoot(a, s.route)
+			}
+		})
 		if o.BottomRight != nil {
 			o.BottomRight(a)
 		}

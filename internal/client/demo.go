@@ -122,7 +122,7 @@ func replayFixtureStream(env Env, r request, f demoFixture, cutAt time.Time, emi
 	}
 	var doc wireDocument
 	var cancel func()
-	closed, first := false, true
+	closed := false
 	seenAnswers := 0
 	var next func()
 	schedule := func(delay time.Duration) func() {
@@ -137,8 +137,8 @@ func replayFixtureStream(env Env, r request, f demoFixture, cutAt time.Time, emi
 		case !cutAt.IsZero() && !env.Now().Before(cutAt):
 			e = streamEnd{} // transport cut, not an SSE end reason
 		case len(frames) != 0:
-			e = f.demoFrame(r, &doc, frames[0], first)
-			frames, first = frames[1:], false
+			e = f.demoFrame(r, &doc, frames[0])
+			frames = frames[1:]
 		case r.stream.kind == inboxStream && seenAnswers != len(f.answers):
 			// A quiet inbox still sees recorded writes on its next tick.
 			e = f.projectFrame(r, wireUpdate{root: doc.root})
@@ -173,24 +173,19 @@ func replayFixtureStream(env Env, r request, f demoFixture, cutAt time.Time, emi
 	}
 }
 
-func (fixture demoFixture) demoFrame(r request, doc *wireDocument, value any, first bool) event {
+func (f demoFixture) demoFrame(r request, doc *wireDocument, value any) event {
 	raw, _ := json.Marshal(value)
-	f, err := parseWireFrame(raw)
-	if err != nil {
-		return streamEnd{message: err.Error()}
-	}
-	if f.end != "" {
-		return streamEnd{reason: f.end}
-	}
-	if first && !isWireSnapshot(f.ops) {
+	u, end, err := doc.applyFrame(raw)
+	switch {
+	case err == errFirstWireSnapshot:
 		return streamEnd{message: "demo stream did not begin with a replacement"}
-	}
-	u, err := doc.apply(f.ops)
-	if err != nil {
+	case err != nil:
 		return streamEnd{message: err.Error()}
+	case end != "":
+		return streamEnd{reason: end}
+	default:
+		return f.projectFrame(r, u)
 	}
-	u.first = first
-	return fixture.projectFrame(r, u)
 }
 
 func (f demoFixture) projectFrame(r request, u wireUpdate) event {

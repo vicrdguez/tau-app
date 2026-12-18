@@ -28,7 +28,7 @@ func TestSidebarSearchUsesDrawnNamesAndTypedStops(t *testing.T) {
 	tt.Key(ui.Ctrl, ui.KeyH)
 	at := func(want Route) {
 		t.Helper()
-		if a.Focus() != SidebarRegion || a.Route() != workB || a.Target(SidebarRegion) != want.target() {
+		if a.Focus() != SidebarRegion || a.Route() != workB || a.Target(SidebarRegion) != defaultTarget(want) {
 			t.Fatalf("want Sidebar at %v over Beta; got %v %v %v", want, a.Focus(), a.Target(SidebarRegion), a.Route())
 		}
 	}
@@ -80,13 +80,13 @@ func TestSidebarLocalActionsUsePinnedPlaceOrFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := ui.NewStore(placeModel())
-	p := NewListPlaces(PlaceOptions{Server: server})
+	p := newTestListPlaces(server, PlaceOptions{})
 	var a *App
 	tt := ui.NewTester(func() {
 		o := ShellOptions{Model: m, Pages: p.Screens(), Initial: Route{Kind: RouteTimeline}}
 		o.Pages.Conversation = Screen{Ctx: keys.Conversation, View: func(*App, Route) { ui.Text("Conversation") }}
 		InstallCommands(&o, profile)
-		w := InstallWorkspace(&o, PairedSession{Server: server, Model: m}, WorkspaceOptions{
+		w := installTestWorkspace(&o, PairedSession{Server: server, Model: m}, WorkspaceOptions{
 			Places: p, Counts: p.Counts, ShowFailed: p.ShowFailed, FailureHidden: p.FailureHidden,
 		})
 		w.Track(Route{Kind: RouteConversation, Conversation: placeA})
@@ -148,7 +148,7 @@ func TestWorkspaceStatusFollowsSidebarThroughFloatFocus(t *testing.T) {
 	model.Link = client.Link{State: client.Retrying, EndReason: "stopping"}
 	model.Inbox = []client.Decision{{Ref: workD.Decision, Status: "open", Title: "Read the plan"}}
 	store := ui.NewStore(model)
-	p := NewListPlaces(PlaceOptions{Server: server})
+	p := newTestListPlaces(server, PlaceOptions{})
 	tt, a, _ := workspaceTest(t, 1280, server, Route{Kind: RouteHome}, store, WorkspaceOptions{
 		Counts: p.Counts, ShowFailed: p.ShowFailed,
 	}, nil, func(o *ShellOptions) { o.Pages.Home = p.Screens().Home })

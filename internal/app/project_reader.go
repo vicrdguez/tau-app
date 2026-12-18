@@ -7,6 +7,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/keys"
+	"tau/internal/projectopts"
 )
 
 type projectReadRow struct {
@@ -51,7 +52,7 @@ func projectReadOrder(m *client.Model, id client.ProjectID) []Target {
 	for _, e := range p.Extensions {
 		stops = append(stops, projectExtensionTarget(id, e.ID))
 	}
-	keys := orderedProjectOptions(p, m.Extensions)
+	keys := projectopts.OrderedKeys(p, m.Extensions)
 	seen := make(map[client.ExtensionID]bool)
 	for _, key := range keys {
 		if seen[key.Extension] {
@@ -89,12 +90,11 @@ func (p *ProjectDetail) readerWhy(a *App, run Run) string {
 		if !field {
 			return "select an option field"
 		}
-		// Don't preload a stale secret draft into the new plain editor
-		// after a catalogue/schema replacement.
-		if (run.Command == "field.edit" || run.Command == "list.open") &&
-			p.drafts.Get()[projectField{run.Target.Project, run.Target.Option}].secret {
-			if _, op, ok := heldOption(a.Model.Peek(), run.Target); ok && op.Format != "secret" {
-				return "the option schema changed · reset the hidden draft first"
+		if run.Command == "field.edit" || run.Command == "list.open" {
+			if pr, op, ok := heldOption(a.Model.Peek(), run.Target); ok {
+				if reason := p.drafts.Get().EditBlock(pr.ID, op); reason != "" {
+					return reason
+				}
 			}
 		}
 	}

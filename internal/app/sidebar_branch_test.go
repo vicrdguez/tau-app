@@ -64,7 +64,7 @@ func TestSidebarBranchCommands(t *testing.T) {
 		Peek: peek, FailureHidden: func(_ *App, target Target) bool { return hidden.Get() && target.Conv == branchOwner.Conversation },
 	}, nil)
 	press := func(s string) { coveragePress(t, tt, s) }
-	root := workA.target()
+	root := defaultTarget(workA)
 	alpha := groupHeading("alpha")
 	at := func(want Target) { t.Helper(); foldAt(t, a, want, branchWorker) }
 	const rootLabel = branchRootName + " #7"
@@ -95,7 +95,7 @@ func TestSidebarBranchCommands(t *testing.T) {
 	at(root)
 	sidebarOpenButton(t, tt, workerLabel)
 	press("j")
-	at(branchWorker.target())
+	at(defaultTarget(branchWorker))
 	press("za") // child folds its anchor, not Alpha
 	at(root)
 	foldHeading(t, tt, "alpha", true)
@@ -140,7 +140,7 @@ func TestSidebarBranchCommands(t *testing.T) {
 		t.Fatal("a still-mounted leaf kept its old disclosure")
 	}
 	press("<C-l><C-h>")
-	at(branchWorker.target())
+	at(defaultTarget(branchWorker))
 	m.Update(func(m *client.Model) { m.Conversations = branchModel().Peek().Conversations })
 	tt.Frame()
 	at(root) // owner metadata hid the cursor; don't jump the stage
@@ -222,7 +222,7 @@ func TestSidebarBranchNative(t *testing.T) {
 			press := func(seq string) { coveragePress(t, tt, seq) }
 			press("<C-h>gs")
 			typeHint(tt, hintAt(t, tt, a, word+" #9"))
-			foldAt(t, a, branchWorker.target(), branchWorker)
+			foldAt(t, a, defaultTarget(branchWorker), branchWorker)
 			press("]g[g")
 			foldAt(t, a, groupHeading("alpha"), branchWorker)
 			capture("selected-project")

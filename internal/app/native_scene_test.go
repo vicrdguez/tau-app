@@ -246,7 +246,7 @@ func (s *nativeScene) start() {
 func (s *nativeScene) goHome() {
 	s.keys("\x1b\x1b")
 	s.tt.Key(ui.Ctrl, ui.KeyH)
-	s.keys("gg2j\n") // sidebar: New, Find, then Home
+	s.keys("gg3j\n") // sidebar: Tau Assistant, New, Find, then Home
 	s.tt.Advance(80 * time.Millisecond)
 }
 
@@ -446,7 +446,7 @@ func (s *nativeScene) sidebarFocus() {
 	s.tt.Key(ui.Ctrl, ui.KeyH)
 	s.tt.Advance(100 * time.Millisecond)
 	s.sidebarFocused = true
-	s.texts("Projects", "3 open decisions", "4 failures")
+	s.texts("Tau Assistant", "Projects", "3 open decisions", "4 failures")
 	if _, ok := s.tt.AccessByRole(ui.RoleButton, "New"); !ok {
 		s.t.Error("sidebar did not expose the button named exactly New")
 	}

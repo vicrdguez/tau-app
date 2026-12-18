@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,12 +344,16 @@ func (f demoFixture) write(name string, body []byte) wireReply {
 	var result map[string]json.RawMessage
 	_ = json.Unmarshal(reply.result, &result)
 	delete(result, "repeated")
+	delete(result, "publication") // only the recorded detail can supply this
 	base := f.recordedDecision(d.Ref)
 	if old, err := decodeDecision(d.Ref.Project, base.result); err == nil && old.Row.Ref == d.Ref && old.Row.Basis == d.Basis {
 		var detail map[string]json.RawMessage
 		_ = json.Unmarshal(base.result, &detail)
 		if result["text"] == nil && detail["text"] != nil {
 			result["text"] = detail["text"]
+		}
+		if detail["publication"] != nil && bytes.Equal(result["text"], detail["text"]) {
+			result["publication"] = detail["publication"]
 		}
 		if d.Continuation != 0 && d.Continuation == old.Row.Continuation && result["then"] == nil && detail["then"] != nil {
 			result["then"] = detail["then"]
@@ -478,17 +483,21 @@ func seedDemoLocal(p local.Profile, server local.Server, fields map[string]json.
 			return err
 		}
 	}
-	for _, d := range []struct {
-		doc   local.Document
-		field string
-	}{
-		{local.ComposerDrafts, "composerDrafts"}, {local.Notes, "noteDrafts"},
-		{local.Metrics, "metrics"},
-	} {
-		if data := fields[d.field]; data != nil {
-			if err := server.Write(d.doc, data); err != nil {
-				return err
-			}
+	// Demo seeds the shell documents without interpreting their codecs. Keep
+	// these writes explicit so only this fixture path has the exception.
+	if data := fields["composerDrafts"]; data != nil {
+		if err := server.Write(local.ComposerDrafts, data); err != nil {
+			return err
+		}
+	}
+	if data := fields["noteDrafts"]; data != nil {
+		if err := server.Write(local.Notes, data); err != nil {
+			return err
+		}
+	}
+	if data := fields["metrics"]; data != nil {
+		if err := server.Write(local.Metrics, data); err != nil {
+			return err
 		}
 	}
 	if raw := fields["firstInput"]; raw != nil {
@@ -527,18 +536,27 @@ func seedDemoLocal(p local.Profile, server local.Server, fields map[string]json.
 		}
 		delete(places, "_note")
 	}
-	for _, doc := range []struct {
-		name   local.Document
-		fields map[string]json.RawMessage
-	}{
-		{local.Start, start}, {local.Workspace, workspace}, {local.Places, places},
-		{local.Home, demoLocalFields(fields, "sinceBase", "hiddenFaults", "hiddenFailedRuns")},
-	} {
-		if len(doc.fields) == 0 {
-			continue
+	if len(start) != 0 {
+		data, _ := json.Marshal(start)
+		if err := server.Write(local.Start, data); err != nil {
+			return err
 		}
-		data, _ := json.Marshal(doc.fields)
-		if err := server.Write(doc.name, data); err != nil {
+	}
+	if len(workspace) != 0 {
+		data, _ := json.Marshal(workspace)
+		if err := server.Write(local.Workspace, data); err != nil {
+			return err
+		}
+	}
+	if len(places) != 0 {
+		data, _ := json.Marshal(places)
+		if err := server.Write(local.Places, data); err != nil {
+			return err
+		}
+	}
+	if home := demoLocalFields(fields, "sinceBase", "hiddenFaults", "hiddenFailedRuns"); len(home) != 0 {
+		data, _ := json.Marshal(home)
+		if err := server.Write(local.Home, data); err != nil {
 			return err
 		}
 	}

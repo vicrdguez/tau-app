@@ -23,15 +23,19 @@ type Model struct {
 	Authorization    Refusal // unauthorized is not proof of revocation
 	HandshakeAt      Stamp
 	Capabilities     Capabilities
+	ServerChat       ServerChat
 	TelemetryAt      Stamp
 	TelemetryRefusal Refusal
 
 	// Reducer bookkeeping. Like the visible rows, these slices are replaced on change.
-	session    sessionState
-	streams    []streamState
-	reads      []readTask
-	gaps       []gapRead
-	homeModels []homeModel
+	session       sessionState
+	streams       []streamState
+	reads         []readTask
+	gaps          []gapRead
+	homeModels    []homeModel
+	activity      activityState
+	activityHints []activityHint
+	eventWatches  []eventWatch
 
 	writeDevice    DeviceID
 	bindExtensions []bindConflictExtension
@@ -54,6 +58,7 @@ type Model struct {
 type Capabilities struct {
 	PutAttachment bool
 	GetAttachment bool
+	ServerChat    bool
 }
 
 type Link struct {
@@ -142,24 +147,28 @@ type Label struct {
 }
 
 type Conv struct {
-	Ref           ConvRef
-	Name          string
-	StreamLive    bool
-	ReceivedAt    Stamp // first present even for an empty open or timeline frame
-	StreamRefusal Refusal
-	OlderDone     bool   // the start of the transcript is held (or it really is empty)
-	OlderPending  bool   // automatic recent history or explicit Older is outstanding
-	OlderError    string // the last history attempt failed; Older can retry even with no entries
-	older         olderWalk
-	Entries       []Entry
-	Blocks        []Block
-	Tail          []Block
-	Live          Live
-	Tools         []Tool
-	Gap           Gap
-	Queue         []QueueItem
-	Agent         AgentSettings
-	Settings      []SelectionRow
+	Ref               ConvRef
+	Name              string
+	StreamLive        bool
+	ReceivedAt        Stamp // first present even for an empty open or timeline frame
+	StreamRefusal     Refusal
+	OlderDone         bool   // the start of the transcript is held (or it really is empty)
+	OlderPending      bool   // automatic recent history or explicit Older is outstanding
+	OlderError        string // the last history attempt failed; Older can retry even with no entries
+	older             olderWalk
+	noInput           bool    // the complete held transcript has no deferred slot or input
+	autoLoadedThrough EntryID // highest position already chosen for an automatic load
+	Entries           []Entry
+	Blocks            []Block
+	Tail              []Block
+	Live              Live
+	Tools             []Tool
+	Gap               Gap
+	Queue             []QueueItem
+	Agent             AgentSettings
+	Settings          []SelectionRow
+
+	awaitingFirstReply bool
 }
 
 type Entry struct {
@@ -180,6 +189,10 @@ type Entry struct {
 	Related    ConvRef // record's data.conversation, when present
 	Decision   DecisionRef
 	Data       string // display text for the entry inspector, not protocol input
+
+	StoredBytes uint64 // nonzero only for Deferred; size of the stored record
+	Loading     bool   // a deferred body is being fetched
+	LoadError   string // the last body request failed; still retryable
 }
 
 // Block is keyed by (Entry, Index). In Tail, Entry is zero and Index is the key
@@ -253,6 +266,7 @@ type Decision struct {
 	Text             string
 	HasText          bool
 	AnnotationImages bool
+	publication      decisionPublication
 	recordedNotes    string // authoritative annotation fields, including snapshot references
 	syntheticClosed  bool   // absent from inbox; no decision reply established closure
 	RequestedAt      Stamp
@@ -320,6 +334,7 @@ type Project struct {
 	FaultsAt            Stamp
 	OptionsAt           Stamp
 	OptionsRefusal      Refusal
+	activity            projectActivity
 }
 
 // ProjectBinding is the existing binding supplied by a bind conflict.

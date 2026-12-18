@@ -13,6 +13,7 @@ import (
 
 	"tau/internal/client"
 	"tau/internal/content"
+	"tau/internal/conversations"
 	"tau/internal/keys"
 )
 
@@ -58,7 +59,7 @@ type placeRow struct {
 	at                              client.Stamp
 	byTask                          client.TaskID
 	state                           client.RunState
-	change                          convItem
+	change                          conversations.Item
 	hidden, needsLabel, muted       bool
 }
 
@@ -78,37 +79,12 @@ func extensionOfKind(s, sep string) string {
 	return ""
 }
 
-func placeReceived(m *client.Model, k RouteKind, id client.ProjectID) bool {
-	if id == "" && !m.ProjectsAt.Present {
-		return false
-	}
-	for _, p := range m.Projects {
-		if id != "" && id != p.ID {
-			continue
-		}
-		switch k {
-		case RouteConversations:
-			if !p.ConversationsAt.Present {
-				return false
-			}
-		case RouteFaults:
-			if !p.FaultsAt.Present {
-				return false
-			}
-		case RouteTimeline:
-			if !p.Timeline.ReceivedAt.Present {
-				return false
-			}
-		}
-	}
-	return m.ProjectsAt.Present
-}
-
 type placeSnapshot struct {
-	rows                   []placeRow
-	title, subtitle, empty string
-	counts                 PlaceCounts
-	freshness              client.Stamp
+	rows                           []placeRow
+	title, subtitle, empty, status string
+	counts                         PlaceCounts
+	freshness                      client.Stamp // last actual receipt, never an activity stamp
+	pending                        bool
 }
 
 func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeLocal, opts PlaceOptions) placeSnapshot {
@@ -121,47 +97,44 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 		out.freshness = m.InboxAt
 	}
 	if k == RouteTimeline {
-		for _, p := range m.Projects {
-			if f.Project != "" && f.Project != p.ID {
-				continue
-			}
-			timeline := p.Timeline
-			if !timeline.StreamLive && timeline.ReceivedAt.Present &&
-				(!out.freshness.Present || timeline.ReceivedAt.Millis < out.freshness.Millis) {
-				out.freshness = timeline.ReceivedAt
-			}
-		}
+		out.freshness = timelineLastReceipt(m, f.Project, out.freshness)
 	}
 	if k == RouteHome {
 		out.counts = placeCounts(m, h)
 		out.title = homeTitle(out.counts)
 		out.rows = homeRows(m, h, opts, out.counts)
+		events := placeData(m, RouteTimeline, "")
+		out.pending = !out.counts.NeedsKnown || !out.counts.FailedKnown || !events.current
+		if (!out.counts.FailedKnown || !events.current) && (out.counts.FailedReceived || events.received) {
+			out.status = activityStale
+		}
 		return out
 	}
-	received := placeReceived(m, k, f.Project)
-	if !received && k != RouteTimeline {
-		if k == RouteConversations {
-			out.subtitle = "counting…"
-		}
-		out.empty = nothingReceived
-		return out
+	data := placeData(m, k, f.Project)
+	out.pending = !data.current
+	if out.pending && data.received {
+		out.status = activityStale
+	}
+	if k == RouteConversations && !placeData(m, RouteTimeline, f.Project).current && len(m.Conversations) != 0 {
+		// Extension labels may be derived from the latest project event.
+		out.status = activityStale
 	}
 	switch k {
 	case RouteConversations:
-		list := groupedConversations(m, opts, pref, h, allConversations)
-		out.subtitle = listCount(list, allConversations)
-		out.rows = changeRows(m, list, pref, h, listingSection)
+		list := conversations.NewPoll(m).List(conversations.ListOptions{
+			Project: f.Project, State: f.State, Hidden: hiddenRuns(h), ShowHidden: pref.Hidden,
+			ConversationsReady: data.received, StartLabel: opts.StartLabel,
+		})
+		if !data.current && list.InFlight == 0 {
+			list.CountsReady = false // an incomplete list cannot establish a zero
+		}
+		out.subtitle = listCount(list, conversations.AllConversations)
+		out.rows = changeRows(m, list, f.State, listingSection)
 		if len(out.rows) == 0 {
-			for _, r := range m.Conversations {
-				if (f.Project == "" || f.Project == r.Ref.Project) && stateMatches(r.State, f.State) && slices.Contains(h.Runs, r.Ref) {
-					out.counts.Failed++
-				}
-			}
+			out.counts.Failed = list.HiddenMatches
 			if out.counts.Failed > 0 && !pref.Hidden {
 				out.empty = counted(out.counts.Failed, "failed run") + " hidden on this device"
-				return out
-			}
-			if len(m.Conversations) == 0 {
+			} else if !list.HasPollRows {
 				out.empty = "No conversations yet."
 			} else {
 				name := "conversations"
@@ -176,9 +149,7 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 		}
 	case RouteTimeline:
 		out.rows = eventRows(m, f.Project, activitySection)
-		if !received {
-			out.rows = append(out.rows, placeNote("timeline-wait", nothingReceived))
-		} else if len(out.rows) == 0 {
+		if len(out.rows) == 0 {
 			if f.Project != "" {
 				out.empty = "No events in " + placePlain(string(f.Project)) + " yet."
 			} else {
@@ -230,11 +201,18 @@ func placeProjection(m *client.Model, k RouteKind, pref placePreference, h homeL
 			out.empty = noProjects
 		}
 	}
+	if out.pending && len(out.rows) == 0 && out.counts.Failed == 0 {
+		out.empty = nothingReceived
+		if data.received {
+			out.empty = "Waiting for current data"
+		}
+	}
 	return out
 }
 
 func snapshotEqual(a, b placeSnapshot) bool {
-	return a.title == b.title && a.subtitle == b.subtitle && a.empty == b.empty && a.counts == b.counts && a.freshness == b.freshness && slices.Equal(a.rows, b.rows)
+	return a.title == b.title && a.subtitle == b.subtitle && a.empty == b.empty && a.status == b.status &&
+		a.pending == b.pending && a.counts == b.counts && a.freshness == b.freshness && slices.Equal(a.rows, b.rows)
 }
 
 const placeGutter = 28
@@ -286,7 +264,7 @@ func placeSlots(width float32, k RouteKind, rows []placeRow, now time.Time) plac
 		// Unlike Home, these rows have no project or time slot. Budget
 		// for the indented members, too, so all their columns stay aligned.
 		label := width - conversationMark - g.id - 2*conversationGap
-		if slices.ContainsFunc(rows, func(r placeRow) bool { return r.kind == placeConversation && r.change.Kind == member }) {
+		if slices.ContainsFunc(rows, func(r placeRow) bool { return r.kind == placeConversation && r.change.Kind == conversations.Member }) {
 			label -= conversationIndent
 		}
 		g.ext = label-conversationExtension-conversationGap >= 200
@@ -323,8 +301,8 @@ func (g *placeGrid) fitHomeWork(width float32, rows []placeRow) {
 			g.detail = true
 			g.time = g.time || r.at.Present
 		case placeConversation:
-			g.detail = g.detail || r.change.Kind != changeHead && r.detail != ""
-			if r.change.Kind == member {
+			g.detail = g.detail || r.change.Kind != conversations.ChangeHead && r.detail != ""
+			if r.change.Kind == conversations.Member {
 				indent = conversationIndent
 			}
 		default:
@@ -444,7 +422,7 @@ func (v *placeView) paintRow(a *App, r placeRow, row ui.ListRow, grid func() pla
 	case placeProject:
 		inset = 12
 	case placeConversation:
-		if r.change.Kind == member {
+		if r.change.Kind == conversations.Member {
 			inset += 16
 		}
 	}
@@ -487,7 +465,7 @@ func (v *placeView) paintRow(a *App, r placeRow, row ui.ListRow, grid func() pla
 					}
 					// The count on a head describes the change. Don't reserve
 					// another facts column for the root's individual model.
-					if g.detail && r.change.Kind != changeHead {
+					if g.detail && r.change.Kind != conversations.ChangeHead {
 						placeSlot(a, r.detail, "ui", "fg.alt", conversationModel, false)
 					}
 					placeSlot(a, rowID(r.conv), "mono.small", "kind.literal", g.id, false)
@@ -629,7 +607,7 @@ func (v *placeView) paintWorkSlots(a *App, r placeRow, g placeGrid) {
 			placeSlot(a, afterDecision(r), "mono.small", "fg.alt", g.after, false)
 		}
 	} else {
-		head := r.change.Kind == changeHead
+		head := r.change.Kind == conversations.ChangeHead
 		if g.ext && (!head || r.extension != "" && g.headFitsWithExtension(a, r)) {
 			placeSlot(a, r.extension, "mono.small", "fg.muted", conversationExtension, false)
 		}

@@ -2,8 +2,8 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -14,10 +14,22 @@ import (
 
 type toolActivity struct {
 	name, status, args, output string
-	hasCall, failed            bool
+	hasCall, hasResult, failed bool
+	resultUnknown              bool
 }
 
-func (s transcriptSnapshot) activities(ref client.ConvRef, blocks map[client.EntryID][]client.Block) map[client.CallID]toolActivity {
+func (s transcriptSnapshot) activities(blocks map[client.EntryID][]client.Block) map[client.CallID]toolActivity {
+	// A missing position after a call could be its result. An older
+	// withheld record cannot be the result of a newer call.
+	var missingThrough client.EntryID
+	if s.gap.Pending {
+		missingThrough = s.gap.Before
+	}
+	for _, e := range s.entries {
+		if e.Kind == client.Deferred {
+			missingThrough = max(missingThrough, e.ID)
+		}
+	}
 	tools := make(map[client.CallID]toolActivity)
 	for _, t := range s.tools {
 		status := "In progress"
@@ -32,10 +44,10 @@ func (s transcriptSnapshot) activities(ref client.ConvRef, blocks map[client.Ent
 		if !s.streamLive {
 			status = "Last seen: " + status
 		}
-		tools[t.Call] = toolActivity{name: t.Name, status: status, output: t.Output}
+		tools[t.Call] = toolActivity{name: t.Name, status: status, output: t.Output, resultUnknown: missingThrough != 0}
 	}
 	for _, e := range s.entries {
-		if e.Conv != ref || e.Kind != client.Result || e.Call == "" {
+		if e.Kind != client.Result || e.Call == "" {
 			continue
 		}
 		var output []string
@@ -51,7 +63,7 @@ func (s transcriptSnapshot) activities(ref client.ConvRef, blocks map[client.Ent
 		if e.IsError {
 			status = "Failed"
 		}
-		tools[e.Call] = toolActivity{name: e.Tool, status: status, output: strings.Join(output, "\n"), failed: e.IsError}
+		tools[e.Call] = toolActivity{name: e.Tool, status: status, output: strings.Join(output, "\n"), hasResult: true, failed: e.IsError}
 	}
 	addCalls := func(parts []client.Block, uncommitted bool) {
 		for _, b := range parts {
@@ -63,19 +75,22 @@ func (s transcriptSnapshot) activities(ref client.ConvRef, blocks map[client.Ent
 			if b.Argument != "" {
 				t.args = b.Argument + ": " + b.ArgumentText
 			}
+			t.resultUnknown = !t.hasResult && !uncommitted && missingThrough > b.Entry
 			if t.status == "" {
-				t.status = "No result yet"
-				if uncommitted && s.streamLive && s.live.State == client.Running {
+				switch {
+				case uncommitted && s.streamLive && s.run == client.Running:
 					t.status = "Waiting"
+				case t.resultUnknown:
+					t.status = "Result unknown"
+				default:
+					t.status = "No result yet"
 				}
 			}
 			tools[b.Call] = t
 		}
 	}
 	for _, e := range s.entries {
-		if e.Conv == ref {
-			addCalls(blocks[e.ID], false)
-		}
+		addCalls(blocks[e.ID], false)
 	}
 	addCalls(s.tail, true)
 	return tools
@@ -108,11 +123,13 @@ func (t toolActivity) view(id client.CallID, expanded *ui.Set[client.CallID], re
 			}
 			ui.Column().Style(style.Width(style.Fill), style.Padding(0, 12, 12), style.Gap(6)).Children(func() {
 				if t.args != "" {
-					toolText(t.args)
+					toolText("arguments", t.args)
 				}
 				if t.output != "" {
 					ui.Text("Output").Style(metaText, style.FontWeight(style.Semibold))
-					toolText(t.output)
+					toolText("output", t.output)
+				} else if t.resultUnknown {
+					ui.Text("Output not available in loaded history.").Style(metaText)
 				} else {
 					ui.Text("No output recorded.").Style(metaText)
 				}
@@ -121,10 +138,36 @@ func (t toolActivity) view(id client.CallID, expanded *ui.Set[client.CallID], re
 	})
 }
 
-func toolText(text string) {
-	prefix, omitted := content.Clip(text)
-	ui.Text(transcriptLiteral(prefix)).Style(style.Width(style.Fill), style.FontSize(14), style.LineHeight(1.4), style.BreakAll(true))
-	if omitted > 0 {
-		ui.Text(fmt.Sprintf("%d more lines not shown", omitted)).Style(metaText)
+func toolText(kind, text string) {
+	// A single tool-output line can be megabytes. Bound layout work as
+	// well as the line count, and let the user copy the original text.
+	const previewBytes = 4 << 10
+	prefix := text
+	if len(prefix) > previewBytes {
+		end := previewBytes
+		for !utf8.RuneStart(prefix[end]) {
+			end--
+		}
+		prefix = prefix[:end]
 	}
+	prefix, _ = content.Clip(prefix)
+	if len(prefix) < len(text) {
+		label := "Copy full " + kind
+		status := ui.NewSignal("")
+		ctx := ui.Current()
+		phoneButton(label, func() {
+			ctx.WriteClipboardThen(text, func(err error) {
+				if err != nil {
+					status.Set("Couldn't copy " + kind + ".")
+				} else {
+					status.Set("Copied full " + kind + ".")
+				}
+			})
+		}).Style(style.Justify(style.Start)).Children(func() {
+			ui.Text(label).Style(metaText, style.TextColor(style.Palette.Accent))
+		})
+		ui.Text(status).Role(ui.RoleStatus).Style(metaText)
+		ui.Text("Preview only").Style(metaText)
+	}
+	ui.Text(transcriptLiteral(prefix)).Style(style.Width(style.Fill), style.FontSize(14), style.LineHeight(1.4), style.BreakAll(true))
 }

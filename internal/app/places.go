@@ -20,7 +20,8 @@ import (
 // the list owns its cursor, placement, delay and keys. The content callback
 // receives a reactive reader; a zero Target means it has no row to watch.
 type PlaceOptions struct {
-	Server     local.Server
+	PlacesFile local.PlacesFile
+	HomeFile   local.HomeFile
 	Client     *client.Client
 	Peek       func(*App, func() PlacePeek)
 	StartLabel func(client.ConvRef) string
@@ -133,7 +134,7 @@ func placeName(kind RouteKind) string {
 func NewListPlaces(o PlaceOptions) *ListPlaces {
 	p := &ListPlaces{PlaceOptions: o, places: make(map[RouteKind]*ui.Signal[placePreference]), away: ui.NewSignal(sinceVisit{}), seen: ui.NewSignalFunc(map[Target]bool(nil), maps.Equal)}
 	var disk map[string]json.RawMessage
-	p.placeErr = p.load(local.Places, &disk)
+	p.placeErr = p.readPlaces(&disk)
 	for _, k := range nativePlaces {
 		var pref placePreference
 		if b := disk[strings.ToLower(placeName(k))]; b != nil {
@@ -146,7 +147,10 @@ func NewListPlaces(o PlaceOptions) *ListPlaces {
 		p.places[k] = ui.NewSignal(pref)
 	}
 	var h homeLocal
-	p.homeErr = p.load(local.Home, &h)
+	if p.HomeFile.Bound() {
+		raw, err := p.HomeFile.Read()
+		p.homeErr = decodePlaceDocument(&h, raw, err)
+	}
 	p.home = ui.NewSignalFunc(h, nil)
 	return p
 }
@@ -157,34 +161,19 @@ func (p *ListPlaces) Screens() Pages {
 	return Pages{Home: p.screen(RouteHome), Conversations: p.screen(RouteConversations), Timeline: p.screen(RouteTimeline), Faults: p.screen(RouteFaults), Projects: p.screen(RouteProjects)}
 }
 
-func (p *ListPlaces) load(doc local.Document, dst any) error {
-	if p.Server.URL() == "" {
+func (p *ListPlaces) readPlaces(dst *map[string]json.RawMessage) error {
+	if !p.PlacesFile.Bound() {
 		return nil
 	}
-	b, err := p.Server.Read(doc)
-	if err == nil && len(b) != 0 {
-		err = json.Unmarshal(b, dst)
-	}
-	return err
+	raw, err := p.PlacesFile.Read()
+	return decodePlaceDocument(dst, raw, err)
 }
 
-func (p *ListPlaces) save(a *App, doc local.Document, value any, readErr error) bool {
-	if p.Server.URL() == "" {
-		return true
+func decodePlaceDocument(dst any, raw []byte, err error) error {
+	if err == nil && len(raw) != 0 {
+		err = json.Unmarshal(raw, dst)
 	}
-	err := readErr
-	if err == nil {
-		var b []byte
-		b, err = json.Marshal(value)
-		if err == nil {
-			err = p.Server.Write(doc, b)
-		}
-	}
-	if err != nil {
-		a.Say(fmt.Sprintf("Could not save %s on this device: %v", doc, err))
-		return false
-	}
-	return true
+	return err
 }
 
 func (p *ListPlaces) update(a *App, k RouteKind, next placePreference) {
@@ -192,20 +181,33 @@ func (p *ListPlaces) update(a *App, k RouteKind, next placePreference) {
 	if sig == nil || sig.Peek() == next {
 		return
 	}
-	// Preserve other documents' slots (e.g. a prior Metrics filter).
+	if !p.PlacesFile.Bound() {
+		sig.Set(next)
+		return
+	}
+	// Preserve the other places' slots (e.g. a prior Metrics filter).
 	disk := make(map[string]json.RawMessage)
 	err := p.placeErr
 	if err == nil {
-		err = p.load(local.Places, &disk)
+		err = p.readPlaces(&disk)
 	}
 	if disk == nil {
 		disk = make(map[string]json.RawMessage)
 	}
 	name := strings.ToLower(placeName(k))
 	disk[name], _ = json.Marshal(next) // only flat, JSON-safe values
-	if p.save(a, local.Places, disk, err) {
-		sig.Set(next)
+	if err == nil {
+		var raw []byte
+		raw, err = json.Marshal(disk)
+		if err == nil {
+			err = p.PlacesFile.Write(raw)
+		}
 	}
+	if err != nil {
+		a.Say(fmt.Sprintf("Could not save %s on this device: %v", local.Places, err))
+		return
+	}
+	sig.Set(next)
 }
 
 func showHiddenReason(kind RouteKind) string {
@@ -310,6 +312,8 @@ func (p *ListPlaces) filterPicker(a *App, kind RouteKind, keep Target) {
 		slices.Sort(ids)
 		return ids
 	}, slices.Equal).Peek()
+	m := a.Model.Peek()
+	status := directoryStatus(&m)
 	current := p.places[kind].Peek().Filter
 	label := "Filter projects"
 	var rows []PickerRow
@@ -330,7 +334,7 @@ func (p *ListPlaces) filterPicker(a *App, kind RouteKind, keep Target) {
 		}
 	}
 	a.Pick(PickerOptions{
-		Title: "Filter · " + placeName(kind), Label: label, Noun: "filter", Keep: keep,
+		Title: "Filter · " + placeName(kind), Label: label, Noun: "filter", Keep: keep, resultStatus: func(string) string { return status },
 		Rows: func(q string) []PickerRow {
 			return slices.DeleteFunc(slices.Clone(rows), func(r PickerRow) bool { return !r.Matches(q) })
 		},

@@ -19,6 +19,10 @@ type historyRead struct {
 // decodeOpen also decodes timeline documents. The ref comes from the document,
 // including the log conversation's ID for a subsequent history call.
 func decodeOpen(project ProjectID, data []byte) (openRead, error) {
+	return decodeOpenWindow(project, data, false)
+}
+
+func decodeOpenWindow(project ProjectID, data []byte, compact bool) (openRead, error) {
 	o, err := decodeObject(data)
 	if err != nil {
 		return openRead{}, err
@@ -31,31 +35,72 @@ func decodeOpen(project ProjectID, data []byte) (openRead, error) {
 	if entries == nil {
 		return openRead{}, errors.New("window has no entries array")
 	}
-	h := readEntries(project, entries)
+	h, err := readEntries(project, entries, compact, false)
+	if err != nil {
+		return openRead{}, err
+	}
+	before := EntryID(unsigned(o["before"]))
+	if compact && len(h.Entries) != 0 && before >= h.Entries[0].ID {
+		return openRead{}, errors.New("invalid compact window boundary")
+	}
 	c := Conv{Ref: ConvRef{project, id}, Name: str(o["name"]), Entries: h.Entries, Blocks: h.Blocks}
 	readDocs(obj(o["docs"]), &c)
-	return openRead{Conv: c, Before: EntryID(unsigned(o["before"]))}, nil
+	return openRead{Conv: c, Before: before}, nil
 }
 
 func decodeHistory(project ProjectID, data []byte) (historyRead, error) {
+	return decodeHistoryPage(project, data, false, false)
+}
+
+func decodeHistoryPage(project ProjectID, data []byte, compact, descending bool) (historyRead, error) {
 	items, next, err := readItems(data)
 	if err != nil {
 		return historyRead{}, err
 	}
-	v := readEntries(project, items)
+	v, err := readEntries(project, items, compact, descending)
 	v.Next = next
-	return v, nil
+	return v, err
 }
 
-// readEntries skips malformed rows and preserves each surviving row's own conversation ID.
-func readEntries(project ProjectID, items []any) historyRead {
+var errCompactSlot = errors.New("invalid compact entry slot")
+
+// Keep v1's tolerance for malformed plain rows. In compact mode every slot
+// must be accounted for before the window can prove a contiguous checkpoint.
+func readEntries(project ProjectID, items []any, compact, descending bool) (historyRead, error) {
 	r := historyRead{Entries: make([]Entry, 0, len(items))}
+	var previous EntryID
 	for _, item := range items {
 		o := obj(item)
+		deferred := false
+		if compact {
+			switch str(o["type"]) {
+			case "full":
+				o = obj(o["entry"])
+			case "deferred":
+				deferred = true
+			default:
+				return historyRead{}, errCompactSlot
+			}
+		}
 		id := EntryID(unsigned(o["id"]))
 		idOfConv := ConversationID(unsigned(o["conversationId"]))
 		kind := str(o["kind"])
-		if id == 0 || idOfConv == 0 || kind == "" {
+		if id == 0 || idOfConv == 0 || (kind == "" && !deferred) {
+			if compact {
+				return historyRead{}, errCompactSlot
+			}
+			continue
+		}
+		if compact && previous != 0 && (id == previous || (id < previous) != descending) {
+			return historyRead{}, errCompactSlot
+		}
+		previous = id
+		if deferred {
+			size := unsigned(o["storedBytes"])
+			if size == 0 {
+				return historyRead{}, errCompactSlot
+			}
+			r.Entries = append(r.Entries, Entry{ID: id, Conv: ConvRef{project, idOfConv}, Kind: Deferred, StoredBytes: size})
 			continue
 		}
 		var msg object
@@ -109,7 +154,7 @@ func readEntries(project ProjectID, items []any) historyRead {
 		r.Entries = append(r.Entries, e)
 		r.Blocks = appendContent(r.Blocks, id, e.Kind == Agent, content)
 	}
-	return r
+	return r, nil
 }
 
 func appendContent(dst []Block, entry EntryID, agent bool, content any) []Block {
@@ -180,6 +225,9 @@ func readDocs(docs object, c *Conv) {
 		c.Live.Task = TaskID(unsigned(run["taskId"]))
 		c.Live.First = EntryID(unsigned(run["first"]))
 		c.Live.Turns = unsigned(run["turns"])
+		// turns counts completed tool rounds, not model requests. A final
+		// answer can already be committed at yield or during afterRun.
+		c.awaitingFirstReply = c.Live.Turns == 0 && obj(run["yield"]) == nil && obj(run["afterRun"]) == nil
 	} else if fail := obj(live["runFailure"]); fail != nil {
 		c.Live.State = Failed
 		c.Live.Task = TaskID(unsigned(fail["taskId"]))

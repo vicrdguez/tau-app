@@ -24,6 +24,10 @@ const (
 	closeSession
 	readDecisionOnce
 	watchHomeModels
+	refreshConversations
+	watchEvents
+	loadEntry
+	showServerChat
 )
 
 type command struct {
@@ -37,6 +41,7 @@ type command struct {
 	queries  []Query
 	querySet map[Query]bool
 	homeRefs []ConvRef
+	entry    EntryID
 }
 
 type fact struct {
@@ -46,10 +51,11 @@ type fact struct {
 }
 
 type effect struct {
-	run    request
-	cancel uint64
-	wake   Stamp
-	labels []Label // persist new first-input lines on close
+	run               request
+	cancel            uint64
+	wake              Stamp
+	labels            []Label // persist new first-input lines on close
+	mergeCachedLabels bool    // close arrived before the asynchronous cache read
 }
 
 type sessionState struct {
@@ -58,8 +64,12 @@ type sessionState struct {
 	handshakeFailures       uint8
 	ready, closed, focused  bool
 	labelsDirty, probeOpen  bool
-	compactOpen             bool
-	liveOnlyRefused         bool // kept across handshakes for this client session
+	labelsLoaded            bool
+	compactOpen             bool // history available for a small initial window
+	compactEntries          bool // this transport can try compact entries
+	liveOnlyRefused         bool // initialEntryLimit refusal kept across handshakes
+	compactRefused          bool // entryView refusal kept across handshakes
+	serverChat              bool // Stage is owned by ShowServerChat, even before resolution
 	decision                DecisionRef
 	endReason               string
 }
@@ -67,12 +77,19 @@ type sessionState struct {
 type handshakeResult struct {
 	eventTag
 	ready, incompatible bool
+	projectActivity     bool
 	probeOpen           bool // transport can take a one-shot open snapshot
 	compactOpen         bool // live host advertises both open and history
+	compactEntries      bool // live transport opts in; recorded Demo does not
 	capabilities        Capabilities
 	labels              []Label
 	refusal             Refusal
 	message             string
+}
+
+type cachedLabels struct {
+	eventTag
+	rows []Label
 }
 
 func (m *Model) nextID() uint64 {
@@ -95,12 +112,23 @@ func (m *Model) apply(f fact) []effect {
 	switch e := f.event.(type) {
 	case command:
 		m.command(e, f.at, &fx)
+	case cachedLabels:
+		m.Labels = mergeLabels(m.Labels, e.rows)
+		m.session.labelsLoaded = true
 	case handshakeResult:
 		if f.id == 0 || m.session.handshake != f.id {
 			return nil
 		}
 		m.handshaken(e, f.at)
+		if m.session.serverChat {
+			if e.ready {
+				m.refreshServerChat(f.at, &fx)
+			} else {
+				m.serverChatError(e.message, e.refusal)
+			}
+		}
 		if e.ready {
+			m.syncActivity(f.at, &fx)
 			m.syncTimelines(f.at, &fx)
 		}
 	case streamFrame, streamHeartbeat, streamEnd:
@@ -142,9 +170,7 @@ func (m *Model) apply(f fact) []effect {
 		return append(fx, effect{})
 	}
 	m.maintainLink(f.at, &fx)
-	if m.session.ready && m.Link.State != Offline {
-		m.startReads(f.at, &fx)
-	}
+	m.startReads(f.at, &fx)
 	return append(fx, effect{wake: m.nextWake()})
 }
 
@@ -160,11 +186,25 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 	case closeSession:
 		m.disconnect(at, fx, true)
 		if m.session.labelsDirty {
-			*fx = append(*fx, effect{labels: m.Labels})
+			*fx = append(*fx, effect{labels: m.Labels, mergeCachedLabels: !m.session.labelsLoaded})
 		}
 		m.session.closed = true
 	case show:
+		if c.conv.IsServerChat() {
+			return // only a resolved serverChat summary can mount this address
+		}
+		if c.slot == Stage && m.session.serverChat {
+			m.session.serverChat = false
+			m.invalidateRead(readKey{kind: serverChatRead}, fx)
+			m.serverChatPhase(ServerChatDormant, "", Refusal{})
+		}
 		m.show(c.slot, c.conv, at, fx)
+	case showServerChat:
+		if !m.session.serverChat {
+			m.session.serverChat = true
+			m.show(Stage, ConvRef{}, at, fx)
+		}
+		m.refreshServerChat(at, fx)
 	case watchDecision:
 		if c.decision != m.session.decision {
 			m.session.decision = c.decision
@@ -176,6 +216,12 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 		m.queueDecisionOnce(c.decision, at)
 	case older:
 		m.older(c.conv, at)
+	case refreshConversations:
+		m.forceConversations(c.project, at, fx)
+	case watchEvents:
+		m.watchEvents(c.project, c.focused, at, fx)
+	case loadEntry:
+		m.loadEntry(c.conv, c.entry, at, fx)
 	case watchMetrics:
 		m.watchQueries(c.queries, c.querySet, at)
 	case watchHomeModels:
@@ -183,9 +229,14 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 	case wantLabel:
 		m.wantLabel(c.conv, at)
 	case catalogue:
+		key := readKey{kind: projectsRead}
+		if i := indexBy(m.reads, key, func(r readTask) readKey { return r.key }); i >= 0 && m.reads[i].passive {
+			m.invalidateRead(key, fx) // explicit catalogue refresh can supply its own receipt
+		}
 		m.queueCatalogue(at)
+		m.refreshServerChat(at, fx)
 	case optionsNow:
-		if c.project != "" {
+		if c.project != "" && c.project != serverChatProject {
 			m.queue(readKey{kind: optionsCall, project: c.project}, at)
 		}
 	case focus:
@@ -197,6 +248,7 @@ func (m *Model) command(c command, at Stamp, fx *[]effect) {
 		if c.focused && !was {
 			m.queuePolls(at)
 			m.queueMetrics(at)
+			m.refreshServerChat(at, fx)
 		}
 	}
 }
@@ -225,15 +277,21 @@ func (m *Model) updateProject(id ProjectID, edit func(*Project)) {
 func (m *Model) projectList(in []Project, at Stamp, fx *[]effect) {
 	rows := make([]Project, 0, len(in))
 	for _, p := range in {
+		if p.ID == serverChatProject {
+			continue
+		}
 		if i := m.projectIndex(p.ID); i >= 0 {
 			old := m.Projects[i]
 			old.Workdir, old.Extensions = p.Workdir, p.Extensions
 			p = old
-		} else if m.session.focused {
+		} else if m.session.focused && !m.activity.enabled {
 			m.queue(readKey{kind: conversationsRead, project: p.ID}, at)
 			m.queue(readKey{kind: faultsRead, project: p.ID}, at)
 		}
 		rows = append(rows, p)
+	}
+	if m.activity.enabled {
+		m.removeProjectAcquisitions(rows, fx)
 	}
 	m.Projects, m.ProjectsAt, m.ProjectsFailed = rows, at, false
 	m.Conversations = filterRows(m.Conversations, func(r ConvRow) bool { return m.projectIndex(r.Ref.Project) >= 0 })
@@ -357,5 +415,6 @@ func (m *Model) setDecisionRefusal(ref DecisionRef, r Refusal) {
 		d = m.Decisions[i]
 	}
 	d.Refusal = r
+	d.publication = decisionPublication{}
 	m.Decisions = withRow(m.Decisions, i, d)
 }

@@ -256,10 +256,10 @@ func (m *Map) addBuiltins(sets map[string][]string) error {
 			}
 		}
 	}
-	for _, mode := range []Mode{Normal, Visual} {
+	for _, s := range []scope{{Conversation, Normal}, {Conversation, Visual}, {AssistantHistory, Normal}} {
 		for _, key := range []Key{"<Up>", "<Down>"} {
 			seq := []Key{key}
-			m.bindings = append(m.bindings, binding{Binding: Binding{Context: Conversation, Mode: mode, Design: seq, Sequence: seq}})
+			m.bindings = append(m.bindings, binding{Binding: Binding{Context: s.ctx, Mode: s.mode, Design: seq, Sequence: seq}})
 		}
 	}
 	for name := range sets {

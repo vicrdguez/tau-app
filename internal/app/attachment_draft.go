@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"tau/internal/attachfiles"
 	"tau/internal/client"
 )
 
@@ -49,7 +50,7 @@ func (d attachmentDraftSlot) read(refs []client.SnapshotRef) ([]client.Attachmen
 	return selectAttachmentCaptures(refs, files)
 }
 
-func (d attachmentDraftSlot) add(refs []client.SnapshotRef, selected []attachSnapshot, save func([]client.SnapshotRef) error) error {
+func (d attachmentDraftSlot) add(refs []client.SnapshotRef, selected []attachfiles.Snapshot, save func([]client.SnapshotRef) error) error {
 	old, err := d.read(refs)
 	if err != nil {
 		return err
@@ -61,7 +62,7 @@ func (d attachmentDraftSlot) add(refs []client.SnapshotRef, selected []attachSna
 	for _, f := range selected {
 		size += len(f.Bytes)
 	}
-	if count > attachMaxFiles || size > attachMaxBytes {
+	if count > attachfiles.MaxFiles || size > attachfiles.MaxBytes {
 		return errors.New("Use at most 128 attachments and 16 MiB in this draft.")
 	}
 	files := slices.Clone(old)

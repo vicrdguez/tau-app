@@ -51,9 +51,8 @@ var (
 )
 
 type writeRuntime struct {
-	outbox   *writeOutbox
-	attempts map[uint64]request // same session generations as all other requests
-	wake     Stamp
+	outbox *writeOutbox
+	wake   Stamp
 }
 
 func (c *Client) loadWrites(m *Model, at Stamp, seed []byte, fx *[]effect) {
@@ -90,6 +89,9 @@ func (m *Model) WriteReady() bool {
 // ConversationWriteReady reports whether a new command can target this exact
 // open conversation. Stop also requires the drawn task to still be running.
 func (m *Model) ConversationWriteReady(ref ConvRef) bool {
+	if ref.IsServerChat() && (ref != m.ServerChat.Ref || !m.session.serverChat || m.ServerChat.Phase == ServerChatUpdateRequired) {
+		return false
+	}
 	return m.WriteReady() && slices.ContainsFunc(m.Open, func(c Conv) bool { return c.Ref == ref && c.StreamLive })
 }
 
@@ -114,11 +116,23 @@ func (c *Client) Send(w Write) (WriteID, error) {
 	err := c.writeAction("", func(m *Model, at Stamp, fx *[]effect) error {
 		connected := m.WriteReady()
 		switch v := w.(type) {
+		case InputWrite:
+			if v.Conv.IsServerChat() {
+				if len(v.Snapshots) != 0 || len(v.Attachments) != 0 {
+					return errServerChatText
+				}
+				if v.Conv != m.ServerChat.Ref || !m.CanSendServerChatInput() {
+					return errServerChatModel
+				}
+			}
 		case Stop:
 			if connected && !m.ConversationWriteReady(v.Conv) {
 				return errStopUnavailable
 			}
 		case Continue:
+			if v.Conv.IsServerChat() && (v.Conv != m.ServerChat.Ref || !m.ServerChatInputReady()) {
+				return errServerChatModel
+			}
 			if connected && !m.ConversationWriteReady(v.Conv) {
 				return errWriteConversation
 			}
@@ -197,9 +211,12 @@ func (c *Client) Forget(id WriteID) error {
 		if err := c.writes.outbox.forgetWrite(m, id); err != nil {
 			return errWriteSave
 		}
-		for gen, r := range c.writes.attempts {
-			if r.write.ID == id || r.check.ID == id {
-				*fx = append(*fx, effect{cancel: gen})
+		for _, a := range c.attempts {
+			switch a.op {
+			case writeOp, answerCheckOp, getAttachmentOp:
+				if a.write.ID == id || a.check.ID == id {
+					discardAttempt(fx, a.id)
+				}
 			}
 		}
 		m.WriteProblems = filterRows(m.WriteProblems, func(p WriteProblem) bool { return p.ID != id })
@@ -207,9 +224,8 @@ func (c *Client) Forget(id WriteID) error {
 	})
 }
 
-// OpenDraft retrieves and durably removes a refused input. It is a local
-// operation; the caller decides whether to show the composer and never sends
-// merely by opening the draft.
+// OpenDraft is the low-level local operation that retrieves and durably
+// removes a refused input. UI callers use Restore to save before removal.
 func (c *Client) OpenDraft(id WriteID) (draft InputWrite, err error) {
 	err = c.writeAction(id, func(m *Model, at Stamp, fx *[]effect) error {
 		p, ok := pendingByID(m, id)

@@ -13,6 +13,7 @@ import (
 
 	"tau/design"
 	"tau/internal/client"
+	"tau/internal/keys"
 	"tau/internal/local"
 )
 
@@ -84,6 +85,130 @@ func TestFK10StartPickersPreserveCaretAndSendDrawnModel(t *testing.T) {
 	got = nextStartCall(t, tt, calls)
 	if got.name != "input" || got.body["text"] != "draf!t" || got.body["conversation"] != float64(6) {
 		t.Fatalf("input lost the draft or create result: %+v", got)
+	}
+}
+
+func TestStartWorkflowChordKeepsFirstDrawnProject(t *testing.T) {
+	profile, _, _, err := client.DemoProfile(design.Fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const normal = `{ mode = "n", ctx = "start", seq = "<M-w>", tui = "kitty", tui_alt = "<leader>pw" }`
+	km, err := keys.Load([]byte(strings.Replace(string(design.Keymap), normal,
+		`{ mode = "n", ctx = "start", seq = "<leader>pw" }, `+normal, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page *startPage
+	tt := ui.NewTester(func() {
+		MountRoot(RootOptions{Profile: profile, Keys: km, ReduceMotion: true,
+			Dial: func(env client.Env) *client.Client { return client.Demo(design.Fixture, env) },
+			Paired: func(s PairedSession) ShellOptions {
+				page = newStartPage(s.Client, s.Model, s.Server.StartFile())
+				return ShellOptions{Initial: Route{Kind: RouteStart}, Pages: Pages{Start: page.screen()}}
+			}})
+	}, 1280, 800)
+	t.Cleanup(tt.Close)
+	tt.Advance(150 * time.Millisecond)
+	if !tt.Focused(startPrompt) || !tt.HasExactText("w1") {
+		t.Fatal("Start did not draw render-core's workflow")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Type(" ")
+	page.intent.Set(startSelection{Project: "notes-cli"})
+	tt.Frame()
+	if !tt.HasText("notes-cli") || tt.HasExactText("w1") {
+		t.Fatal("Start did not redraw for the second project")
+	}
+	editorKeys(tt, "pw")
+	if _, ok := tt.AccessByRole(ui.RoleButton, "w1"); !ok || !tt.Focused("Filter choices") {
+		t.Fatalf("workflow chord did not open the first drawn project's picker: %v", tt.Texts())
+	}
+}
+
+func TestStartTabIndentsInInsertAndTraversesInNormal(t *testing.T) {
+	profile, server, _, err := client.DemoProfile(design.Fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := startTester(t, profile, func(env client.Env) *client.Client { return client.Demo(design.Fixture, env) })
+	tt.Advance(150 * time.Millisecond)
+	tt.Type("draft")
+	tt.Key(0, ui.KeyTab)
+	if !tt.Focused(startPrompt) {
+		t.Fatal("Insert Tab left the draft")
+	}
+	assertStartDraft(t, server, "render-core", "draft\t")
+	tt.Key(ui.Shift, ui.KeyTab)
+	assertStartDraft(t, server, "render-core", "draft\t")
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyTab)
+	if tt.Focused(startPrompt) {
+		t.Fatal("unbound Normal Tab did not traverse native focus")
+	}
+	tt.Key(ui.Shift, ui.KeyTab)
+	assertStartField(t, tt, "draft\t")
+}
+
+func TestStartControlClickRunsDrawnDraft(t *testing.T) {
+	tt, server, calls, release := startHTTP(t, "options render-core", "")
+	tt.Type("before")
+	tt.Key(0, ui.KeyLeft)
+	clickShell(t, tt, "Project: render-core")
+	startWait(t, tt, "project picker", func() bool { return tt.Focused("Filter projects") })
+	tt.Type("notes-cli")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Type("!")
+	assertStartDraft(t, server, "notes-cli", "befor!e")
+	clickShell(t, tt, "start")
+	if got := nextStartCall(t, tt, calls); got.name != "create" || got.body["project"] != "notes-cli" || got.body["model"] != "anthropic/claude-sonnet-4-5" || len(got.body) != 2 {
+		t.Fatalf("Start control did not use the drawn project and model: %+v", got)
+	}
+	if !tt.HasExactText("starting…") {
+		t.Fatal("click did not freeze Start")
+	}
+	assertNoStartCall(t, tt, calls)
+	release()
+}
+
+func TestStartWorkflowPickerKeepsEligibleProjectOrder(t *testing.T) {
+	var fixture map[string]json.RawMessage
+	var calls map[string]json.RawMessage
+	if err := json.Unmarshal(design.Fixture, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(fixture["calls"], &calls); err != nil {
+		t.Fatal(err)
+	}
+	calls["projects"] = json.RawMessage(`{"result":{"items":[{"project":"render-core","extensions":["w2","websearch","gone","w1","unknown"],"missing":["gone"]}]}}`)
+	calls["extensions"] = json.RawMessage(`{"result":{"items":[{"name":"w1","workflow":true},{"name":"websearch"},{"name":"w2","workflow":true},{"name":"gone","workflow":true},{"name":"unbound","workflow":true}]}}`)
+	var err error
+	fixture["calls"], err = json.Marshal(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _, _, err := client.DemoProfile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := startTester(t, p, func(env client.Env) *client.Client { return client.Demo(raw, env) })
+	tt.Advance(100 * time.Millisecond)
+	tt.Key(ui.Alt, ui.KeyW)
+	startWait(t, tt, "workflow picker", func() bool { return tt.HasExactText("Workflow or model") })
+	w2, ok2 := tt.AccessByRole(ui.RoleButton, "w2")
+	w1, ok1 := tt.AccessByRole(ui.RoleButton, "w1")
+	if !ok2 || !ok1 || w2.Bounds.Y >= w1.Bounds.Y {
+		t.Fatalf("eligible workflows not drawn in project order: w2=%+v, w1=%+v", w2, w1)
+	}
+	for _, name := range []string{"gone", "websearch", "unknown", "unbound"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, name); ok {
+			t.Errorf("picker offered ineligible workflow %q", name)
+		}
 	}
 }
 

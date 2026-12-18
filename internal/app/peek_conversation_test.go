@@ -17,7 +17,7 @@ func TestPeekConversationHistoryPresentation(t *testing.T) {
 	tt := ui.NewTester(func() {
 		Mount(ShellOptions{Model: store, Keys: defaultEditorKeys(), Initial: Route{Kind: RouteHome},
 			Pages: Pages{Home: Screen{Ctx: keys.List, View: func(a *App, _ Route) {
-				peekConversation(a, ref, func() PlacePeek { return PlacePeek{Title: "empty conversation"} })
+				peekConversation(a, ref, func() PlacePeek { return PlacePeek{Title: "Untitled conversation"} })
 			}}},
 		})
 	}, 800, 720)
@@ -31,9 +31,9 @@ func TestPeekConversationHistoryPresentation(t *testing.T) {
 		c.Live = client.Live{State: client.Running, Task: 1, Writing: true}
 		c.Tail = []client.Block{textBlock(0, 0, "Live Peek text")}
 	})
-	conversationTexts(t, tt, "Loading conversation history", "Live Peek text")
-	if tt.HasText("empty conversation") || tt.HasText("No messages") {
-		t.Fatal("Peek labeled a pending conversation as empty", tt.Texts())
+	conversationTexts(t, tt, "Untitled conversation", "Loading conversation history", "Live Peek text")
+	if tt.HasText("No messages") {
+		t.Fatal("Peek showed an empty state while history was pending", tt.Texts())
 	}
 	update(func(c *client.Conv) {
 		c.OlderPending, c.OlderError = false, "Page refused"

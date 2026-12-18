@@ -1070,12 +1070,16 @@ func TestDialPairLiveHTTP(t *testing.T) {
 	defer c.Close()
 	c.Show(Stage, ConvRef{"p", 4})
 	timeout := time.After(3 * time.Second)
-	for len(m.Open) == 0 || m.Open[0].Name != "renamed" {
+	for {
+		_, cached := m.FirstInput(ConvRef{"p", 2})
+		if cached && len(m.Open) != 0 && m.Open[0].Name == "renamed" {
+			break
+		}
 		select {
 		case post := <-posts:
 			post()
 		case <-timeout:
-			t.Fatal("live stream did not reach model")
+			t.Fatal("live stream or local label did not reach model")
 		}
 	}
 	if !m.Open[0].StreamLive {

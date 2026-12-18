@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/client"
 )
 
@@ -51,11 +52,11 @@ func (v *conversationView) setAttachmentRefs(refs []client.SnapshotRef) error {
 }
 
 func (v *conversationView) pasteAttachment(clip ui.Clipboard) bool {
-	taken, err := pasteAttachment(clip, func(f attachSnapshot) error {
+	taken, err := pasteAttachment(clip, func(f attachfiles.Snapshot) error {
 		if v.draft.Peek().Submission != "" {
 			return errAttachmentDraft
 		}
-		return v.attachmentSlot().add(v.draft.Peek().Attachments, []attachSnapshot{f}, v.setAttachmentRefs)
+		return v.attachmentSlot().add(v.draft.Peek().Attachments, []attachfiles.Snapshot{f}, v.setAttachmentRefs)
 	})
 	if err != nil {
 		v.a.Say(err.Error())
@@ -76,8 +77,8 @@ func (v *conversationView) composerAttachments() {
 	})
 	review := mountAttachmentReview(chooseAttachmentPath)
 	ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
-		attachmentButtons(editable, func(kind attachFileKind) {
-			review(kind, func(files []attachSnapshot) error {
+		attachmentButtons(editable, func(kind attachfiles.Kind) {
+			review(kind, func(files []attachfiles.Snapshot) error {
 				if v.a.page.Peek() != v.stage || !ui.Untrack(editable) {
 					return errAttachmentDraft
 				}

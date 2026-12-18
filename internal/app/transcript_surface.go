@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
-	"tau/internal/content"
 	"tau/internal/keys"
 )
 
@@ -21,6 +20,16 @@ func (v *conversationView) markdown(row ReaderMarkdown) *MarkdownSurface {
 	case row.Muted:
 		kind = MarkdownThinking
 	}
+	width := v.measure
+	if row.Pin.Ref.IsServerChat() {
+		width = nil // measure the element, not the wider conversation frame
+		switch {
+		case row.EntryKind == client.Input:
+			kind = MarkdownAssistantInput
+		case row.EntryKind == client.Agent && (!row.Muted || row.Streaming):
+			kind = MarkdownAssistant
+		}
+	}
 	source := row.Read
 	if source == nil {
 		src := row.Source
@@ -31,7 +40,7 @@ func (v *conversationView) markdown(row ReaderMarkdown) *MarkdownSurface {
 		}
 		source = func() string { return src }
 	}
-	surface := MountMarkdown(source, MarkdownOptions{Kind: kind, Variant: v.variant, ColumnWidth: v.measure, Done: row.Done, Clipped: row.ClipEnd != 0,
+	surface := MountMarkdown(source, MarkdownOptions{Kind: kind, Variant: v.variant, ColumnWidth: width, Done: row.Done, Clipped: row.ClipEnd != 0,
 		ConfirmLink: func(dest string) { v.confirmLink(row.Pin.Stop, dest) }, display: row.display,
 	})
 	if row.extraGap != nil {
@@ -72,20 +81,6 @@ func (v *conversationView) confirmLink(stop ReaderStop, dest string) {
 	})
 }
 
-// gx addresses the first safe link in the selected text block, not a
-// character position or a link in another block.
-func (v *conversationView) linkAt(stop ReaderStop) bool {
-	row, ok := v.rowAt(stop)
-	if !ok || stop.Kind != ReaderText {
-		return false
-	}
-	if dest := firstMarkdownLink(row.Source); dest != "" {
-		v.confirmLink(stop, dest)
-		return true
-	}
-	return false
-}
-
 func (v *conversationView) inspectText(title, body string, keep Target) {
 	a := v.a
 	a.Float(Float{Ctx: keys.Peek, Title: title, Keep: keep, Body: func() {
@@ -113,29 +108,15 @@ func keysToStrings(seq []keys.Key) []string {
 }
 
 func (v *conversationView) inspect(target Target) {
-	row, ok := v.rowAt(target.Stop)
-	if !ok {
+	if row, ok := v.reader.rowAt(target.Stop); ok && row.Key.Kind == ReaderDeferred {
+		status, action := deferredEntryCopy(row.Entry)
+		if !row.Entry.Loading {
+			status += " · " + action
+		}
+		v.a.Say(status)
 		return
 	}
-	if row.Entry.Kind == client.Record {
-		title := content.Plain(row.Entry.RecordKind)
-		if row.Entry.ByTask != 0 {
-			title += " · by task #" + taskString(row.Entry.ByTask)
-		}
-		v.inspectText(title, row.Entry.Data, target)
-	} else if row.Entry.Kind == client.Input && row.Key.Kind == ReaderHead {
-		var parts []string
-		for _, b := range v.reader.convModel().Blocks {
-			if b.Entry == row.Entry.ID && b.Kind == client.TextBlock {
-				parts = append(parts, b.Text)
-			}
-		}
-		v.inspectText("Input source", strings.Join(parts, "\n\n"), target)
-	} else if target.Stop.Kind == ReaderTool {
-		v.inspectText(content.Plain(row.Block.Name), row.Block.Arguments, target)
-	} else if row.Key.Kind == ReaderText {
-		v.inspectText("Source", row.Block.Text, target)
-	} else if source := v.rowSource(row); source != "" {
-		v.inspectText("Source", source, target)
+	if title, source, ok := v.reader.Inspect(target.Stop); ok {
+		v.inspectText(title, source, target)
 	}
 }

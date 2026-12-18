@@ -13,8 +13,8 @@ func (s *startPage) whyYankClipboard(a *App, r Run) string {
 	f := s.field
 	// The palette checks its saved origin while the float has focus. A
 	// physical press, unlike that origin check, must belong to this editor.
-	if r.Route.Kind != RouteStart || f == nil || f.mount == nil ||
-		!r.Click && (a.Focus() != StageRegion || !f.mount.root.Focused()) {
+	if r.Route.Kind != RouteStart || f == nil || !f.mounted() ||
+		!r.Click && (a.Focus() != StageRegion || !f.focused()) {
 		return "Start editor is not active"
 	}
 	v := f.Snapshot()

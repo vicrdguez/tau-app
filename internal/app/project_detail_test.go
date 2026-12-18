@@ -13,6 +13,7 @@ import (
 	"tau/internal/client"
 	"tau/internal/keys"
 	"tau/internal/local"
+	"tau/internal/projectopts"
 )
 
 const testProject client.ProjectID = "render-core"
@@ -30,7 +31,7 @@ func projectMount(t *testing.T, m *ui.Store[client.Model], s local.Server, fixtu
 				Post:  ctx.Post})
 			ui.OnCleanup(call.Close)
 		}
-		p = NewProjectDetail(ProjectDetailOptions{Session: PairedSession{Client: call, Server: s, Model: m}})
+		p = NewProjectDetail(ProjectDetailOptions{Client: call, Model: m, Drafts: s.ProjectOptionsFile()})
 		home := Screen{Ctx: keys.List, View: func(*App, Route) { ui.Text("Needs you") }}
 		a = Mount(ShellOptions{Model: m, Keys: defaultEditorKeys(), ReduceMotion: true,
 			Initial: Route{Kind: initial, Project: testProject}, Pages: Pages{Project: p.ProjectScreen(), Home: home},
@@ -163,7 +164,7 @@ func TestProjectOptionTypedInput(t *testing.T) {
 		{"string", "", client.Scalar{Kind: client.StringScalar}, true},
 	} {
 		t.Run(tc.typ+"/"+tc.text, func(t *testing.T) {
-			got, problem := parseProjectOption(client.Option{Type: tc.typ}, tc.text)
+			got, problem := projectopts.ParseInput(client.Option{Type: tc.typ}, tc.text)
 			if got != tc.want || (problem == "") != tc.valid {
 				t.Fatalf("got %+v / %q, want %+v / valid=%t", got, problem, tc.want, tc.valid)
 			}
@@ -219,7 +220,7 @@ func TestFC12OptionDraftsFollowOwnDoneOrRefusedReceipt(t *testing.T) {
 	// Advance through the receipt, not through the later options renewal.
 	tt.Advance(20 * time.Millisecond)
 	pr, _ := projectByID(m.Peek(), testProject)
-	designer, _ := projectOption(pr, client.OptionKey{Extension: "w1", Name: "designer"})
+	designer, _ := projectopts.FindField(pr, client.OptionKey{Extension: "w1", Name: "designer"})
 	if designer.Value.Kind != client.MissingScalar {
 		t.Fatalf("the accepted reset did not project the reply: %+v", designer.Value)
 	}
@@ -242,6 +243,89 @@ func TestFC12OptionDraftsFollowOwnDoneOrRefusedReceipt(t *testing.T) {
 	// A new controller with the same server documents is a reopened session.
 	reopened, _, _ := projectMount(t, m, s, nil, RouteProject)
 	projectText(t, reopened, "1 not saved")
+}
+
+func TestProjectLateOptionReceiptKeepsIdenticalNewerEdit(t *testing.T) {
+	fixture := projectFixture(t, map[string]json.RawMessage{
+		"setOptions delayed pair": json.RawMessage(`{"request":{"project":"render-core","extension":"w1","patch":{"designer":null,"reviewer":null}},"result":{"value":{"implementer":"anthropic/claude-sonnet-4-5"}}}`),
+	})
+	_, s, _, err := client.DemoProfile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := ui.NewStore(client.Model{})
+	tt, a, p := projectMount(t, m, s, fixture, RouteProject)
+	reset := func(name string) {
+		a.SetTarget(StageRegion, Target{Project: testProject, Option: client.OptionKey{Extension: "w1", Name: name}})
+		tt.Frame()
+		projectKey(tt, ui.KeyD, ui.KeyD)
+	}
+	reset("designer")
+	reset("reviewer")
+	projectKey(tt, ui.KeySpace, ui.KeyM, ui.KeyS)
+	projectText(t, tt, "saving…", "2 not saved")
+	// Invoke the reset and save handlers without advancing the test clock.
+	// This is a new revision, even though the typed value is still null.
+	p.resetOption(a, Run{Target: Target{Project: testProject, Option: client.OptionKey{Extension: "w1", Name: "designer"}}})
+	p.saveOptions(a, Run{Route: a.Route()})
+	writes := func() []client.Pending {
+		return slices.DeleteFunc(slices.Clone(m.Peek().Outbox), func(row client.Pending) bool { return row.Kind != "setOptions" })
+	}
+	if rows := writes(); len(rows) != 1 || rows[0].State != client.WriteSending {
+		t.Fatal("the initial patch must still be in flight, with no second write sent")
+	}
+	// The sent patch still completes while the Project page isn't mounted.
+	a.Show(Route{Kind: RouteHome})
+	tt.Advance(40 * time.Millisecond)
+	if rows := writes(); len(rows) != 1 || rows[0].State != client.WriteDone {
+		t.Fatal("want one accepted two-field patch")
+	}
+	requireIdentityDoc(t, s, local.ProjectOptions, `{"drafts":[{"project":"render-core","extension":"w1","key":"designer","value":{"Kind":1,"Text":"","Bool":false,"Number":""}}]}`)
+	a.Show(Route{Kind: RouteProject, Project: testProject})
+	tt.Frame()
+	projectText(t, tt, "1 not saved")
+}
+
+func TestProjectOptionSchemaDriftToSecret(t *testing.T) {
+	const canary = "previously-plain-879"
+	s := placeServer(t)
+	token := client.Option{Key: client.OptionKey{Extension: "w1", Name: "token"}, Type: "string"}
+	branch := client.Option{Key: client.OptionKey{Extension: "w1", Name: "branch"}, Type: "string"}
+	m := ui.NewStore(client.Model{Projects: []client.Project{{ID: testProject, Options: []client.Option{token, branch}}}})
+	tt, a, p := projectMount(t, m, s, nil, RouteProject)
+	projectSearch(tt, false, "token")
+	projectKey(tt, ui.KeyI)
+	tt.Type(canary)
+	projectKey(tt, ui.KeyEnter)
+	projectText(t, tt, canary, "1 not saved")
+	plainDoc, err := s.Read(local.ProjectOptions)
+	if err != nil || !strings.Contains(string(plainDoc), canary) {
+		t.Fatalf("plain draft was not persisted: %s, %v", plainDoc, err)
+	}
+
+	token.Format = "secret"
+	m.Update(func(m *client.Model) {
+		m.Projects = []client.Project{{ID: testProject, Options: []client.Option{token, branch}}}
+	})
+	tt.Frame()
+	if !tt.HasExactText("not set") || tt.HasText(canary) {
+		t.Fatal("draft from the old plain schema was not masked")
+	}
+	projectSearch(tt, false, canary)
+	projectText(t, tt, "No matching rows.")
+	projectSearch(tt, false, "token")
+	projectKey(tt, ui.KeyI)
+	if field := tt.TextInputState(); !field.Active || field.Text != "" {
+		t.Fatal("replacement secret editor did not start empty")
+	}
+	projectKey(tt, ui.KeyEscape)
+	p.saveOptions(a, Run{Route: Route{Kind: RouteProject, Project: testProject}})
+	projectText(t, tt, "no longer available", "1 not saved")
+
+	projectSearch(tt, false, "branch")
+	projectKey(tt, ui.KeyD, ui.KeyD)
+	projectText(t, tt, "2 not saved")
+	requireIdentityDoc(t, s, local.ProjectOptions, `{"drafts":[{"project":"render-core","extension":"w1","key":"branch","value":{"Kind":1,"Text":"","Bool":false,"Number":""}}]}`)
 }
 
 func TestProjectNativeOptionEditorsRoundTripOneTypedPatchPerExtension(t *testing.T) {

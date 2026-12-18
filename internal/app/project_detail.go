@@ -10,29 +10,32 @@ import (
 	"tau/internal/client"
 	"tau/internal/content"
 	"tau/internal/keys"
+	"tau/internal/local"
+	"tau/internal/projectopts"
 )
 
 // ProjectDetailOptions wires the Project page to a single paired session.
 // FilterPlace sets the filter on Conversations, Faults or Metrics before Show;
 // it is never called for Home. LastProject is the start page's remembered ID.
 type ProjectDetailOptions struct {
-	Session     PairedSession
+	Client      *client.Client
+	Model       *ui.Store[client.Model]
+	Drafts      local.ProjectOptionsFile
 	LastProject func() client.ProjectID
 	FilterPlace func(*App, RouteKind, client.ProjectID)
 }
 
-// ProjectDetail owns local drafts and actions, not the projects list, server
-// state or global routing. Mount BottomDrafts once with the paired shell so
-// write outcomes are also observed while another page has the stage.
+// ProjectDetail mounts option drafts and actions, not the projects list,
+// server state or global routing. Mount BottomDrafts once with the paired
+// shell so write outcomes are observed while another page has the stage.
 type ProjectDetail struct {
 	opts     ProjectDetailOptions
-	drafts   *ui.Signal[map[projectField]optionDraft]
+	drafts   *ui.Signal[projectopts.Drafts]
 	attempts *ui.Signal[map[client.WriteID]projectAttempt]
 	problems *ui.Signal[map[projectExtension][]client.Problem]
 	editing  *ui.Signal[*projectOptionEditor]
 	ready    *ui.Memo[bool]
 	draftErr string
-	serial   uint64
 	first    projectLanding
 	reader   *projectReader // mounted Project page only
 }
@@ -40,12 +43,12 @@ type ProjectDetail struct {
 func NewProjectDetail(opts ProjectDetailOptions) *ProjectDetail {
 	p := &ProjectDetail{
 		opts:     opts,
-		drafts:   ui.NewSignalFunc(map[projectField]optionDraft{}, nil).OwnedWrite(),
+		drafts:   ui.NewSignalFunc(projectopts.Drafts{}, nil).OwnedWrite(),
 		attempts: ui.NewSignalFunc(map[client.WriteID]projectAttempt{}, nil).OwnedWrite(),
 		problems: ui.NewSignalFunc(map[projectExtension][]client.Problem{}, nil).OwnedWrite(),
 		editing:  ui.NewSignal[*projectOptionEditor](nil).OwnedWrite(),
 	}
-	p.ready = opts.Session.Model.Select(func(m *client.Model) bool { return m.WriteReady() })
+	p.ready = opts.Model.Select(func(m *client.Model) bool { return m.WriteReady() })
 	p.restoreDrafts()
 	return p
 }
@@ -117,7 +120,7 @@ func (p *ProjectDetail) openOptionsPage(a *App, id client.ProjectID) {
 	route := Route{Kind: RouteProject, Project: id}
 	wasOpen := a.Route() == route
 	a.Show(route)
-	if c := p.opts.Session.Client; wasOpen && c != nil {
+	if c := p.opts.Client; wasOpen && c != nil {
 		c.ReadOptions(id)
 	}
 }
@@ -164,11 +167,11 @@ func (p *ProjectDetail) chooseProject(a *App, r Run, purpose string, choose func
 		}
 		return rows
 	}, slices.Equal)
-	if p.opts.Session.Client != nil {
-		p.opts.Session.Client.RefreshCatalogue()
+	if p.opts.Client != nil {
+		p.opts.Client.RefreshCatalogue()
 	}
 	a.Pick(PickerOptions{Title: "Project", Subtitle: purpose, Label: "Filter projects", Noun: "project",
-		Keep: a.Target(StageRegion), Rows: func(query string) []PickerRow {
+		Keep: a.Target(StageRegion), resultStatus: directoryPickerStatus(a.Model), Rows: func(query string) []PickerRow {
 			var rows []PickerRow
 			for _, pr := range projects.Get() {
 				row := PickerRow{ID: string(pr.id), Label: content.Plain(string(pr.id)), Detail: content.Plain(pr.extensions), Meta: content.Plain(pr.dir)}
@@ -193,15 +196,6 @@ func projectByID(m client.Model, id client.ProjectID) (client.Project, bool) {
 		}
 	}
 	return client.Project{}, false
-}
-
-func projectOption(pr client.Project, key client.OptionKey) (client.Option, bool) {
-	for _, op := range pr.Options {
-		if op.Key == key {
-			return op, true
-		}
-	}
-	return client.Option{}, false
 }
 
 type projectWorkLink struct {
@@ -251,7 +245,7 @@ func (p *ProjectDetail) landOnError(a *App, id client.ProjectID) {
 	}
 	field := p.first.option
 	p.first = projectLanding{}
-	for _, key := range orderedProjectOptions(pr, m.Extensions) {
+	for _, key := range projectopts.OrderedKeys(pr, m.Extensions) {
 		if field.Name != "" {
 			if key != field {
 				continue
@@ -260,7 +254,7 @@ func (p *ProjectDetail) landOnError(a *App, id client.ProjectID) {
 			if field.Extension != "" && key.Extension != field.Extension {
 				continue
 			}
-			op, _ := projectOption(pr, key)
+			op, _ := projectopts.FindField(pr, key)
 			if len(p.optionErrors(pr, op)) == 0 {
 				continue
 			}
@@ -268,29 +262,6 @@ func (p *ProjectDetail) landOnError(a *App, id client.ProjectID) {
 		a.SetTarget(StageRegion, Target{Project: id, Option: key})
 		return
 	}
-}
-
-func orderedProjectOptions(pr client.Project, catalogue []client.Extension) []client.OptionKey {
-	var rows []client.OptionKey
-	for _, field := range pr.Options {
-		if slices.ContainsFunc(pr.Extensions, func(x client.ProjectExtension) bool { return x.ID == field.Key.Extension && x.Missing }) {
-			continue
-		}
-		rows = append(rows, field.Key)
-	}
-	// Keep the server's property order and the order of equal kinds.
-	slices.SortStableFunc(rows, func(x, y client.OptionKey) int {
-		wx := extensionKind(catalogue, x.Extension) == "workflow"
-		wy := extensionKind(catalogue, y.Extension) == "workflow"
-		if wx == wy {
-			return 0
-		}
-		if wx {
-			return -1
-		}
-		return 1
-	})
-	return rows
 }
 
 func extensionKind(catalogue []client.Extension, id client.ExtensionID) string {

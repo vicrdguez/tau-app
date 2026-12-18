@@ -44,7 +44,8 @@ type PickerOptions struct {
 	Keep                                                     Target
 	Rows                                                     func(query string) []PickerRow
 	Choose                                                   func(PickerRow)
-	Refresh                                                  func() // e.g. refresh the catalogue in a model picker
+	Refresh                                                  func()              // e.g. refresh the catalogue in a model picker
+	resultStatus                                             func(string) string // nonempty while results are unresolved
 }
 
 func (a *App) Pick(o PickerOptions) { a.openPicker(o, pickerControls{}) }
@@ -55,6 +56,8 @@ type pickerControls struct {
 	handle              func(*picker, keys.Key, bool) bool
 	choose              func(*picker, PickerRow, bool)
 	status              func() string
+	liveResults         bool // append new hits without moving the drawn choice
+	mount               func(*picker)
 	icon                func(string)
 }
 
@@ -124,14 +127,23 @@ func (p *picker) rows() []PickerRow {
 	if f := p.frozen.Get(); f != nil && f.query == p.query.Get() {
 		// Freeze identity and order, not authority. Re-read live rows; if
 		// one vanished, leave its old label but make it inert.
-		live := byPickerID(p.o.Rows(p.query.Get()))
+		rows := p.o.Rows(p.query.Get())
+		live := byPickerID(rows)
 		out := make([]PickerRow, 0, len(f.rows))
 		for _, old := range f.rows {
 			if r, ok := live[old.ID]; ok {
 				out = append(out, r)
+				delete(live, old.ID)
 			} else {
 				old.Why = "no longer available"
 				out = append(out, old)
+			}
+		}
+		if p.c.liveResults {
+			for _, r := range rows {
+				if _, fresh := live[r.ID]; fresh {
+					out = append(out, r)
+				}
 			}
 		}
 		return out
@@ -267,6 +279,9 @@ type pickerLine struct {
 
 func (p *picker) body() {
 	a := p.a
+	if p.c.mount != nil {
+		p.c.mount(p)
+	}
 	rows := ui.NewMemoFunc(p.rows, func(a, b []PickerRow) bool {
 		return slices.EqualFunc(a, b, func(a, b PickerRow) bool {
 			return a.ID == b.ID && a.Group == b.Group && a.Label == b.Label && a.Detail == b.Detail &&
@@ -285,6 +300,9 @@ func (p *picker) body() {
 	})
 	ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 		ui.Text(func() string {
+			if p.resultsPending() != "" {
+				return "No matches in held data"
+			}
 			q := content.Escape(p.query.Get())
 			if p.c.empty != "" {
 				if q == "" {
@@ -403,6 +421,13 @@ func pickerDescription(r PickerRow) string {
 	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
+func (p *picker) resultsPending() string {
+	if p.o.resultStatus != nil {
+		return p.o.resultStatus(p.query.Get())
+	}
+	return ""
+}
+
 func (p *picker) foot() {
 	a := p.a
 	if p.c.status != nil {
@@ -419,6 +444,9 @@ func (p *picker) foot() {
 		p.input = field
 		a.FocusInput(FloatRegion, field.Element)
 		ui.Text(func() string {
+			if pending := p.resultsPending(); pending != "" {
+				return pending
+			}
 			n, q := len(p.visible()), p.query.Get()
 			total := n
 			if strings.TrimSpace(q) != "" {

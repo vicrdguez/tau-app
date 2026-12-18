@@ -60,7 +60,7 @@ func TestWorkspaceHintsOwnFocusedEditors(t *testing.T) {
 				t.Fatalf("not in native focused %s Normal: %+v, %v", tc.name, field, a.active().scope.Peek())
 			}
 			caretBefore := tt.TextInputState().Client.Selection()
-			from, jumps := a.here(), len(a.jumps.spots)
+			from, jumps := a.here(), len(a.jumps.List().Entries)
 			docs := []local.Document{local.ComposerDrafts, local.ProjectOptions, local.Outbox, local.Notes}
 			read := func(doc local.Document) []byte {
 				t.Helper()
@@ -78,7 +78,7 @@ func TestWorkspaceHintsOwnFocusedEditors(t *testing.T) {
 				t.Helper()
 				now, _ := tt.AccessByRole(ui.RoleTextField, tc.field)
 				if !now.Focused || now.Value != field.Value || tt.TextInputState().Client.Selection() != caretBefore ||
-					a.Route() != from.route || a.Focus() != StageRegion || a.top.Peek() != nil || tt.HasExactText("INSERT") || tt.HasExactText("HINT") != hint {
+					a.Route() != from.Route || a.Focus() != StageRegion || a.top.Peek() != nil || tt.HasExactText("INSERT") || tt.HasExactText("HINT") != hint {
 					t.Fatalf("hint lost native editor, caret or modal authority: field=%+v scope=%v route=%v float=%v", now, a.active().scope.Peek(), a.Route(), a.top.Peek() != nil)
 				}
 				for i, doc := range docs {
@@ -102,19 +102,19 @@ func TestWorkspaceHintsOwnFocusedEditors(t *testing.T) {
 				label = hintAt(t, tt, a, "Open decisions")
 			}
 			if len(label) < 2 || label[0] != 'a' {
-				t.Fatalf("need a multi-key painted label starting with Vim's a, got %q (%d chips) on %v", label, len(chips), from.route)
+				t.Fatalf("need a multi-key painted label starting with Vim's a, got %q (%d chips) on %v", label, len(chips), from.Route)
 			}
 			t.Logf("%d real painted stops, typing %q", len(chips), label)
 			captureHints(t, tt, fmt.Sprintf("%s-%g-%s", tc.ctx, size.width, size.theme))
 			// Test the real key path first, before any synthetic text input.
 			typeEditor(label, false)
 			after := a.here()
-			if a.active().scope.Peek() != (keyScope{tc.ctx, keys.Normal}) || after.target == from.target || len(a.jumps.spots) != jumps+1 || a.jumps.spots[jumps] != from {
-				t.Fatalf("physical gs %s did not land once in focused %s Normal: scope=%v stop=%+v jumps=%d", label, tc.name, a.active().scope.Peek(), after.target, len(a.jumps.spots)-jumps)
+			if a.active().scope.Peek() != (keyScope{tc.ctx, keys.Normal}) || after.Target == from.Target || len(a.jumps.List().Entries) != jumps+1 || a.jumps.List().Entries[jumps] != from {
+				t.Fatalf("physical gs %s did not land once in focused %s Normal: scope=%v stop=%+v jumps=%d", label, tc.name, a.active().scope.Peek(), after.Target, len(a.jumps.List().Entries)-jumps)
 			}
-			if tc.ctx == keys.Composer && (!after.target.Stop.selectable() || after.target.Conv != from.route.Conversation) ||
-				tc.ctx == keys.Field && (after.target.Project != "render-core" || after.target.Place != RouteHome) {
-				t.Fatalf("wrong typed landing: %+v", after.target)
+			if tc.ctx == keys.Composer && (!after.Target.Stop.selectable() || after.Target.Conv != from.Route.Conversation) ||
+				tc.ctx == keys.Field && (after.Target.Project != "render-core" || after.Target.Place != RouteHome) {
+				t.Fatalf("wrong typed landing: %+v", after.Target)
 			}
 			unchanged(false)
 
@@ -148,7 +148,7 @@ func TestWorkspaceHintsOwnFocusedEditors(t *testing.T) {
 			typeEditor(other[:1], false)
 			workspacePress(tt, ui.KeyEscape)
 			unchanged(false)
-			if a.active().scope.Peek() != (keyScope{tc.ctx, keys.Normal}) || a.here() != after || len(a.jumps.spots) != jumps+1 {
+			if a.active().scope.Peek() != (keyScope{tc.ctx, keys.Normal}) || a.here() != after || len(a.jumps.List().Entries) != jumps+1 {
 				t.Fatal("cancel did not restore the native region without moving")
 			}
 			tt.Key(ui.Ctrl, ui.KeyO)
@@ -212,10 +212,10 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			tt.Advance(120 * time.Millisecond)
 			workspacePress(tt, ui.KeyG, ui.KeyG)
 			from := a.here()
-			basis := selectDecisionFacts(a, from.route.Decision)().row.Text
+			basis := selectDecisionFacts(a, from.Route.Decision)().row.Text
 			const heading = "Why"
 			at := strings.Index(basis, "## "+heading)
-			if from.route.Kind != RouteDecision || at <= 0 || from.target.Basis.BlockStart == at {
+			if from.Route.Kind != RouteDecision || at <= 0 || from.Target.Basis.BlockStart == at {
 				t.Fatalf("need a different painted Decision passage from gg: %+v", from)
 			}
 			read := func(doc local.Document) []byte {
@@ -231,7 +231,7 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			if err := json.Unmarshal(notes, &seed); err != nil {
 				t.Fatal(err)
 			}
-			key := decisionNotesKey(from.route.Decision)
+			key := decisionNotesKey(from.Route.Decision)
 			workspacePress(tt, ui.KeySpace, ui.KeyM, tc.open)
 			if active, noIME := tt.TextInputActive(); !active || noIME {
 				t.Fatal("the note was not opened in native Insert")
@@ -252,10 +252,11 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			count := texts[i]
 			input := tt.TextInputState()
 			caret := input.Client.Selection()
-			jumps, next := slices.Clone(a.jumps.spots), a.jumps.next
+			list := a.jumps.List()
+			jumps, next := list.Entries, list.Next
 			assertLocal := func() {
 				t.Helper()
-				if a.Route() != from.route || a.Focus() != StageRegion || a.top.Peek() != nil || !bytes.Equal(read(local.Outbox), outbox) {
+				if a.Route() != from.Route || a.Focus() != StageRegion || a.top.Peek() != nil || !bytes.Equal(read(local.Outbox), outbox) {
 					t.Fatal("hint changed the route, opened a float, or wrote to the outbox")
 				}
 			}
@@ -302,7 +303,7 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			}
 			workspacePress(tt, ui.KeyEscape)
 			assertEditing(false)
-			if a.here() != from || a.jumps.next != next || !slices.Equal(a.jumps.spots, jumps) {
+			if a.here() != from || a.jumps.List().Next != next || !slices.Equal(a.jumps.List().Entries, jumps) {
 				t.Fatal("cancel moved the cursor or changed jump history")
 			}
 			t.Logf("physical gs painted %d stops; Escape after prefix %q canceled without moving (%q labels %q)", len(chips), prefix, label, heading)
@@ -313,10 +314,10 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			captureHints(t, tt, fmt.Sprintf("note-%s-%g-%s", tc.name, size.width, size.theme))
 			physical(label)
 			assertEditing(false)
-			want := from.target
+			want := from.Target
 			want.Basis.BlockStart = at
-			if a.Target(StageRegion) != want || a.jumps.next != len(jumps)+1 || !slices.Equal(a.jumps.spots, append(jumps, from)) {
-				t.Fatalf("physical gs %s on %q: basis=%+v, want %+v; jumps added=%d, want 1", label, heading, a.Target(StageRegion).Basis, want.Basis, len(a.jumps.spots)-len(jumps))
+			if a.Target(StageRegion) != want || a.jumps.List().Next != len(jumps)+1 || !slices.Equal(a.jumps.List().Entries, append(jumps, from)) {
+				t.Fatalf("physical gs %s on %q: basis=%+v, want %+v; jumps added=%d, want 1", label, heading, a.Target(StageRegion).Basis, want.Basis, len(a.jumps.List().Entries)-len(jumps))
 			}
 			row, _ := tt.Find(heading)
 			after := tt.Image()
@@ -343,7 +344,7 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			tt.Key(ui.Ctrl, ui.KeyI)
 			assertEditing(false)
 			wantJumps := append(jumps, from, landed) // the first C-o records the live end for C-i
-			if a.here() != landed || !slices.Equal(a.jumps.spots, wantJumps) {
+			if a.here() != landed || !slices.Equal(a.jumps.List().Entries, wantJumps) {
 				t.Fatal("jump forward did not restore the hint cursor")
 			}
 
@@ -361,7 +362,7 @@ func TestWorkspaceHintsMoveDecisionReaderWhileEditingNote(t *testing.T) {
 			}
 			workspacePress(tt, ui.KeyEscape, ui.KeyEscape)
 			assertLocal()
-			if a.Target(StageRegion) != want || !slices.Equal(a.jumps.spots, wantJumps) {
+			if a.Target(StageRegion) != want || !slices.Equal(a.jumps.List().Entries, wantJumps) {
 				t.Fatal("keeping the note moved the reader back or changed the jump list")
 			}
 			var saved decisionNotesFile
@@ -407,7 +408,7 @@ func TestPlacesHintsFollowPaintedEventColumn(t *testing.T) {
 				c.Entries = append(c.Entries, client.Entry{ID: id, Kind: client.Record, RecordKind: "w1.event", At: client.Stamp{Millis: now.Add(-time.Hour).UnixMilli(), Present: true}})
 				c.Blocks = append(c.Blocks, client.Block{Entry: id, Kind: client.TextBlock, Text: fmt.Sprintf("Recorded event %02d", id)})
 			}
-			p := NewListPlaces(PlaceOptions{Server: placeServer(t), Now: func() time.Time { return now }})
+			p := newTestListPlaces(placeServer(t), PlaceOptions{Now: func() time.Time { return now }})
 			tt, a := mountPlaces(t, ui.NewStore(m), p, kind, 720, false)
 			t.Cleanup(tt.Close)
 			const event = "Recorded event 12"
@@ -451,7 +452,7 @@ func TestPlacesHintsFollowPaintedEventColumn(t *testing.T) {
 				}
 				typeHint(tt, oldOverflow.label)
 			}
-			if a.here() != before || len(a.jumps.spots) != 0 || !tt.HasExactText("HINT") {
+			if a.here() != before || len(a.jumps.List().Entries) != 0 || !tt.HasExactText("HINT") {
 				t.Fatal("stale Places label moved, jumped or opened a route")
 			}
 			workspacePress(tt, ui.KeyEscape)
@@ -465,7 +466,7 @@ func TestPlacesHintsFollowPaintedEventColumn(t *testing.T) {
 			if kind == RouteHome {
 				want = Target{Place: RouteTimeline}
 			}
-			if a.Target(StageRegion) != want || a.Route() != before.route || a.top.Peek() != nil || len(a.jumps.spots) != 1 {
+			if a.Target(StageRegion) != want || a.Route() != before.Route || a.top.Peek() != nil || len(a.jumps.List().Entries) != 1 {
 				t.Fatalf("fresh Places hint did not move once to %+v: %+v", want, a.here())
 			}
 		})

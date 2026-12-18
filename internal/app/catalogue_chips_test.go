@@ -45,12 +45,12 @@ func TestFK4ProjectDraftSaveHasOneBottomInvitationAndOneGroupInvitation(t *testi
 			inBottom++
 		case n.Name == ":w save" && !n.Disabled && box.In(bottom):
 			inBottom++
-		case (n.Name == "New" || n.Name == "Find") && box.In(sidebar):
+		case (n.Name == "Tau Assistant" || n.Name == "New" || n.Name == "Find") && box.In(sidebar):
 			inSidebar++
 		}
 	}
-	if inStage != 1 || inBottom != 1 || inSidebar != 2 {
-		t.Fatalf("with a real option draft: want one stage save, one bottom chip, two sidebar chips; got %d/%d/%d", inStage, inBottom, inSidebar)
+	if inStage != 1 || inBottom != 1 || inSidebar != 3 {
+		t.Fatalf("with a real option draft: want one stage save, one bottom chip, three sidebar chips; got %d/%d/%d", inStage, inBottom, inSidebar)
 	}
 }
 
@@ -107,17 +107,19 @@ func TestFK3FK4MountedResolveAndChipBudget(t *testing.T) {
 					stageKeys = append(stageKeys, s)
 				}
 			}
-			if !slices.Equal(sideKeys, []string{"␣cn", "␣."}) || len(stageKeys) > 3 || len(bottomKeys) > 1 || !slices.Contains(stageKeys, tc.positive) {
-				t.Fatalf("chip budgets (stage <= 3 incl %q, bottom <= 1, sidebar exactly New and Find): stage %q, bottom %q, sidebar %q; UI %q", tc.positive, stageKeys, bottomKeys, sideKeys, tt.Texts())
+			wantSideKeys := []string{"␣oa", "␣cn", "␣."} // Tau Assistant, New, Find
+			if !slices.Equal(sideKeys, wantSideKeys) || len(stageKeys) > 3 || len(bottomKeys) > 1 || !slices.Contains(stageKeys, tc.positive) {
+				t.Fatalf("chip budgets (stage <= 3 incl %q, bottom <= 1, sidebar exactly %q in order): stage %q, bottom %q, sidebar %q; UI %q", tc.positive, wantSideKeys, stageKeys, bottomKeys, sideKeys, tt.Texts())
 			}
 			if !tt.HasExactText("NORMAL") || !catalogueRect(convBounds(t, tt, "NORMAL")).In(bottom) {
 				t.Fatal("the bottom bar did not establish the painted Normal mode")
 			}
 			assertCatalogueKey(t, km, tc.context, keys.Normal, tc.chord, tc.command)
 			tt.Key(ui.Ctrl, ui.KeyH)
+			assertCatalogueKey(t, km, keys.Sidebar, keys.Normal, "<leader>oa", "open.assistant")
 			assertCatalogueKey(t, km, keys.Sidebar, keys.Normal, "<leader>cn", "conv.new")
 			assertCatalogueKey(t, km, keys.Sidebar, keys.Normal, "<leader>.", "find.object")
-			for _, name := range []string{"New", "Find"} {
+			for _, name := range []string{"Tau Assistant", "New", "Find"} {
 				n, ok := tt.AccessByRole(ui.RoleButton, name)
 				if !ok || n.Disabled || !catalogueRect(n.Bounds).In(sidebar) {
 					t.Errorf("sidebar keys need a live invitation for %q on the sidebar: %+v", name, n)

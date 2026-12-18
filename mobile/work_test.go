@@ -53,13 +53,25 @@ type workPhone struct {
 	client               *client.Client
 	dir                  string
 	removeModel, created atomic.Bool
+	activity             chan string
+	projects, convLists  chan workWire
+	holdLists            atomic.Bool
 }
 
 // Exercise the mounted Go views and real client, including its durable writes,
 // stream authority, and retry planner. The server controls reply order.
 func newWorkPhone(t *testing.T) *workPhone {
 	t.Helper()
+	return serveWorkPhone(t, false)
+}
+
+func serveWorkPhone(t *testing.T, activity bool) *workPhone {
+	t.Helper()
 	h := &workPhone{calls: make(chan workWire, 16), opens: make(chan workWire, 16)}
+	if activity {
+		h.activity = make(chan string, 1)
+		h.projects, h.convLists = make(chan workWire, 4), make(chan workWire, 4)
+	}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Tau-Protocol", "1")
 		if r.Header.Get("Authorization") != "Bearer work-token" {
@@ -72,9 +84,50 @@ func newWorkPhone(t *testing.T) *workPhone {
 			Conversation int
 		}
 		_ = json.Unmarshal(b, &key)
+		stream := func(body string) {
+			fmt.Fprintf(w, "data: %s\n\n", body)
+			w.(http.Flusher).Flush()
+		}
+		if h.holdLists.Load() && (call == "projects" || call == "conversations") {
+			reads := h.projects
+			if call == "conversations" {
+				reads = h.convLists
+			}
+			x := workWire{call: call, body: string(b), reply: make(chan string, 1)}
+			select {
+			case reads <- x:
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case body := <-x.reply:
+				fmt.Fprint(w, body)
+			case <-r.Context().Done():
+			}
+			return
+		}
 		switch call {
 		case "":
-			fmt.Fprint(w, `{"refused":{"code":"unknown_call","message":"Select a call","calls":["inbox","open","projects","conversations","extensions","models","options","create","input"]}}`)
+			calls := `"inbox","open","projects","conversations","extensions","models","options","create","input"`
+			if activity {
+				calls += `,"projectActivity"`
+			}
+			fmt.Fprintf(w, `{"refused":{"code":"unknown_call","message":"Select a call","calls":[%s]}}`, calls)
+		case "projectActivity":
+			if !activity {
+				t.Error("legacy phone requested project activity")
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			stream(`{"ops":[["r",{"epoch":"initial","stamps":{"alpha":"1","forecasts":"1"}}]]}`)
+			for {
+				select {
+				case frame := <-h.activity:
+					stream(frame)
+				case <-r.Context().Done():
+					return
+				}
+			}
 		case "projects":
 			fmt.Fprint(w, `{"result":{"items":[{"project":"alpha","extensions":["keel","tool","gone"],"missing":["gone"]},{"project":"forecasts"}]}}`)
 		case "extensions":
@@ -97,9 +150,8 @@ func newWorkPhone(t *testing.T) *workPhone {
 			}
 		case "open", "inbox":
 			w.Header().Set("Content-Type", "text/event-stream")
-			frame := func(body string) { fmt.Fprintf(w, "data: %s\n\n", body); w.(http.Flusher).Flush() }
 			if call == "inbox" {
-				frame(`{"ops":[["r",{}]]}`)
+				stream(`{"ops":[["r",{}]]}`)
 				<-r.Context().Done()
 				return
 			}
@@ -108,7 +160,7 @@ func newWorkPhone(t *testing.T) *workPhone {
 			for {
 				select {
 				case body := <-x.reply:
-					frame(strings.Replace(body, `"conversation":{}`, fmt.Sprintf(`"conversation":{"id":%d}`, key.Conversation), 1))
+					stream(strings.Replace(body, `"conversation":{}`, fmt.Sprintf(`"conversation":{"id":%d}`, key.Conversation), 1))
 				case <-r.Context().Done():
 					return
 				}

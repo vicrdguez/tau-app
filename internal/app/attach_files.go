@@ -7,20 +7,21 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"tau/internal/attachfiles"
 	"tau/internal/content"
 )
 
 // mountAttachFilesBody hands off the selected candidates in listing order.
 // The shell owns cancellation, the capture job and its result.
-func mountAttachFilesBody(rows []attachCandidate, submit func([]attachCandidate), cancel func(), locked func() bool, autofocus bool) {
+func mountAttachFilesBody(rows []attachfiles.Candidate, submit func([]attachfiles.Candidate), cancel func(), locked func() bool, autofocus bool) {
 	keys := make([]string, 0, len(rows))
 	sizes := make(map[string]int64, len(rows))
 	for _, row := range rows {
-		keys = append(keys, row.name)
-		sizes[row.name] = row.size
+		keys = append(keys, row.Name())
+		sizes[row.Name()] = row.Size()
 	}
 	chosen := ui.NewSet[string]()
-	if len(rows) <= attachMaxFiles {
+	if len(rows) <= attachfiles.MaxFiles {
 		chosen.Replace(keys...)
 	}
 
@@ -38,7 +39,7 @@ func mountAttachFilesBody(rows []attachCandidate, submit func([]attachCandidate)
 	})
 	overLimit := func() bool {
 		s := total.Get()
-		return s.count > attachMaxFiles || s.bytes > attachMaxBytes
+		return s.count > attachfiles.MaxFiles || s.bytes > attachfiles.MaxBytes
 	}
 	canAttach := func() bool { return !locked() && total.Get().count > 0 && !overLimit() }
 
@@ -48,17 +49,17 @@ func mountAttachFilesBody(rows []attachCandidate, submit func([]attachCandidate)
 			s := total.Get()
 			return fmt.Sprintf("Selected %d of %d files · %s", s.count, len(rows), attachSizeText(s.bytes))
 		})
-		list := ui.List(rows, func(row attachCandidate) string { return row.name }, func(row attachCandidate, r ui.ListRow) {
+		list := ui.List(rows, func(row attachfiles.Candidate) string { return row.Name() }, func(row attachfiles.Candidate, r ui.ListRow) {
 			ui.Text(func() string {
 				if r.Selected() {
 					return "✓"
 				}
 				return ""
 			}).Style(style.Width(16))
-			ui.Text(attachDisplayName(row.name)).
+			ui.Text(content.Escape(row.Name())).
 				Style(style.Grow(1), style.MinWidth(0), style.NoWrap(true), style.Ellipsis("…"))
-			ui.Text(attachSizeText(row.size)).Style(style.Shrink(0))
-		}).SelectMany(chosen).RowLabel(func(row attachCandidate) string { return attachDisplayName(row.name) }).
+			ui.Text(attachSizeText(row.Size())).Style(style.Shrink(0))
+		}).SelectMany(chosen).RowLabel(func(row attachfiles.Candidate) string { return content.Escape(row.Name()) }).
 			RowHeight(28).RowStyle(style.Of(style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(8), style.Padding(0, 8)))
 		list.Label("Files to attach").Style(style.Grow(1), style.Basis(0), style.MinHeight(0))
 		if autofocus {
@@ -75,9 +76,9 @@ func mountAttachFilesBody(rows []attachCandidate, submit func([]attachCandidate)
 				if !canAttach() {
 					return
 				}
-				selected := make([]attachCandidate, 0, chosen.PeekLen())
+				selected := make([]attachfiles.Candidate, 0, chosen.PeekLen())
 				for _, row := range rows {
-					if chosen.PeekHas(row.name) {
+					if chosen.PeekHas(row.Name()) {
 						selected = append(selected, row)
 					}
 				}
@@ -98,7 +99,3 @@ func attachSizeText(bytes int64) string {
 		return fmt.Sprintf("%d B", bytes)
 	}
 }
-
-// attachDisplayName is for presentation only. Selection and capture keep the
-// original relative name.
-func attachDisplayName(name string) string { return content.Escape(name) }

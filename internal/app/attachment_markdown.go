@@ -17,21 +17,22 @@ type MarkdownFigure struct {
 
 // Workflows put captured figures in their own paragraphs. Keep one reader
 // stop for the figure and its actual source range, not pixel coordinates.
-func publishedFigure(block MarkdownBlock) (MarkdownFigure, bool) {
-	if block.Kind != parser.Paragraph {
-		return MarkdownFigure{}, false
+// Resolve references in the document that supplied the passage boundaries.
+func publishedFigure(d *parser.Document, block int) MarkdownFigure {
+	if d.Block(block).Kind != parser.Paragraph {
+		return MarkdownFigure{}
 	}
-	in := markdownDocument(block.raw).Inlines(1)
+	in := d.Inlines(block)
 	if len(in) == 0 {
-		return MarkdownFigure{}, false
+		return MarkdownFigure{}
 	}
 	image := in[0]
 	if image.Kind != parser.Image || image.Pending || image.Next != len(in) {
-		return MarkdownFigure{}, false
+		return MarkdownFigure{}
 	}
 	id, ok := client.ParseAttachmentSource(image.Dest)
 	if !ok || !strings.HasSuffix(string(id), ".png") {
-		return MarkdownFigure{}, false
+		return MarkdownFigure{}
 	}
-	return MarkdownFigure{id, parser.PlainText(in[1:]), MarkdownRange{block.Range.Start + image.Start, block.Range.Start + image.End}}, true
+	return MarkdownFigure{id, parser.PlainText(in[1:]), MarkdownRange{image.Start, image.End}}
 }

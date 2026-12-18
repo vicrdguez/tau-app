@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -10,7 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"tau/internal/client"
+	"tau/internal/content"
 	"tau/internal/keys"
+	"tau/internal/metrics"
 )
 
 func (m *metricsPage) variant() Variant {
@@ -26,26 +27,22 @@ func (m *metricsPage) Mount() {
 	ctx := ui.Current()
 	m.announce = ctx.Announce
 	keepWatch := m.KeepWatch // an incoming Metrics screen can mount before this one disposes
-	if m.cubes == nil {
-		m.cubes = make(map[client.Query]metricCachedCube)
+	if m.cache == nil {
+		m.cache = new(metrics.Cache)
 	}
 	var watched []client.Query
 	// Publishing watches can synchronously commit client state. Only the
 	// apply side may publish it; deriving the visible query set is read-only.
 	ui.WatchFunc(m.latestQueries, func(qs, _ []client.Query) {
 		watched = qs
-		for q := range m.cubes {
-			if !slices.Contains(qs, q) {
-				delete(m.cubes, q)
-			}
-		}
+		m.cache.Retain(qs)
 		if m.Watch != nil {
 			m.Watch(slices.Clone(qs))
 		}
 	}, slices.Equal[[]client.Query])
 	ui.OnCleanup(func() {
 		if keepWatch == nil || !keepWatch() {
-			m.announce, m.cubes = nil, nil
+			m.announce, m.cache = nil, nil
 			if m.Watch != nil && len(watched) > 0 {
 				m.Watch(nil)
 			}
@@ -70,7 +67,7 @@ func (m *metricsPage) text(s, role, token string, extra ...style.Attr) ui.Elemen
 	}), style.Of(extra...))
 }
 
-func (m *metricsPage) click(id keys.CommandID, pin string) {
+func (m *metricsPage) click(id keys.CommandID, pin metrics.Key) {
 	if m.Action != nil {
 		m.Action(id, pin)
 		return
@@ -125,22 +122,32 @@ func (m *metricsPage) width(ctx *ui.Context) float32 {
 	return ctx.Size().Get().Width
 }
 
+func (m *metricsPage) directoryHeading(title string, attrs ...style.Attr) {
+	status := m.Model.Select(directoryStatus)
+	ui.Row().Style(style.Align(style.Center), style.Gap(10)).Style(attrs...).Children(func() {
+		m.text(title, "title.page", "state.attn", style.MinWidth(0)).Role(ui.RoleHeading)
+		ui.Text(status.Get).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(func() style.Color {
+			return m.variant().Color("state.stale")
+		}), style.SingleLine(true))
+	})
+}
+
 func (m *metricsPage) board() {
 	ctx := ui.Current()
 	ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Padding(28, 28), style.Gap(12)).Children(func() {
-		m.text("Metrics", "title.page", "state.attn", style.PaddingX(12)).Role(ui.RoleHeading)
+		m.directoryHeading("Metrics", style.PaddingX(12))
 		m.storageCopy()
 		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.Align(style.Stretch), style.Gap(20)).Children(func() {
 			ui.ScrollView().Style(style.Grow(1), style.MinWidth(0)).Role(ui.RoleList).Label("Pinned charts").Children(func() {
 				ui.Dynamic(func() {
 					pins := m.visiblePins()
 					if m.noTelemetry() {
-						m.text(metricsNoTelemetry, "ui", "fg.alt")
+						m.text(metrics.NoTelemetry, "ui", "fg.alt")
 					}
 					if len(pins) == 0 && m.readErr == nil {
 						label := "No pinned charts yet"
-						if len(m.saved.Get().Pins) != 0 {
-							label = "No pinned charts for " + metricPlain(string(m.Filter()))
+						if m.saved.Get().Len() != 0 {
+							label = "No pinned charts for " + content.Plain(string(m.Filter()))
 						}
 						display, spoken := label, label
 						if m.Binding != nil {
@@ -162,7 +169,7 @@ func (m *metricsPage) board() {
 						if end-i == 1 {
 							noun = "chart"
 						}
-						m.text(fmt.Sprintf("%s %d %s", metricPlain(string(project)), end-i, noun), "group", "kind.project", style.PaddingY(8), style.PaddingX(12))
+						m.text(fmt.Sprintf("%s %d %s", content.Plain(string(project)), end-i, noun), "group", "kind.project", style.PaddingY(8), style.PaddingX(12))
 						for _, c := range pins[i:end] {
 							m.pinRow(c)
 						}
@@ -178,8 +185,8 @@ func (m *metricsPage) board() {
 	})
 }
 
-func (m *metricsPage) pinRow(c metricChart) {
-	id := c.key()
+func (m *metricsPage) pinRow(c metrics.Chart) {
+	id := c.Key()
 	drawing := m.drawing(c)
 	chosen := func() bool { return m.SelectedPin() == id }
 	// Keep the trailing clearance inside the scroll target sent to the float.
@@ -191,7 +198,9 @@ func (m *metricsPage) pinRow(c metricChart) {
 			}
 			return style.Attr{}
 		})).Role(ui.RoleButton).Focusable().IgnoreInput(func() bool { return !m.stageKeys() }).
-			Label(func() string { return c.caption() + ", " + metricRanges[c.Range].words + ", " + drawing.Get().figure }).
+			Label(func() string {
+				return c.Caption() + ", " + metrics.Range(c.Range).Words + ", " + drawing.Get().Figure()
+			}).
 			AccessSelected(chosen).OnClick(func() { m.click("list.open", id) })
 		if m.Reveal != nil {
 			m.Reveal(id, outer)
@@ -219,23 +228,24 @@ func (m *metricsPage) pinRow(c metricChart) {
 			ui.Dynamic(func() {
 				d := drawing.Get()
 				ui.Row().Style(style.MinHeight(28), style.Wrap(true), style.Align(style.Center), style.Gap(8)).Children(func() {
-					el := m.text(metricPlain(string(c.Metric)), "mono.small", "kind.literal")
+					el := m.text(content.Plain(string(c.Metric)), "mono.small", "kind.literal")
 					if m.Hint != nil {
 						m.Hint(el, metricPinTarget(id))
 					}
-					if cut := c.cutLabel(); cut != "" {
+					if cut := c.CutLabel(); cut != "" {
 						m.text(cut, "ui.small", "fg.alt", style.MaxLines(1))
 					}
-					m.text(metricRanges[c.Range].words, "ui.small", "fg.muted", style.Grow(1))
-					m.text(d.figure, "mono.small", "fg.alt", style.Dynamic(func() style.Attr {
+					m.text(metrics.Range(c.Range).Words, "ui.small", "fg.muted", style.Grow(1))
+					m.text(d.Figure(), "mono.small", "fg.alt", style.Dynamic(func() style.Attr {
 						if chosen() {
 							return style.TextColor(m.variant().Color("fg.default"))
 						}
 						return style.TextColor(m.variant().Color("fg.alt"))
 					}))
 				})
-				if d.available {
-					m.plotTrack(d.cut, d.cut.all, metricPlotScale(d.cut, []metricTrack{d.cut.all}), 48, false, false, nil)
+				if d.Available() {
+					plot := d.Sparkline()
+					m.plotTrack(plot, plot.Tracks[0], 48, false, false, nil)
 				} else {
 					ui.Box().Style(style.Height(48))
 				}
@@ -247,7 +257,7 @@ func (m *metricsPage) pinRow(c metricChart) {
 // Peek is mounted only alongside the board (or in its float). Its query is
 // already in the board's watch set, and its display never acquires a cursor.
 func (m *metricsPage) Peek() {
-	ui.DynamicOn(m.SelectedPin, func(id string) {
+	ui.DynamicOn(m.SelectedPin, func(id metrics.Key) {
 		pins := ui.Untrack(m.visiblePins)
 		if at := m.targetIndex(pins, id); id != "" && at >= 0 {
 			m.peekChart(pins[at])
@@ -255,20 +265,20 @@ func (m *metricsPage) Peek() {
 	})
 }
 
-func (m *metricsPage) peekChart(c metricChart) {
+func (m *metricsPage) peekChart(c metrics.Chart) {
 	drawing := m.drawing(c)
 	ui.ScrollView().Style(style.MinHeight(0)).Children(func() {
-		m.text(metricPlain(string(c.Metric)), "mono", "kind.literal")
-		facts := []string{metricPlain(string(c.Project))}
-		if cut := c.cutLabel(); cut != "" {
+		m.text(content.Plain(string(c.Metric)), "mono", "kind.literal")
+		facts := []string{content.Plain(string(c.Project))}
+		if cut := c.CutLabel(); cut != "" {
 			facts = append(facts, cut)
 		}
-		facts = append(facts, metricRanges[c.Range].words)
+		facts = append(facts, metrics.Range(c.Range).Words)
 		m.text(strings.Join(facts, " · "), "ui.small", "fg.muted")
 		ui.Dynamic(func() {
 			d := drawing.Get()
-			m.text(d.summary, "ui", "fg.alt")
-			if d.available {
+			m.text(d.Summary(), "ui", "fg.alt")
+			if d.Available() {
 				m.plotRows(d, nil, true)
 			}
 		})
@@ -277,26 +287,8 @@ func (m *metricsPage) peekChart(c metricChart) {
 
 func (m *metricsPage) chart(v *metricView) {
 	drawing := m.drawing(v.chart)
-	var order []client.Scalar
-	shown := ui.NewMemoFunc(func() metricDrawing {
-		d := drawing.Get()
-		if !d.available || len(d.cut.strips) == 0 {
-			return d
-		}
-		ranked := make([]client.Scalar, len(d.cut.strips))
-		rows := make(map[client.Scalar]metricTrack, len(ranked))
-		for i, row := range d.cut.strips {
-			ranked[i] = row.key
-			rows[row.key] = row
-		}
-		order = metricStripOrder(order, ranked)
-		strips := make([]metricTrack, 0, len(order))
-		for _, key := range order {
-			strips = append(strips, rows[key])
-		}
-		d.cut.strips = strips
-		return d
-	}, nil)
+	var order metrics.StripOrder
+	shown := ui.NewMemoFunc(func() metrics.Drawing { return order.Apply(drawing.Get()) }, nil)
 	v.shown = shown.Get
 	ui.OnCleanup(func() { v.shown = nil })
 	ui.Row().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0), style.Align(style.Stretch)).Children(func() {
@@ -308,7 +300,7 @@ func (m *metricsPage) chart(v *metricView) {
 				ui.Dynamic(func() {
 					d := shown.Get()
 					m.chartSummary(d)
-					if d.available {
+					if d.Available() {
 						m.plotRows(d, v, false)
 					}
 				})
@@ -328,21 +320,21 @@ func (m *metricsPage) chart(v *metricView) {
 	})
 }
 
-func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metricDrawing]) {
+func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metrics.Drawing]) {
 	c := v.chart
-	m.text(metricPlain(string(c.Metric)), "title.page", "state.attn", style.MinWidth(0)).Role(ui.RoleHeading)
-	kind := ui.NewMemo(func() string { return shown.Get().cut.kind })
+	m.directoryHeading(content.Plain(string(c.Metric)))
+	kind := ui.NewMemo(func() string { return shown.Get().Kind() })
 	ui.Dynamic(func() {
 		original := c
 		pins := m.saved.Get()
-		if i := pins.index(v.from.Get()); i >= 0 {
-			original = pins.Pins[i]
+		if saved, ok := pins.Find(v.from.Get()); ok {
+			original = saved
 		}
-		keep := metricKept(c, " ")
+		keep := c.Kept()
 		if keep == "" {
 			keep = "every value"
 		}
-		by := metricPlain(c.By)
+		by := content.Plain(c.By)
 		if by == "" {
 			by = "none"
 		}
@@ -359,10 +351,10 @@ func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metricDrawing]) 
 						m.chartAction(label, value, stop.command(), stop)
 					})
 				}
-				fact("range", metricRanges[c.Range].words, factRange, c.Range != original.Range)
+				fact("range", metrics.Range(c.Range).Words, factRange, c.Range != original.Range)
 				fact("split", by, factSplit, c.By != original.By)
-				fact("keep", keep, factKeep, !maps.Equal(c.Filters, original.Filters))
-				fact("plot", metricPlotWords(c.Plot, kind.Get(), c.Range), factPlot, c.Plot != original.Plot)
+				fact("keep", keep, factKeep, !c.SameFilters(original))
+				fact("plot", c.Plot.Words(kind.Get(), c.Range), factPlot, c.Plot != original.Plot)
 			})
 			if m.Details != nil {
 				m.chartAction("details ›", "", "toggle.details", 0).Style(style.Shrink(0))
@@ -371,44 +363,38 @@ func (m *metricsPage) chartHeader(v *metricView, shown *ui.Memo[metricDrawing]) 
 	})
 }
 
-func (m *metricsPage) chartSummary(d metricDrawing) {
-	if !d.available {
-		m.text(d.summary, "ui", "fg.alt", style.MinWidth(0), style.MarginTop(24))
+func (m *metricsPage) chartSummary(d metrics.Drawing) {
+	if !d.Available() {
+		m.text(d.Summary(), "ui", "fg.alt", style.MinWidth(0), style.MarginTop(24))
 		return
 	}
-	lead := d.cut.summaryLead()
+	lead := d.SummaryLead()
 	ui.Spans(func() []ui.Span {
 		variant := m.variant()
 		return []ui.Span{
 			{Text: lead, Style: style.TextColor(variant.Color("fg.default"))},
-			{Text: d.summary[len(lead):], Style: style.TextColor(variant.Color("fg.alt"))},
+			{Text: d.Summary()[len(lead):], Style: style.TextColor(variant.Color("fg.alt"))},
 		}
 	}).Style(Type("ui").Style(), style.MinWidth(0), style.MarginTop(24))
 }
 
-func (m *metricsPage) chartDetails(d metricDrawing) {
-	c, r := d.cut.chart, metricRanges[d.cut.chart.Range]
-	for _, part := range []struct{ label, body string }{
-		{"About", fmt.Sprintf("%s · from %s · %s · unit %s · bucket %s · refresh every %s", c.Metric, d.def.Source, d.cut.kind, d.cut.unit, r.bucket, r.refresh)},
-		{"Description", d.def.Description},
-		{"Attributes", strings.Join(d.attrs, ", ")},
-		{"It can't show", d.limits()},
-	} {
-		if part.body != "" {
-			m.text(part.label, "group", "fg.muted", style.MinWidth(0))
-			lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(part.body), "\n")
+func (m *metricsPage) chartDetails(d metrics.Drawing) {
+	for _, part := range d.Details() {
+		if part.Body != "" {
+			m.text(part.Label, "group", "fg.muted", style.MinWidth(0))
+			lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(part.Body), "\n")
 			for j := range lines {
-				lines[j] = metricPlain(lines[j])
+				lines[j] = content.Plain(lines[j])
 			}
 			m.text(strings.Join(lines, "\n"), "ui", "fg.alt", style.MinWidth(0))
 		}
 	}
 }
 
-func (v *metricView) selectedStrip(d metricCut) client.Scalar {
+func (v *metricView) selectedStrip(d metrics.Drawing) client.Scalar {
 	cursor := v.strip.Get()
-	if len(d.strips) > 0 && (!cursor.set || !slices.ContainsFunc(d.strips, func(t metricTrack) bool { return t.key == cursor.value })) {
-		return d.strips[0].key
+	if d.StripCount() > 0 && (!cursor.set || d.StripIndex(cursor.value) < 0) {
+		return d.StripKey(0)
 	}
 	return cursor.value
 }
@@ -418,23 +404,23 @@ func (m *metricsPage) moveChart(v *metricView, timeCursor bool, direction, count
 		return
 	}
 	d := ui.Untrack(v.shown)
-	if !d.available {
+	if !d.Available() {
 		return
 	}
 	i := v.bucket.Peek()
-	key := ui.Untrack(func() client.Scalar { return v.selectedStrip(d.cut) })
+	key := ui.Untrack(func() client.Scalar { return v.selectedStrip(d) })
 	if timeCursor {
-		i = metricMove(i, metricRanges[v.chart.Range].n, direction, count)
+		i = metricMove(i, metrics.Range(v.chart.Range).Buckets, direction, count)
 		v.bucket.Set(i)
-	} else if len(d.cut.strips) > 0 {
-		at := slices.IndexFunc(d.cut.strips, func(t metricTrack) bool { return t.key == key })
-		key = d.cut.strips[metricMove(max(0, at), len(d.cut.strips), direction, count)].key
+	} else if d.StripCount() > 0 {
+		at := d.StripIndex(key)
+		key = d.StripKey(metricMove(max(0, at), d.StripCount(), direction, count))
 		v.strip.Set(metricStripCursor{key, true})
 		if row, ok := v.rows[key]; ok {
 			row.ScrollIntoView(ui.ScrollIntoViewOptions{})
 		}
 	}
 	if m.announce != nil {
-		m.announce(d.cut.readout(i, key))
+		m.announce(d.Readout(i, key))
 	}
 }

@@ -87,7 +87,7 @@ func (p *ProjectDetail) openChecklist(a *App, action projectAction, id client.Pr
 		f.text = [2]*ui.Signal[string]{ui.NewSignal("").OwnedWrite(), ui.NewSignal("").OwnedWrite()}
 	}
 	f.updateRows(rows.Get())
-	if c := p.opts.Session.Client; c != nil {
+	if c := p.opts.Client; c != nil {
 		c.RefreshCatalogue()
 	}
 	a.Float(Float{Ctx: keys.Bind, Mode: mode, Title: title, Keep: a.Target(StageRegion),
@@ -168,17 +168,23 @@ func (f *projectChecklist) view(a *App) {
 	region := ui.Untrack(func() *regionState { return a.region(FloatRegion) })
 	active := func() bool { return region != nil && a.active() == region }
 	selected := f.part.Peek()
+	directory := a.Model.Select(directoryStatus)
 	ui.Column().Style(style.PaddingX(24), style.PaddingY(8), style.Gap(4)).Children(func() {
 		if f.mode == projectBind {
 			f.drawInput(a, bindName, "name", active)
 			f.drawInput(a, bindDirectory, "working directory", active)
 			a.text("extensions", "group", "state.stale")
+		} else {
+			ui.Text(directory.Get).Role(ui.RoleStatus).Style(Type("ui.small").Style(), style.TextColor(a.paint("state.stale")))
 		}
 		ui.Show(func() bool { return len(f.rows.Get()) == 0 }, func() {
 			catalogue := a.Model.Select(func(m *client.Model) bool { return m.ExtensionsAt.Present })
 			ui.Text(func() string {
 				if !catalogue.Get() && f.mode != projectRemove {
 					return "Extensions not received."
+				}
+				if f.mode != projectBind && directory.Get() != "" {
+					return "No extensions in held data."
 				}
 				if f.mode == projectAdd {
 					return "No extensions to add."
@@ -227,11 +233,12 @@ func (f *projectChecklist) view(a *App) {
 	if active() && f.mode == projectBind {
 		// A nested confirmation remounts the body. Keep the actual part as
 		// the shell's opener focus, not the first native text input.
-		region.last = region.host
+		target := region.host
 		if selected != bindExtensions {
-			region.last = f.inputs[selected].Element
+			target = f.inputs[selected].Element
 		}
-		region.last.AutoFocus(ui.FocusOptions{PreventScroll: true})
+		region.preferFocus(target)
+		target.AutoFocus(ui.FocusOptions{PreventScroll: true})
 	}
 }
 
@@ -280,7 +287,7 @@ func (f *projectChecklist) focus(a *App, part bindPart) {
 	if part == bindExtensions {
 		a.SetScope(FloatRegion, keys.Bind, keys.CommandMode)
 		region := a.region(FloatRegion)
-		region.last = region.host
+		region.preferFocus(region.host)
 		region.host.Focus(ui.FocusOptions{PreventScroll: true})
 	} else {
 		a.SetScope(FloatRegion, keys.Bind, keys.Insert)
